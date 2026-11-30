@@ -93,12 +93,9 @@ body,
   margin-bottom: 0;
 }
 
-/* 页面首块卡片（标题/筛选区）给一层品牌浅色渐变，作为内容区的视觉起点 */
+/* 页面首块卡片（标题/筛选区）：保持白底，仅用描边区分层级 */
 .pms-page > .pms-card:first-child {
-  background:
-    radial-gradient(120% 180% at 100% 0%, rgba(51, 112, 255, 0.1) 0%, rgba(51, 112, 255, 0) 62%),
-    linear-gradient(180deg, #fbfdff 0%, #ffffff 78%);
-  border-color: var(--pms-brand-line);
+  border-color: #dfe7f3;
 }
 
 .pms-card > h3 {
@@ -152,19 +149,21 @@ body,
 
 /* 投影只给实心主按钮，文字按钮（link/text）保持纯文本 */
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
-  background-image: var(--pms-brand-grad);
-  border-color: transparent;
-  box-shadow: 0 2px 8px -2px rgba(42, 95, 216, 0.42);
+  background-color: var(--pms-primary);
+  border-color: var(--pms-primary);
+  box-shadow: 0 1px 2px rgba(42, 95, 216, 0.18);
 }
 
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):not(.is-disabled):hover {
-  background-image: linear-gradient(135deg, #4b84ff 0%, #2f66e2 100%);
-  border-color: transparent;
-  box-shadow: 0 4px 14px -4px rgba(51, 112, 255, 0.5);
+  background-color: #2f66e6;
+  border-color: #2f66e6;
+  box-shadow: 0 3px 10px -4px rgba(42, 95, 216, 0.45);
 }
 
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):not(.is-disabled):active {
-  box-shadow: 0 1px 4px -1px rgba(42, 95, 216, 0.45);
+  background-color: #2a5fd8;
+  border-color: #2a5fd8;
+  box-shadow: 0 1px 3px rgba(42, 95, 216, 0.3);
 }
 
 .el-input__wrapper,
@@ -185,7 +184,8 @@ body,
 .el-table th.el-table__cell {
   font-weight: 600;
   letter-spacing: 0.01em;
-  background-image: var(--pms-brand-grad-soft);
+  background-image: none;
+  background-color: #f7f9fc;
   color: #4b5a72;
 }
 
@@ -243,16 +243,21 @@ body,
 }
 
 .el-tabs__nav .el-tabs__item.is-active {
-  background: linear-gradient(180deg, #ffffff 0%, #f2f7ff 100%);
+  background: var(--pms-surface);
   color: var(--pms-primary-deep);
   box-shadow: 0 1px 2px rgba(16, 35, 70, 0.08);
 }
 
-/* 分段单选（列表页常用筛选器）选中态用品牌渐变，和主按钮呼应 */
-.el-radio-button__original-radio:checked + .el-radio-button__inner {
-  background-image: var(--pms-brand-grad);
-  border-color: transparent;
-  box-shadow: 0 1px 5px -1px rgba(42, 95, 216, 0.42);
+/* 分段单选选中态：浅品牌底 + 品牌字，避免和主按钮抢视觉重心
+   （选择器与 Element Plus 的选中规则同权重，靠加载顺序覆盖） */
+.el-radio-button.is-active
+  .el-radio-button__original-radio:not(:disabled)
+  + .el-radio-button__inner {
+  background-color: var(--pms-primary-weak);
+  border-color: var(--pms-brand-line);
+  color: var(--pms-primary-deep);
+  font-weight: 600;
+  box-shadow: -1px 0 0 0 var(--pms-brand-line);
 }
 
 .el-tabs__nav .el-tabs__item:focus-visible {
