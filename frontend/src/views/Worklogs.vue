@@ -1,6 +1,16 @@
 <script setup lang="ts">
 defineOptions({ name: 'WorklogsPage' })
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch
+} from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -885,8 +895,9 @@ const railRows = computed<RailRow[]>(() => {
   if (match('会议', 'meeting')) {
     rows.push({ key: 'MEETING', kind: 'MEETING', title: '会议', sub: '公司 / 部门会议' })
   }
+  // 只列在办对象：进行中的项目（已完成 / 已验收 / 已终止的项目留给项目页与历史台账）
   options.value.projects
-    .filter((item) => match(item.projectName, item.projectCode))
+    .filter((item) => item.status === 'IN_PROGRESS' && match(item.projectName, item.projectCode))
     .forEach((item) =>
       rows.push({
         key: `P:${item.id}`,
@@ -930,9 +941,13 @@ const selectedTitle = computed(() => {
   const item = form.items[0]
   if (!item) return ''
   if (item.issueId) {
-    const issue = [...myIssues.value.BUG, ...myIssues.value.PROD].find(
-      (row) => String(row.id) === item.issueId
-    )
+    const findIssue = (rows: WorklogIssue[]) =>
+      rows.find((row) => String(row.id) === item.issueId)
+    // 历史日志可能关联已关闭问题（左栏不再列），回退到项目问题缓存里取名字
+    const issue =
+      findIssue(myIssues.value.BUG) ||
+      findIssue(myIssues.value.PROD) ||
+      findIssue(issueMap.value[String(item.projectId)] || [])
     return issue ? `${issue.issueNo} ${issue.title}`.trim() : '关联问题'
   }
   return projectOf(item.projectId)?.projectName || '未知项目'
@@ -1049,9 +1064,18 @@ const loadProjectIssues = async (projectId: string) => {
   }
 }
 
-/** 按类型取问题（下拉里 Bug / 生产问题分组展示）。 */
-const issuesOf = (projectId: string, type: 'BUG' | 'PROD') =>
-  (issueMap.value[String(projectId)] || []).filter((item) => item.issueType === type)
+/**
+ * 按类型取问题（下拉里 Bug / 生产问题分组展示）。
+ * 已关闭的问题不再作为新选择，但编辑历史日志时要保留当前已选中的那一条。
+ */
+const issuesOf = (projectId: string, type: 'BUG' | 'PROD') => {
+  const key = String(projectId)
+  const selected = form.items.find((item) => item.projectId === key)?.issueId
+  return (issueMap.value[key] || []).filter(
+    (item) =>
+      item.issueType === type && (item.status !== 'CLOSED' || String(item.id) === selected)
+  )
+}
 
 /** 明细「关联对象」：任务与问题互斥，用前缀区分同一个下拉的值。 */
 const targetValue = (item: LogFormItem) =>
@@ -1631,6 +1655,21 @@ const refreshAll = async () => {
 
 const { markLoaded } = useKeepAliveRefresh(refreshAll)
 
+/**
+ * 项目 / 问题状态可能在其他页面被改过（验收、关闭 Bug 等），回到本页时刷新左栏，
+ * 避免已完成项目、已关闭问题继续留在「我的工作」里（keep-alive 不会重跑 onMounted）。
+ */
+let railDeactivated = false
+onDeactivated(() => {
+  railDeactivated = true
+})
+onActivated(() => {
+  if (!railDeactivated) return
+  railDeactivated = false
+  myIssuesLoaded.value = { BUG: false, PROD: false }
+  void Promise.all([loadOptions(), loadAllMyIssues(), loadDayTargets()])
+})
+
 const exportLogs = async () => {
   if (exporting.value) return
   exporting.value = true
@@ -1834,7 +1873,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <aside class="pms-card project-rail">
         <div class="rail-head">
           <h3>我的工作</h3>
-          <span class="rail-count">
+          <span class="rail-count" title="只列出进行中的项目与未关闭的 Bug / 生产问题">
             {{ railRows.length }} 条<template v-if="writtenCount"> · 已写 {{ writtenCount }}</template>
           </span>
         </div>

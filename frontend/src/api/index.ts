@@ -361,7 +361,7 @@ export const worklogOptions = () => get<Record<string, unknown>>('/worklogs/opti
 export const worklogIssues = (projectId: string) =>
   get<WorklogIssue[]>('/worklogs/issues', { projectId })
 
-/** 我负责/我提报的未关闭问题（左栏快捷填报）。 */
+/** 进行中项目下未关闭的问题（左栏快捷填报）。 */
 export const myWorklogIssues = (issueType = '') =>
   get<WorklogMyIssue[]>('/worklogs/my-issues', { issueType })
 

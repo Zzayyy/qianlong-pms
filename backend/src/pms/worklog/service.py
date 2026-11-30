@@ -29,6 +29,7 @@ from pms.org.scope import project_visible, worklog_visible
 from pms.project import service as project_service
 from pms.project.alerts import log_risk_level, problem_summary
 from pms.project.models import PrjMember, PrjProject, PrjTask
+from pms.project.state import ProjectStatus
 from pms.system.config_service import ConfigService
 from pms.worklog.models import WlComment, WlItem, WlReminder, WlWorklog
 from pms.worklog.rules import (
@@ -1557,15 +1558,31 @@ async def list_target_issues(
 async def my_issues(
     session: AsyncSession, user_id: int, issue_type: str = ""
 ) -> list[dict[str, object]]:
-    """我负责或我提报的问题（左栏「我的 Bug / 我的生产问题」快捷入口）。
+    """我有权报工的在办问题（左栏「我的 Bug / 我的生产问题」快捷入口）。
 
-    只返回已关联项目且未关闭的问题：日志明细必须先落到项目，
-    只挂产品的生产问题暂时无法在这里报工时。
+    口径：「进行中」项目（我是项目经理或项目成员）下未关闭的问题。
+    - 只看在办对象：已完成/已验收/已终止的项目、已关闭的问题不再出现在填报入口；
+    - 不限定负责人/提报人：修别人提的 Bug、验证别人的 Bug 同样要记工时；
+    - 只返回已关联项目的问题：日志明细必须先落到项目，只挂产品的生产问题
+      暂时无法在这里报工时。
     """
+    my_projects = select(PrjProject.id).where(
+        PrjProject.deleted == 0,
+        PrjProject.status == ProjectStatus.IN_PROGRESS,
+        or_(
+            PrjProject.pm_id == user_id,
+            PrjProject.id.in_(
+                select(PrjMember.project_id).where(
+                    PrjMember.user_id == user_id,
+                    PrjMember.deleted == 0,
+                )
+            ),
+        ),
+    )
     conditions = [
         IssIssue.deleted == 0,
         IssIssue.project_id > 0,
-        or_(IssIssue.owner_id == user_id, IssIssue.reporter_id == user_id),
+        IssIssue.project_id.in_(my_projects),
         IssIssue.status != IssueStatus.CLOSED,
     ]
     kind = (issue_type or "").upper()
@@ -1583,7 +1600,7 @@ async def my_issues(
         )
         .where(*conditions)
         .order_by(IssIssue.issue_type, IssIssue.id.desc())
-        .limit(100)
+        .limit(200)
     )
     rows = result.all()
     names = await project_names(session, {int(row.project_id) for row in rows})

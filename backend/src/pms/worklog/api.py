@@ -161,13 +161,13 @@ async def project_issues(
     )
 
 
-@router.get("/my-issues", summary="我负责/我提报的 Bug 与生产问题")
+@router.get("/my-issues", summary="进行中项目下未关闭的 Bug 与生产问题")
 async def my_issues(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("worklog:create"))],
     issueType: Annotated[str, Query()] = "",
 ) -> object:
-    """左栏「我的 Bug / 我的生产问题」列表（未关闭、已关联项目）。
+    """左栏「我的 Bug / 我的生产问题」列表（只看进行中项目下未关闭的问题）。
 
     注：必须定义在 `/{worklog_id}` 之前，否则会被路径参数路由抢先匹配。
     """
