@@ -534,8 +534,12 @@ async def project_detail(
     # 项目周报只对项目经理与领导层开放，前端据此决定是否显示「周报」页签
     from pms.weekly import service as weekly_service
 
-    data["canViewWeekly"] = await weekly_service.can_view_project_weekly(
-        session, context, project
+    can_view_weekly = await weekly_service.can_view_project_weekly(session, context, project)
+    data["canViewWeekly"] = can_view_weekly
+    # 团队日志：项目经理 / 领导层，或项目成员且开启「项目组互看」（与团队日志接口口径一致）
+    data["canViewTeamLogs"] = can_view_weekly or (
+        await service.is_member(session, project_id, context.user_id)
+        and await ConfigService(session).get_bool("worklog.project.visible")
     )
 
     # 工时口径：实际工时取已生效日志明细汇总（任务工时是它的下钻视图），

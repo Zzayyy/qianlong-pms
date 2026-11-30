@@ -21,7 +21,9 @@ from pms.core.context import AuthContext
 from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
 from pms.notice import service as notice_service
 from pms.org.models import SysUser
+from pms.project import service as project_service
 from pms.project.models import PrjProject
+from pms.system.config_service import ConfigService
 from pms.weekly import service as weekly_service
 from pms.worklog import service
 from pms.worklog.models import WlComment
@@ -462,7 +464,8 @@ async def team_worklogs(
     """项目团队日志：分页明细 + 汇总（条数 / 工时 / 参与人）。
 
     口径：
-    - 可见性与项目周报一致（项目经理 + 领导层），避免绕过周报权限直接读日志；
+    - 可见性：项目经理 / 领导层始终可见；普通项目成员需开启 `worklog.project.visible`
+      （默认开启，与工作日志列表的「项目组互看」口径一致）；
     - 只返回已生效日志，草稿与驳回不出现；
     - 汇总不分页，按同一组筛选条件聚合，便于和周报统计对照。
 
@@ -471,7 +474,12 @@ async def team_worklogs(
     project = await session.get(PrjProject, projectId)
     if project is None or project.deleted:
         raise NotFoundError("项目不存在")
-    if not await weekly_service.can_view_project_weekly(session, context, project):
+    allowed = await weekly_service.can_view_project_weekly(session, context, project)
+    if not allowed:
+        # 普通成员：项目组成员 + 「项目组互看」开关，避免绕过工作日志的可见性配置
+        member = await project_service.is_member(session, projectId, context.user_id)
+        allowed = member and await ConfigService(session).get_bool("worklog.project.visible")
+    if not allowed:
         raise DataForbiddenError("无该项目团队日志查看权限")
 
     filters: dict[str, object] = {

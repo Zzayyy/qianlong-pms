@@ -1585,10 +1585,8 @@ const loadDetail = async (id: string, tab?: unknown) => {
     const target = typeof tab === 'string' ? tab : 'plan'
     const allowed = new Set(['team', 'plan', 'risks', 'issues', 'docs'])
     if (store.has('change:view')) allowed.add('changes')
-    if (canViewWeekly.value) {
-      allowed.add('weekly')
-      allowed.add('logs')
-    }
+    if (canViewWeekly.value) allowed.add('weekly')
+    if (canViewTeamLogs.value) allowed.add('logs')
     activeTab.value = allowed.has(target) ? target : 'plan'
     if (activeTab.value === 'logs') void loadProjectLogs()
     await nextTick()
@@ -1742,6 +1740,11 @@ const LOG_STATUS_LABEL: Record<string, string> = {
 const canViewWeekly = computed(() => {
   if (detail.value?.canViewWeekly !== undefined) return Boolean(detail.value.canViewWeekly)
   return store.has('worklog:view')
+})
+/** 团队日志：项目经理 / 领导层，或项目成员且开启「项目组互看」，以后端下发为准 */
+const canViewTeamLogs = computed(() => {
+  if (detail.value?.canViewTeamLogs !== undefined) return Boolean(detail.value.canViewTeamLogs)
+  return canViewWeekly.value
 })
 const weeklies = ref<WeeklyItem[]>([])
 const weeklyLoading = ref(false)
@@ -1918,7 +1921,7 @@ const currentWeekRange = () => {
 
 /** 项目团队日志：按「本周 / 整个项目周期」取已生效日志，附人数与工时汇总。 */
 const loadProjectLogs = async () => {
-  if (!detail.value.id || !canViewWeekly.value) return
+  if (!detail.value.id || !canViewTeamLogs.value) return
   projectLogsLoading.value = true
   try {
     const weekOnly = projectLogsScope.value === 'WEEK'
@@ -3672,7 +3675,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </p>
           </el-tab-pane>
 
-          <el-tab-pane v-if="canViewWeekly" label="团队日志" name="logs" lazy>
+          <el-tab-pane v-if="canViewTeamLogs" label="团队日志" name="logs" lazy>
             <div class="pane-ops">
               <el-radio-group v-model="projectLogsScope" size="small" @change="searchProjectLogs">
                 <el-radio-button value="WEEK">本周</el-radio-button>

@@ -334,7 +334,7 @@ export interface TeamWorklogPage extends Page<Record<string, unknown>> {
   summary: TeamWorklogSummary
 }
 
-/** 项目团队日志：只回已生效日志，需项目经理或领导层权限。 */
+/** 项目团队日志：只回已生效日志；项目经理/领导层或项目成员（受「项目组互看」开关控制）。 */
 export const projectTeamWorklogs = (params: Record<string, unknown>) =>
   get<TeamWorklogPage>('/worklogs/team', params)
 
