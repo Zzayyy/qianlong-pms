@@ -32,6 +32,35 @@ const readError = (error: unknown) => {
   return detail?.response?.data?.message || detail?.message || '登录失败，请稍后重试'
 }
 
+/**
+ * 登录后回跳是否可访问。
+ *
+ * `redirect` 可能是当前账号没有权限的页面：例如未登录时打开站点根地址，
+ * `#/` 会被重定向成 `/dashboard`（公司看板），普通账号登录后直接跳过去
+ * 就会被路由守卫弹「无权访问该页面」。这里按路由 record 上的权限点先判断，
+ * 并跟随 `/` → `/dashboard`、`/reports` → `/dept-board` 这类重定向再校验最终落地页。
+ */
+const canOpenAfterLogin = (raw: string, depth = 0): boolean => {
+  if (!raw || depth > 3 || raw.startsWith('/login')) return false
+  const resolved = router.resolve(raw)
+  if (!resolved.matched.length) return false
+  const record = resolved.matched[resolved.matched.length - 1]
+  const redirect = record.redirect
+  if (redirect) {
+    let next = ''
+    if (typeof redirect === 'string') {
+      next = redirect
+    } else if (typeof redirect === 'object' && redirect && 'path' in redirect) {
+      next = typeof redirect.path === 'string' ? redirect.path : ''
+    }
+    return next ? canOpenAfterLogin(next, depth + 1) : false
+  }
+  return resolved.matched.every((item) => {
+    const permission = item.meta.permission as string | undefined
+    return !permission || store.has(permission)
+  })
+}
+
 const onSubmit = () => {
   if (loading.value) return
   formRef.value?.validate(async (valid) => {
@@ -45,13 +74,14 @@ const onSubmit = () => {
       } else {
         localStorage.removeItem(REMEMBER_KEY)
       }
-      // 初始密码未修改时先强制改密，其余情况落在第一个有权限的菜单
+      // 初始密码未修改时先强制改密，其余情况优先回到 redirect（账号无权限则落到首个可访问页）
       if (store.mustChangePassword) {
         router.push('/change-password')
         return
       }
       const redirect = (route.query.redirect as string) || ''
-      router.push(redirect || firstAccessiblePath((code) => store.has(code)))
+      const fallback = firstAccessiblePath((code) => store.has(code))
+      router.push(redirect && canOpenAfterLogin(redirect) ? redirect : fallback)
     } catch (error) {
       errorText.value = readError(error)
     } finally {
