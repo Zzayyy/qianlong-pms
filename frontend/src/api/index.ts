@@ -430,8 +430,11 @@ export const readAllWorklogReminders = () =>
   post<{ count: number }>('/worklogs/reminders/read-all')
 
 /** 指定日期待催办人员（需 worklog:manage）。 */
-export const worklogReminderTargets = (date: string) =>
-  get<Record<string, unknown>[]>('/worklogs/reminder-targets', { date })
+export const worklogReminderTargets = (date: string, includeReminded = false) =>
+  get<Record<string, unknown>[]>('/worklogs/reminder-targets', {
+    date,
+    ...(includeReminded ? { includeReminded: true } : {})
+  })
 
 /** 手动发起催办。 */
 export const worklogRemind = (data: {
@@ -499,12 +502,12 @@ export const listWeeklies = (params: Record<string, unknown>) =>
 
 export const weeklyDetail = (id: string) => get<WeeklyItem>(`/weeklies/${id}`)
 
-/** 生成（或重新生成）周报：项目周报需项目经理，个人周总结限本人。 */
+/** 生成（或重新生成）周报：项目周报需项目经理，个人周总结限本人。AI 汇总耗时较长，单独放宽超时。 */
 export const generateWeekly = (data: {
   scope: 'PROJECT' | 'PERSONAL'
   projectId?: string
   weekStart?: string
-}) => post<WeeklyItem>('/weeklies/generate', data)
+}) => post<WeeklyItem>('/weeklies/generate', data, { timeout: 180000 })
 
 /** 生成前的依据日志预览（只读，口径与生成一致）。 */
 export interface WeeklyPreviewEntry {

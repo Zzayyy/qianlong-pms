@@ -45,6 +45,18 @@ const store = useUserStore()
 const route = useRoute()
 const router = useRouter()
 const rows = ref<any[]>([])
+
+/**
+ * 审批类字段按需显示：当前结果集全是「编辑留痕」时，级别 / 排期 / 工期影响 / 紧急
+ * 都没有值，直接收起这几列，避免整列都是「未定级 / — / 0 天」。
+ * 只要出现一条审批变更（有对应字段），该列就恢复显示。
+ */
+const showLevelColumn = computed(() => rows.value.some((row) => Boolean(row.level)))
+const showScheduleColumn = computed(() => rows.value.some((row) => Boolean(row.scheduleRoles)))
+const showImpactColumn = computed(() =>
+  rows.value.some((row) => Number(row.scheduleImpactDays || 0) > 0)
+)
+const showEmergencyColumn = computed(() => rows.value.some((row) => Boolean(row.isEmergency)))
 const total = ref(0)
 const page = ref({ pageNum: 1, pageSize: 10 })
 const loading = ref(false)
@@ -786,12 +798,12 @@ watch(
         <el-table-column label="类型" width="84">
           <template #default="{ row }">{{ typeText(row.changeType) }}</template>
         </el-table-column>
-        <el-table-column label="级别" width="92">
+        <el-table-column v-if="showLevelColumn" label="级别" width="92">
           <template #default="{ row }">
             <el-tag v-if="row.level" :type="levelTags[row.level] || 'info'" size="small" effect="plain">
               {{ row.level }}
             </el-tag>
-            <span v-else class="muted">未定级</span>
+            <span v-else class="muted">{{ row.origin === 'INLINE' ? '—' : '未定级' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="96">
@@ -801,12 +813,18 @@ watch(
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="排期" width="120" class-name="pms-mobile-hide">
+        <el-table-column v-if="showScheduleColumn" label="排期" width="120" class-name="pms-mobile-hide">
           <template #default="{ row }">
             <span class="muted">{{ row.scheduleRoles || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="工期影响" width="96" align="right" class-name="pms-mobile-hide">
+        <el-table-column
+          v-if="showImpactColumn"
+          label="工期影响"
+          width="96"
+          align="right"
+          class-name="pms-mobile-hide"
+        >
           <template #default="{ row }">
             <span class="num-cell">{{ Number(row.scheduleImpactDays || 0) }} 天</span>
           </template>
@@ -816,7 +834,7 @@ watch(
             <span class="muted">{{ row.submitTime || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="标记" width="76">
+        <el-table-column v-if="showEmergencyColumn" label="标记" width="76">
           <template #default="{ row }">
             <el-tag v-if="row.isEmergency" type="danger" size="small" effect="plain">紧急</el-tag>
             <span v-else class="muted">—</span>

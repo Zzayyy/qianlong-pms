@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight,
   Bell,
+  BellRing,
   CalendarClock,
   Check,
   Download,
@@ -169,6 +170,8 @@ interface ReminderTarget {
   realName: string
   deptId: string
   deptName: string
+  /** 该日期已经催办过（仅“显示已催办成员”时返回） */
+  reminded?: boolean
 }
 
 interface ProjectHours {
@@ -580,14 +583,17 @@ const reminderSending = ref(false)
 const reminderForm = reactive({
   logDate: localToday(),
   userIds: [] as string[],
-  content: ''
+  content: '',
+  /** 是否把当天已催办过的人一起列出来（便于二次催办） */
+  includeReminded: false
 })
 
 const loadReminderTargets = async () => {
   reminderTargetsLoading.value = true
   try {
     reminderTargets.value = (await worklogReminderTargets(
-      reminderForm.logDate
+      reminderForm.logDate,
+      reminderForm.includeReminded
     )) as unknown as ReminderTarget[]
   } catch {
     reminderTargets.value = []
@@ -596,15 +602,35 @@ const loadReminderTargets = async () => {
   }
 }
 
+/** 按部门分组展示，人多时更好找。 */
+const reminderGroups = computed(() => {
+  const groups = new Map<string, ReminderTarget[]>()
+  for (const item of reminderTargets.value) {
+    const name = item.deptName || '未分配部门'
+    groups.set(name, [...(groups.get(name) || []), item])
+  }
+  return [...groups].map(([name, items]) => ({ name, items }))
+})
+
 const openReminderDialog = () => {
   reminderForm.logDate = localToday()
   reminderForm.userIds = []
   reminderForm.content = ''
+  reminderForm.includeReminded = false
   reminderDialogVisible.value = true
   loadReminderTargets()
 }
 
 const onReminderDateChange = () => {
+  reminderForm.userIds = []
+  loadReminderTargets()
+}
+
+/** 催办只能针对已过去的日期，未来日期直接禁选。 */
+const disableFutureDate = (value: Date) => value.getTime() > Date.now()
+
+/** 切换“含已催办成员”时重拉列表并清空已选，避免选中项不在新列表里。 */
+const onReminderScopeChange = () => {
   reminderForm.userIds = []
   loadReminderTargets()
 }
@@ -982,10 +1008,8 @@ const openDayLog = (row: any) => {
   void openDetail({ id: row.id })
 }
 
-/** 新增时第一个项目默认一整个工作日。 */
-const DEFAULT_DAY_HOURS = 8
-
-const defaultHours = () => (formMode.value === 'create' ? DEFAULT_DAY_HOURS : undefined)
+/** 新增时工时默认 0，由填写人按实际投入录入，不再预填一整天。 */
+const defaultHours = () => (formMode.value === 'create' ? 0 : undefined)
 
 /* 任务下钻：按项目懒加载任务列表（任务选填，不选只记项目级工时） */
 const taskMap = ref<Record<string, WorklogTask[]>>({})
@@ -1109,7 +1133,6 @@ const selectMeeting = () => {
   }
   form.logType = 'MEETING'
   form.items.splice(0, form.items.length)
-  if (!form.totalHours || Number(form.totalHours) <= 0) form.totalHours = DEFAULT_DAY_HOURS
   focusEditor()
 }
 
@@ -1163,7 +1186,7 @@ const form = reactive({
   logDate: localToday(),
   items: [] as LogFormItem[],
   /** 会议等非项目日志没有明细，工时单独填写 */
-  totalHours: DEFAULT_DAY_HOURS,
+  totalHours: 0,
   riskFlag: false,
   content: '',
   problem: '',
@@ -1180,7 +1203,7 @@ const resetForm = () => {
     logType: 'PROJECT',
     logDate: localToday(),
     items: [] as LogFormItem[],
-    totalHours: DEFAULT_DAY_HOURS,
+    totalHours: 0,
     riskFlag: false,
     content: '',
     problem: '',
@@ -1246,7 +1269,7 @@ const openEdit = async (row: any) => {
         }))
         .filter((item) => item.projectId),
       // 会议/学习等非项目日志没有明细，工时取主表
-      totalHours: Number(worklog.totalHours || DEFAULT_DAY_HOURS),
+      totalHours: Number(worklog.totalHours || 0),
       riskFlag: Boolean(worklog.riskFlag),
       content: worklog.content || '',
       problem: worklog.problem || '',
@@ -2096,9 +2119,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               周报总结
             </el-button>
           </el-tooltip>
-          <el-button v-if="canManageWorklog" size="small" @click="openReminderDialog">
-            发起催办
-          </el-button>
+          <template v-if="canManageWorklog">
+            <span class="ops-divider" aria-hidden="true"></span>
+            <el-tooltip
+              content="向未提交日志的成员发送催办（仅日志管理员可见）"
+              placement="top"
+            >
+              <el-button size="small" :icon="BellRing" @click="openReminderDialog">
+                发起催办
+              </el-button>
+            </el-tooltip>
+          </template>
           <el-tooltip content="刷新日志与概览" placement="top">
             <el-button
               circle
@@ -2676,13 +2707,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             v-model="reminderForm.logDate"
             type="date"
             value-format="YYYY-MM-DD"
+            :disabled-date="disableFutureDate"
             @change="onReminderDateChange"
           />
         </div>
         <div class="field">
           <div class="field-label">
-            <label>催办对象 <em>*</em></label>
+            <label>
+              催办对象 <em>*</em>
+              <span v-if="!reminderTargetsLoading" class="reminder-total-tip">
+                待催办 {{ reminderTargets.length }} 人
+              </span>
+            </label>
             <span class="field-ops">
+              <el-checkbox
+                v-model="reminderForm.includeReminded"
+                size="small"
+                @change="onReminderScopeChange"
+              >
+                含已催办
+              </el-checkbox>
               <el-button
                 link
                 type="primary"
@@ -2707,15 +2751,25 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             collapse-tags
             collapse-tags-tooltip
             :max-collapse-tags="3"
+            popper-class="reminder-target-popper"
             placeholder="选择尚未提交日志的成员"
             :loading="reminderTargetsLoading"
           >
-            <el-option
-              v-for="item in reminderTargets"
-              :key="String(item.id)"
-              :label="`${item.realName || item.username}（${item.deptName || '未分配部门'}）`"
-              :value="String(item.id)"
-            />
+            <el-option-group
+              v-for="group in reminderGroups"
+              :key="group.name"
+              :label="group.name"
+            >
+              <el-option
+                v-for="item in group.items"
+                :key="String(item.id)"
+                :label="`${item.realName || item.username}（${item.deptName || '未分配部门'}）`"
+                :value="String(item.id)"
+              >
+                <span class="target-name">{{ item.realName || item.username }}</span>
+                <span v-if="item.reminded" class="target-reminded">已催办</span>
+              </el-option>
+            </el-option-group>
           </el-select>
           <p
             v-if="!reminderTargetsLoading && !reminderTargets.length"
@@ -3865,6 +3919,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   margin-left: auto;
 }
 
+/* 管理动作（发起催办）与个人动作之间的细分隔线 */
+.ops-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--pms-line);
+}
+
 .list-total {
   margin-right: 2px;
   font-size: 12.5px;
@@ -3954,17 +4016,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   vertical-align: bottom;
 }
 
+/* 工时：直接右对齐显示纯数字，不再套浅底胶囊，避免和表头错位、看着像输入框 */
 .hours-cell {
-  display: inline-block;
-  min-width: 46px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: #f4f7fc;
   color: var(--pms-text);
-  font-size: 12px;
   font-weight: 600;
-  line-height: 18px;
-  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
@@ -4190,6 +4245,24 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.reminder-total-tip {
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--pms-text-3);
+}
+
+/* 二次催办时标记该成员当天已催过 */
+.target-reminded {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .field-ops {
@@ -4609,5 +4682,24 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .pager {
     justify-content: center;
   }
+}
+</style>
+
+<style>
+/* 催办对象下拉（挂载在 body 下，不能写在 scoped 里）：
+   部门分组标题做弱化处理并加浅底，人员项缩进，避免和姓名看起来一样 */
+.reminder-target-popper .el-select-group__title {
+  height: 28px;
+  padding: 0 12px;
+  background: var(--pms-bg-soft);
+  color: var(--pms-text-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: 0.02em;
+}
+
+.reminder-target-popper .el-select-group .el-select-dropdown__item {
+  padding-left: 22px;
 }
 </style>

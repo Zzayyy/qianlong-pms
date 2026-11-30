@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshCw, Sparkles } from 'lucide-vue-next'
@@ -7,8 +7,6 @@ import {
   confirmWeekly,
   generateWeekly,
   listWeeklies,
-  updateWeekly,
-  weeklyDetail,
   weeklyOptions,
   weeklyPreview,
   type WeeklyItem,
@@ -16,23 +14,9 @@ import {
   type WeeklyPreview
 } from '@/api'
 import { useUserStore } from '@/stores/user'
-import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
 import { confirmWeeklyOverwrite, toWeekStart, weekLabelOf } from '@/utils/weekly'
 
 defineOptions({ name: 'WeekliesPage' })
-
-interface WeeklyStats {
-  totalHours?: number
-  logCount?: number
-  memberCount?: number
-  riskLogCount?: number
-  dateFrom?: string
-  dateTo?: string
-  members?: { name: string; hours: number; logCount: number }[]
-  byProject?: { name: string; hours: number; logCount: number }[]
-  /** 生成时使用的提示词模板名称（部门模板会带上部门） */
-  promptName?: string
-}
 
 const router = useRouter()
 const store = useUserStore()
@@ -69,25 +53,8 @@ const canGenerate = computed(
   () => Boolean(selectedProject.value) && selectedProject.value?.canGenerate !== false
 )
 
-const drawer = reactive({ visible: false, loading: false })
-const current = ref<WeeklyItem | null>(null)
-const editing = ref(false)
-const saving = ref(false)
-const confirming = ref(false)
-const form = reactive({ title: '', content: '' })
-
-const stats = computed<WeeklyStats>(() => (current.value?.stats as WeeklyStats) || {})
-const canEdit = computed(() => current.value?.status === 'GENERATED')
-const dirty = computed(
-  () => !!current.value && (form.content !== (current.value.content || '') || form.title !== current.value.title)
-)
-
 const STATUS_LABEL: Record<string, string> = { GENERATED: '待确认', CONFIRMED: '已确认' }
 const SOURCE_LABEL: Record<string, string> = { AUTO: '自动生成', MANUAL: '手动生成' }
-
-/** 正文去掉首行一级标题（标题已在详情头部展示，避免重复）。 */
-const bodyText = computed(() => stripLeadingTitle(current.value?.content || ''))
-const rendered = computed(() => renderMarkdown(bodyText.value))
 
 const loadOptions = async () => {
   const data = await weeklyOptions()
@@ -114,6 +81,20 @@ const loadList = async () => {
     loading.value = false
   }
 }
+
+/**
+ * 详情页里保存 / 确认 / 重新生成后返回：keep-alive 不会重跑 onMounted。
+ * 用 deactivated → activated 判断「确实是离开过再回来」，首次挂载不重复请求。
+ */
+let deactivated = false
+onDeactivated(() => {
+  deactivated = true
+})
+onActivated(() => {
+  if (!deactivated) return
+  deactivated = false
+  loadList()
+})
 
 const search = () => {
   page.pageNum = 1
@@ -146,19 +127,9 @@ const switchTab = () => {
   loadList()
 }
 
+/** 详情独立成页：跳转后列表页被 keep-alive 缓存，周次筛选与分页原样保留。 */
 const openDetail = async (row: any) => {
-  drawer.visible = true
-  drawer.loading = true
-  editing.value = false
-  current.value = row as WeeklyItem
-  try {
-    const detail = await weeklyDetail(String(row.id))
-    current.value = detail
-    form.title = detail.title
-    form.content = detail.content || ''
-  } finally {
-    drawer.loading = false
-  }
+  await router.push(`/weeklies/${String(row.id)}`)
 }
 
 /** 生成完成后收起表格刷新，并直接打开详情便于确认。 */
@@ -263,91 +234,150 @@ const generatePersonal = async () => {
   }
 }
 
-const quickConfirm = async (row: any) => {
-  await openDetail(row)
-  await confirm()
-}
+/* ------------------------------ 批量生成项目周报 ------------------------------ */
+const genDialog = reactive({
+  visible: false,
+  weekStart: '',
+  projectIds: [] as string[],
+  running: false,
+  done: 0,
+  total: 0,
+  currentName: ''
+})
 
-const toggleEdit = () => {
-  if (editing.value && dirty.value) {
-    form.title = current.value?.title || ''
-    form.content = current.value?.content || ''
-  }
-  editing.value = !editing.value
-}
+/** 批量生成只列有权限的项目，避免选到「仅可查看」的被后端拒绝。 */
+const genProjects = computed(() =>
+  options.value.projects.filter((item) => item.canGenerate !== false)
+)
 
-const save = async () => {
-  if (!current.value) return
-  if (!form.content.trim()) {
-    ElMessage.warning('周报正文不能为空')
+const openGenerateDialog = () => {
+  if (!genProjects.value.length) {
+    ElMessage.warning('当前没有可生成周报的项目')
     return
   }
-  saving.value = true
+  genDialog.weekStart = projectFilters.weekStart || options.value.weekStart
+  genDialog.projectIds =
+    projectFilters.projectId &&
+    genProjects.value.some((item) => String(item.id) === String(projectFilters.projectId))
+      ? [String(projectFilters.projectId)]
+      : []
+  genDialog.running = false
+  genDialog.done = 0
+  genDialog.total = 0
+  genDialog.currentName = ''
+  genDialog.visible = true
+}
+
+const onGenWeekChange = (value: any) => {
+  genDialog.weekStart = toWeekStart(String(value || '')) || options.value.weekStart
+}
+
+const selectAllGenProjects = () => {
+  genDialog.projectIds = genProjects.value.map((item) => String(item.id))
+}
+
+/** 查本周已生成的周报，用于批量生成前一次性提示覆盖范围。 */
+const existingByProject = async (weekStart: string) => {
   try {
-    current.value = await updateWeekly(current.value.id, {
-      title: form.title.trim(),
-      content: form.content
+    const data = await listWeeklies({
+      scope: 'PROJECT',
+      weekStart,
+      pageNum: 1,
+      pageSize: 200
     })
-    form.title = current.value.title
-    form.content = current.value.content || ''
-    editing.value = false
-    ElMessage.success('已保存')
-    await loadList()
-  } finally {
-    saving.value = false
+    return new Map(
+      (data.list || []).map((row: WeeklyItem) => [String(row.projectId), row])
+    )
+  } catch {
+    // 查询失败不拦生成，后端仍会校验覆盖
+    return new Map<string, WeeklyItem>()
   }
 }
 
-const confirm = async () => {
-  if (!current.value) return
+const runBatchGenerate = async () => {
+  if (genDialog.running || !genDialog.projectIds.length) return
+  const weekStart = toWeekStart(genDialog.weekStart) || options.value.weekStart
+  const ids = [...genDialog.projectIds]
+  const names = new Map(options.value.projects.map((item) => [String(item.id), item.projectName]))
+
+  const existing = await existingByProject(weekStart)
+  const overwrite = ids
+    .map((id) => existing.get(id))
+    .filter((row): row is WeeklyItem => Boolean(row))
+  if (overwrite.length) {
+    const labels = overwrite
+      .slice(0, 6)
+      .map((row) => row.projectName)
+      .join('、')
+    const more = overwrite.length > 6 ? ` 等 ${overwrite.length} 个项目` : ''
+    try {
+      await ElMessageBox.confirm(
+        `以下项目本周已有周报：${labels}${more}。重新生成会覆盖正文并升版本，是否继续？`,
+        '覆盖确认',
+        { type: 'warning', confirmButtonText: '继续生成', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+
+  if (!options.value.aiConfigured) {
+    ElMessage.warning('AI 密钥未配置，将生成纯数据模板')
+  } else if (ids.length > 1) {
+    ElMessage.info(`AI 将逐个生成 ${ids.length} 份周报，每份约 10~30 秒`)
+  } else {
+    ElMessage.info('AI 正在汇总本周日志，通常需要 10~30 秒')
+  }
+  genDialog.running = true
+  genDialog.total = ids.length
+  genDialog.done = 0
+  let success = 0
+  let firstItem: WeeklyItem | null = null
+  const failures: string[] = []
+  for (const id of ids) {
+    genDialog.currentName = names.get(id) || ''
+    try {
+      const item = await generateWeekly({ scope: 'PROJECT', projectId: id, weekStart })
+      success += 1
+      if (!firstItem) firstItem = item
+    } catch (err) {
+      failures.push(`${genDialog.currentName}：${(err as Error)?.message || '生成失败'}`)
+    }
+    genDialog.done += 1
+  }
+  genDialog.running = false
+  genDialog.currentName = ''
+  genDialog.visible = false
+  projectFilters.weekStart = weekStart
+  await loadList()
+  if (success) ElMessage.success(`已生成 ${success} 份项目周报`)
+  if (failures.length) {
+    await ElMessageBox.alert(failures.join('；'), `${failures.length} 个项目生成失败`, {
+      type: 'warning'
+    })
+  } else if (success === 1 && firstItem) {
+    // 只生成一份时沿用原来的习惯，直接打开详情
+    await openDetail(firstItem)
+  }
+}
+
+/** 列表行内快速确认：不打开详情，确认后原地刷新状态 */
+const quickConfirm = async (row: any) => {
   try {
     await ElMessageBox.confirm(
-      '确认后周报归档，不再随日志自动变化，正文也不能再编辑。确认提交？',
+      `确认后「${row.title || row.weekLabel}」归档，不再随日志变化，正文也不能再编辑。确认提交？`,
       '确认周报',
       { type: 'warning', confirmButtonText: '确认归档', cancelButtonText: '再看看' }
     )
   } catch {
     return
   }
-  confirming.value = true
   try {
-    if (editing.value && dirty.value) await save()
-    current.value = await confirmWeekly(current.value.id)
-    editing.value = false
+    await confirmWeekly(String(row.id))
     ElMessage.success('周报已确认归档')
     await loadList()
-  } finally {
-    confirming.value = false
-  }
-}
-
-const regenerate = async () => {
-  if (!current.value) return
-  if (
-    !(await confirmWeeklyOverwrite({
-      scope: current.value.scope,
-      projectId: current.value.projectId,
-      weekStart: current.value.weekStart
-    }))
-  ) {
-    return
-  }
-  notifyAiHint()
-  generating.value = true
-  try {
-    const item = await generateWeekly({
-      scope: current.value.scope,
-      projectId: current.value.scope === 'PROJECT' ? current.value.projectId : undefined,
-      weekStart: current.value.weekStart
-    })
-    current.value = item
-    form.title = item.title
-    form.content = item.content || ''
-    editing.value = false
-    ElMessage.success('已重新生成')
-    await loadList()
-  } finally {
-    generating.value = false
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
   }
 }
 
@@ -432,25 +462,22 @@ onMounted(async () => {
             <el-button @click="reset">重置</el-button>
             <span class="spacer"></span>
             <el-button :icon="RefreshCw" circle :loading="loading" aria-label="刷新" @click="loadList" />
-            <el-button :disabled="!projectFilters.projectId" @click="openPreview">
-              依据日志
-            </el-button>
-            <span v-if="!projectFilters.projectId" class="gen-hint">
-              {{ options.projects.length ? '请先在左侧选择项目' : '没有可生成周报的项目' }}
-            </span>
-            <span v-else-if="!canGenerate" class="gen-hint">
-              仅该项目的项目经理 / PMO 可生成
-            </span>
+            <el-tooltip content="先在上方选择项目，可预览生成周报依据的日志" placement="top">
+              <span>
+                <el-button :disabled="!projectFilters.projectId" @click="openPreview">
+                  依据日志
+                </el-button>
+              </span>
+            </el-tooltip>
             <el-tooltip
-              :content="`按所选周次（${weekLabelOf(projectFilters.weekStart)}）汇总所选项目日志生成周报；已有则覆盖并升版本（需该项目的项目经理）`"
+              content="可一次选择多个项目批量生成；同一项目同一周已有周报会覆盖并升版本"
               placement="top"
             >
               <el-button
                 type="primary"
                 :icon="Sparkles"
-                :loading="generating"
-                :disabled="!canGenerate"
-                @click="generateProject"
+                :disabled="!genProjects.length"
+                @click="openGenerateDialog"
               >
                 生成周报
               </el-button>
@@ -548,103 +575,6 @@ onMounted(async () => {
         @size-change="search"
       />
     </div>
-
-    <el-drawer
-      v-model="drawer.visible"
-      title="周报详情"
-      size="min(1180px, 94vw)"
-      class="weekly-drawer"
-      :close-on-click-modal="false"
-      destroy-on-close
-    >
-      <div v-loading="drawer.loading" class="weekly-detail">
-        <div v-if="current" class="detail-head">
-          <div class="head-line">
-            <h3 class="detail-title">{{ current.title }}</h3>
-            <span v-if="stats.dateFrom" class="period">{{ stats.dateFrom }} ~ {{ stats.dateTo }}</span>
-          </div>
-          <div class="meta-row">
-            <el-tag size="small" effect="plain">{{ current.weekLabel }}</el-tag>
-            <el-tag size="small" effect="plain">
-              {{ current.scope === 'PROJECT' ? current.projectName : '个人周总结' }}
-            </el-tag>
-            <el-tag :type="current.status === 'CONFIRMED' ? 'success' : 'warning'" size="small">
-              {{ STATUS_LABEL[current.status] || current.status }}
-            </el-tag>
-            <el-tag size="small" type="info" effect="plain">
-              {{ SOURCE_LABEL[current.source] || current.source }}
-            </el-tag>
-            <el-tag size="small" type="info" effect="plain">v{{ current.revision }}</el-tag>
-            <!-- 生成本条周报所用的提示词模板（含部门定制） -->
-            <el-tooltip v-if="stats.promptName" content="本次生成使用的提示词模板" placement="top">
-              <el-tag size="small" type="info" effect="plain">提示词：{{ stats.promptName }}</el-tag>
-            </el-tooltip>
-            <span v-if="current.confirmTime" class="meta-text">
-              {{ current.confirmName }} 于 {{ current.confirmTime }} 确认
-            </span>
-          </div>
-
-          <el-alert
-            v-if="!current.aiUsed"
-            type="warning"
-            :closable="false"
-            show-icon
-            :title="current.aiMessage || 'AI 生成不可用，已降级为数据模板，请人工补充'"
-            class="ai-alert"
-          />
-
-          <div v-if="stats.totalHours !== undefined" class="stats-row">
-            <div class="stat">
-              <span class="stat-label">日志</span>
-              <span class="stat-value"><b>{{ stats.logCount ?? 0 }}</b> 条</span>
-            </div>
-            <div class="stat">
-              <span class="stat-label">工时</span>
-              <span class="stat-value"><b>{{ stats.totalHours ?? 0 }}</b> h</span>
-            </div>
-            <div v-if="current.scope === 'PROJECT'" class="stat">
-              <span class="stat-label">参与人</span>
-              <span class="stat-value"><b>{{ stats.memberCount ?? 0 }}</b> 人</span>
-            </div>
-            <div class="stat">
-              <span class="stat-label">问题 / 风险</span>
-              <span class="stat-value"><b>{{ stats.riskLogCount ?? 0 }}</b> 条</span>
-            </div>
-          </div>
-
-          <div v-if="stats.byProject?.length" class="project-row">
-            <span v-for="item in stats.byProject.slice(0, 8)" :key="item.name" class="project-chip">
-              {{ item.name }} · {{ item.hours }}h
-            </span>
-          </div>
-        </div>
-
-        <div class="detail-body">
-          <template v-if="editing">
-            <el-input v-model="form.title" maxlength="200" show-word-limit class="edit-title" />
-            <el-input
-              v-model="form.content"
-              type="textarea"
-              :rows="22"
-              resize="vertical"
-              placeholder="周报正文（支持 Markdown）"
-            />
-          </template>
-          <div v-else class="markdown-body" v-html="rendered"></div>
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="drawer-footer">
-          <el-button @click="drawer.visible = false">关闭</el-button>
-          <span class="spacer"></span>
-          <el-button :loading="generating" @click="regenerate">重新生成</el-button>
-          <el-button v-if="canEdit" @click="toggleEdit">{{ editing ? '取消编辑' : '编辑' }}</el-button>
-          <el-button v-if="editing" type="primary" :loading="saving" @click="save">保存修改</el-button>
-          <el-button v-if="canEdit" type="primary" :loading="confirming" @click="confirm">确认周报</el-button>
-        </div>
-      </template>
-    </el-drawer>
 
     <!-- 生成前的依据日志：先核对数据，再点生成 -->
     <el-drawer
@@ -748,6 +678,94 @@ onMounted(async () => {
         </div>
       </template>
     </el-drawer>
+
+    <el-dialog
+      v-model="genDialog.visible"
+      title="生成项目周报"
+      width="min(620px, 94vw)"
+      align-center
+      :close-on-click-modal="false"
+      :close-on-press-escape="!genDialog.running"
+      :show-close="!genDialog.running"
+    >
+      <div class="gen-form">
+        <div class="gen-field">
+          <label>周次 <em>*</em></label>
+          <el-date-picker
+            v-model="genDialog.weekStart"
+            type="week"
+            format="YYYY 第 ww 周"
+            value-format="YYYY-MM-DD"
+            :first-day-of-week="1"
+            :clearable="false"
+            :disabled="genDialog.running"
+            placeholder="选择周"
+            style="width: 200px"
+            @change="onGenWeekChange"
+          />
+          <p class="gen-tip">汇总 {{ weekLabelOf(genDialog.weekStart) }} 这一周已生效的工作日志</p>
+        </div>
+        <div class="gen-field">
+          <div class="gen-field-head">
+            <label>项目 <em>*</em></label>
+            <span class="gen-ops">
+              <el-button
+                link
+                type="primary"
+                :disabled="genDialog.running"
+                @click="selectAllGenProjects"
+              >
+                全选
+              </el-button>
+              <el-button
+                link
+                :disabled="genDialog.running || !genDialog.projectIds.length"
+                @click="genDialog.projectIds = []"
+              >
+                清空
+              </el-button>
+            </span>
+          </div>
+          <el-select
+            v-model="genDialog.projectIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            :max-collapse-tags="3"
+            :disabled="genDialog.running"
+            placeholder="选择要生成周报的项目（可多选）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="item in genProjects"
+              :key="String(item.id)"
+              :label="`${item.projectName}（${item.projectCode}）`"
+              :value="String(item.id)"
+            />
+          </el-select>
+          <p class="gen-tip">
+            仅列出你有权生成的项目；同一项目同一周再次生成会覆盖正文并升版本。
+            多选时会逐个生成，项目越多耗时越长。
+          </p>
+        </div>
+        <p v-if="genDialog.running" class="gen-progress">
+          正在生成 {{ Math.min(genDialog.done + 1, genDialog.total) }} /
+          {{ genDialog.total }}：{{ genDialog.currentName }}
+        </p>
+      </div>
+      <template #footer>
+        <el-button :disabled="genDialog.running" @click="genDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="genDialog.running"
+          :disabled="!genDialog.projectIds.length"
+          @click="runBatchGenerate"
+        >
+          {{ genDialog.projectIds.length ? `生成 ${genDialog.projectIds.length} 份` : '生成周报' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -835,7 +853,7 @@ onMounted(async () => {
   justify-content: flex-end;
 }
 
-/* ---------------- 周报详情抽屉（teleport 到 body，需全局选择器） ---------------- */
+/* ---------------- 依据日志抽屉（teleport 到 body，需全局选择器） ---------------- */
 :global(.weekly-drawer .el-drawer__header) {
   margin-bottom: 0;
   padding: 18px 28px;
@@ -854,60 +872,6 @@ onMounted(async () => {
   padding: 12px 28px;
   border-top: 1px solid var(--pms-line, #e8edf6);
   background: #fff;
-}
-
-.weekly-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 20px 32px 24px;
-}
-
-.detail-head {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px 22px;
-  border: 1px solid var(--pms-line, #e8edf6);
-  border-radius: 12px;
-  background: #fff;
-}
-
-.head-line {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.detail-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--pms-text, #111827);
-}
-
-.period {
-  flex-shrink: 0;
-  padding-top: 2px;
-  font-size: 12px;
-  color: var(--pms-text-3, #8b93a7);
-}
-
-.meta-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  row-gap: 8px;
-  flex-wrap: wrap;
-}
-
-.meta-text {
-  font-size: 12px;
-  color: var(--pms-text-3, #8b93a7);
 }
 
 .stats-row {
@@ -972,89 +936,65 @@ onMounted(async () => {
   color: var(--pms-text, #111827);
 }
 
-.project-row {
-  display: flex;
-  gap: 8px;
-  row-gap: 8px;
-  flex-wrap: wrap;
-}
-
-.project-chip {
-  padding: 3px 12px;
-  font-size: 12px;
-  border-radius: 999px;
-  background: var(--pms-bg, #f4f6fa);
-  color: var(--pms-text-2, #4b5563);
-}
-
-.detail-body {
-  padding: 10px 30px 26px;
-  border: 1px solid var(--pms-line, #e8edf6);
-  border-radius: 12px;
-  background: #fff;
-}
-
-.edit-title {
-  margin: 8px 0 10px;
-}
-
-.markdown-body {
-  max-width: 960px;
-  font-size: 13.5px;
-  line-height: 1.95;
-  color: var(--pms-text, #111827);
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.markdown-body :deep(h2),
-.markdown-body :deep(h3),
-.markdown-body :deep(h4) {
-  margin: 24px 0 10px;
-  padding-left: 10px;
-  border-left: 3px solid var(--pms-primary, #4f46e5);
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.6;
-  color: var(--pms-text, #111827);
-}
-
-.markdown-body :deep(h2:first-child),
-.markdown-body :deep(h3:first-child) {
-  margin-top: 12px;
-}
-
-.markdown-body :deep(p) {
-  margin: 8px 0;
-}
-
-.markdown-body :deep(ul),
-.markdown-body :deep(ol) {
-  margin: 8px 0;
-  padding-left: 22px;
-}
-
-.markdown-body :deep(li) {
-  margin: 5px 0;
-}
-
-.markdown-body :deep(li::marker) {
-  color: var(--pms-primary, #4f46e5);
-}
-
-.markdown-body :deep(blockquote) {
-  margin: 10px 0;
-  padding: 8px 14px;
-  border-left: 3px solid var(--pms-primary, #4f46e5);
-  border-radius: 0 8px 8px 0;
-  background: var(--pms-bg, #f4f6fa);
-  color: var(--pms-text-2, #4b5563);
-  font-size: 12.5px;
-}
-
 .drawer-footer {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* ---------------- 批量生成周报弹窗 ---------------- */
+.gen-form {
+  display: grid;
+  gap: 16px;
+}
+
+.gen-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gen-field > label,
+.gen-field-head label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--pms-text-2);
+}
+
+.gen-field em {
+  margin-left: 2px;
+  font-style: normal;
+  color: var(--el-color-danger);
+}
+
+.gen-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gen-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gen-tip {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--pms-text-3);
+}
+
+.gen-progress {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--pms-brand-line);
+  border-radius: 8px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 12.5px;
 }
 </style>

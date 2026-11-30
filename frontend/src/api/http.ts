@@ -1,4 +1,8 @@
-import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
+import axios, {
+  type AxiosError,
+  type AxiosRequestConfig,
+  type InternalAxiosRequestConfig
+} from 'axios'
 import { ElMessage } from 'element-plus'
 
 /** 统一响应体（设计稿 09 §1.1）。 */
@@ -78,9 +82,13 @@ export async function get<T>(url: string, params?: Record<string, unknown>): Pro
   return response.data.data
 }
 
-/** POST 并返回 `data`。 */
-export async function post<T>(url: string, data?: unknown): Promise<T> {
-  const response = await http.post<ApiEnvelope<T>>(url, data)
+/** POST 并返回 `data`；`config` 可覆盖超时等请求配置（AI 类接口需要更长时间）。 */
+export async function post<T>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig
+): Promise<T> {
+  const response = await http.post<ApiEnvelope<T>>(url, data, config)
   return response.data.data
 }
 

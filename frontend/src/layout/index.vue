@@ -218,6 +218,7 @@ const KEEP_ALIVE_VIEWS: Record<string, string> = {
   '/projects': 'ProjectsPage',
   '/changes': 'ChangesPage',
   '/worklogs': 'WorklogsPage',
+  '/weeklies': 'WeekliesPage',
   '/crm': 'CrmPage'
 }
 const cachedViews = ref<string[]>([])

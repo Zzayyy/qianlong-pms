@@ -776,8 +776,13 @@ async def reminder_targets(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("worklog:manage"))],
     dateText: Annotated[str | None, Query(alias="date")] = None,
+    includeReminded: Annotated[bool, Query()] = False,
 ) -> object:
-    """指定日期尚未提交日志、且此前未催办的在岗人员（管理端发起催办用）。"""
+    """指定日期尚未提交日志的在岗人员（管理端发起催办用）。
+
+    默认不含当天已催办过的人；`includeReminded=true` 时会返回并标记 `reminded`，
+    方便隔一段时间再次催办。管理者/领导岗始终不在候选里。
+    """
     text = dateText or date.today().isoformat()
     try:
         date.fromisoformat(text)
@@ -790,7 +795,10 @@ async def reminder_targets(
     )
     return ok(
         await service.reminder_targets(
-            session, log_date=text, dept_ids=dept_ids
+            session,
+            log_date=text,
+            dept_ids=dept_ids,
+            include_reminded=includeReminded,
         )
     )
 

@@ -825,8 +825,13 @@ async def reminder_targets(
     *,
     log_date: str,
     dept_ids: list[int] | None = None,
+    include_reminded: bool = False,
 ) -> list[dict[str, object]]:
-    """待催办人员：在岗、未提交该日日志、且该日尚未催办（管理者/领导岗不再催办）。"""
+    """待催办人员：在岗、未提交该日日志、且该日尚未催办（管理者/领导岗不再催办）。
+
+    `include_reminded=True` 时把「当天已催办但还没提交」的人也带出来（附 `reminded`
+    标记），便于管理者隔一段时间再次催办；默认不含，避免重复打扰。
+    """
     from pms.org.models import SysDept, SysUser
 
     day = _as_date(log_date)
@@ -852,11 +857,12 @@ async def reminder_targets(
             SysUser.deleted == 0,
             SysUser.status == "ENABLED",
             SysUser.id.not_in(submitted),
-            SysUser.id.not_in(reminded),
         )
         .order_by(SysUser.dept_id, SysUser.id)
         .limit(500)
     )
+    if not include_reminded:
+        stmt = stmt.where(SysUser.id.not_in(reminded))
     if dept_ids is not None:
         stmt = stmt.where(SysUser.dept_id.in_(dept_ids))
     if leaders:
@@ -870,6 +876,16 @@ async def reminder_targets(
         )
     )
     dept_names = {int(dept_id): str(name) for dept_id, name in dept_result.all()}
+    reminded_ids: set[int] = set()
+    if include_reminded:
+        rows = await session.execute(
+            select(WlReminder.user_id).where(
+                WlReminder.deleted == 0,
+                WlReminder.log_date == day,
+                WlReminder.user_id.in_({user.id for user in users}),
+            )
+        )
+        reminded_ids = {int(row[0]) for row in rows.all()}
     return [
         {
             "id": user.id,
@@ -877,6 +893,7 @@ async def reminder_targets(
             "realName": user.real_name,
             "deptId": user.dept_id,
             "deptName": dept_names.get(user.dept_id, ""),
+            "reminded": user.id in reminded_ids,
         }
         for user in users
     ]

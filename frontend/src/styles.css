@@ -9,8 +9,8 @@
   --pms-line: #e5eaf3;
   --pms-line-soft: #eef2f8;
   --pms-text: #1d2b45;
-  --pms-text-2: #64748b;
-  --pms-text-3: #7c8da6;
+  --pms-text-2: #5b6b82;
+  --pms-text-3: #6c7d95;
 
   /* ---- 品牌主色（现代蓝） ---- */
   --pms-primary: #356df3;
@@ -90,9 +90,9 @@
   --el-color-info-light-9: #f3f5f9;
 
   --el-text-color-primary: #1d2b45;
-  --el-text-color-regular: #64748b;
-  --el-text-color-secondary: #7c8da6;
-  --el-text-color-placeholder: #a8b5c8;
+  --el-text-color-regular: #5b6b82;
+  --el-text-color-secondary: #6c7d95;
+  --el-text-color-placeholder: #8593a8;
 
   --el-border-color: #dde4ef;
   --el-border-color-light: #e5eaf3;
