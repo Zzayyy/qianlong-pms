@@ -13,9 +13,8 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["element-plus/global"],
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue"]

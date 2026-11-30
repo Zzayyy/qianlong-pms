@@ -954,7 +954,7 @@ const markAllNotices = async () => {
   width: 224px;
   display: flex;
   flex-direction: column;
-  background: var(--pms-surface);
+  background: linear-gradient(180deg, #ffffff 0%, #fbfcff 100%);
   border-right: 1px solid var(--pms-line);
   overflow: hidden;
   transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -973,7 +973,7 @@ const markAllNotices = async () => {
   padding: 0 16px;
   border: 0;
   border-bottom: 1px solid var(--pms-line);
-  background: transparent;
+  background: linear-gradient(180deg, #f3f7ff 0%, #ffffff 100%);
   text-align: left;
   cursor: pointer;
 }
@@ -992,12 +992,22 @@ const markAllNotices = async () => {
 }
 
 .brand-mark i {
-  background: var(--pms-text);
+  background: var(--pms-primary);
   border-radius: 1px;
+  opacity: 0.9;
+}
+
+.brand-mark i:nth-child(2) {
+  opacity: 0.62;
+}
+
+.brand-mark i:nth-child(3) {
+  opacity: 0.42;
 }
 
 .brand-mark i:nth-child(4) {
-  background: var(--pms-primary);
+  background: linear-gradient(135deg, #4b84ff 0%, #2a55c4 100%);
+  opacity: 1;
 }
 
 .brand-text {
@@ -1066,25 +1076,26 @@ const markAllNotices = async () => {
 }
 
 .side-item:hover {
-  background: #f4f7fd;
-  color: var(--pms-text);
+  background: #f0f5ff;
+  color: var(--pms-primary-deep);
 }
 
 .side-item.is-active {
-  background: var(--pms-primary-weak);
+  background: linear-gradient(90deg, #e9f1ff 0%, #f3f8ff 100%);
   color: var(--pms-primary-deep);
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #dde8ff;
 }
 
 .side-item.is-active::before {
   content: '';
   position: absolute;
   left: -10px;
-  top: 9px;
-  bottom: 9px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: var(--pms-primary);
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, #4b84ff 0%, #2a55c4 100%);
 }
 
 .is-collapsed .side-item {
@@ -1108,8 +1119,10 @@ const markAllNotices = async () => {
   align-items: center;
   gap: 8px;
   padding: 0 16px;
-  background: var(--pms-surface);
-  border-bottom: 1px solid var(--pms-line);
+  background:
+    radial-gradient(90% 180% at 100% 0%, rgba(51, 112, 255, 0.14) 0%, rgba(51, 112, 255, 0) 60%),
+    linear-gradient(90deg, #ffffff 0%, #f8faff 58%, #eef4ff 100%);
+  border-bottom: 1px solid var(--pms-brand-line);
 }
 
 .icon-btn {
@@ -1129,8 +1142,8 @@ const markAllNotices = async () => {
 }
 
 .icon-btn:hover {
-  background: #f4f7fd;
-  color: var(--pms-text);
+  background: #e9f1ff;
+  color: var(--pms-primary-deep);
 }
 
 .compact-brand {
@@ -1173,22 +1186,29 @@ const markAllNotices = async () => {
 }
 
 .crumb-link:hover {
-  background: #f1f6ff;
+  background: #e8f0ff;
   color: var(--pms-primary-deep);
+}
+
+.crumb-link svg {
+  color: var(--pms-primary);
 }
 
 .crumb-sep {
   flex: none;
-  color: #c3ccdb;
+  color: #b9c6da;
 }
 
 .crumb-current {
   display: inline-block;
   max-width: 360px;
-  padding: 3px 5px;
+  padding: 3px 10px;
   overflow: hidden;
-  color: var(--pms-text);
-  font-weight: 500;
+  border: 1px solid var(--pms-brand-line);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f1f6ff 0%, #e6efff 100%);
+  color: var(--pms-primary-deep);
+  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
   vertical-align: bottom;
@@ -1251,11 +1271,12 @@ const markAllNotices = async () => {
 }
 
 .notice-item:hover {
-  background: #f5f7fc;
+  background: #f2f7ff;
 }
 
 .notice-item.is-unread {
-  background: #f3f7ff;
+  background: linear-gradient(90deg, #f0f5ff 0%, #f7faff 100%);
+  box-shadow: inset 2px 0 0 var(--pms-primary);
 }
 
 .notice-dot {
@@ -1358,7 +1379,7 @@ const markAllNotices = async () => {
 }
 
 .user-btn:hover {
-  background: #f4f7fd;
+  background: #eef4ff;
 }
 
 .avatar {
@@ -1367,10 +1388,11 @@ const markAllNotices = async () => {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--pms-primary-weak);
-  color: var(--pms-primary-deep);
+  background: var(--pms-brand-grad);
+  color: #ffffff;
   font-size: 12px;
   font-weight: 600;
+  box-shadow: 0 2px 6px -2px rgba(42, 85, 196, 0.55);
 }
 
 .user-caret {
@@ -1384,8 +1406,8 @@ const markAllNotices = async () => {
   display: flex;
   align-items: center;
   padding: 0 12px;
-  background: var(--pms-surface);
-  border-bottom: 1px solid var(--pms-line);
+  background: linear-gradient(180deg, #f8fafe 0%, #eef3fb 100%);
+  border-bottom: 1px solid #e2e9f5;
 }
 
 .tabs {
@@ -1422,19 +1444,25 @@ const markAllNotices = async () => {
 }
 
 .tab:hover {
-  background: #f4f7fd;
-  color: var(--pms-text);
+  background: #e9f0ff;
+  color: var(--pms-primary-deep);
 }
 
 .tab:focus-visible {
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--pms-primary);
+  box-shadow: 0 0 0 2px rgba(51, 112, 255, 0.18);
 }
 
 .tab.is-active {
-  background: var(--pms-primary-weak);
-  border-color: #dbe7ff;
-  color: var(--pms-primary-deep);
-  font-weight: 500;
+  background: var(--pms-brand-grad);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 3px 10px -6px rgba(42, 85, 196, 0.65);
+}
+
+.tab.is-active .tab-icon {
+  opacity: 1;
 }
 
 .tab-icon {
@@ -1469,6 +1497,15 @@ const markAllNotices = async () => {
 .tab-close:hover {
   opacity: 1;
   background: rgba(22, 35, 61, 0.08);
+}
+
+.tab.is-active .tab-close {
+  opacity: 0.85;
+}
+
+.tab.is-active .tab-close:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.24);
 }
 
 /* 标签右键菜单（挂载在 body 下） */
@@ -1564,6 +1601,7 @@ const markAllNotices = async () => {
   gap: 10px;
   padding: 0 16px;
   border-bottom: 1px solid var(--pms-line);
+  background: linear-gradient(180deg, #f3f7ff 0%, #ffffff 100%);
 }
 
 .drawer-body {
@@ -1601,14 +1639,15 @@ const markAllNotices = async () => {
 }
 
 .drawer-item:hover {
-  background: #f4f7fd;
-  color: var(--pms-text);
+  background: #f0f5ff;
+  color: var(--pms-primary-deep);
 }
 
 .drawer-item.is-active {
-  background: var(--pms-primary-weak);
+  background: linear-gradient(90deg, #e9f1ff 0%, #f3f8ff 100%);
   color: var(--pms-primary-deep);
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #dde8ff;
 }
 
 @media (max-width: 768px) {
@@ -1685,10 +1724,11 @@ const markAllNotices = async () => {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--pms-primary-weak);
-  color: var(--pms-primary-deep);
+  background: var(--pms-brand-grad);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 600;
+  box-shadow: 0 2px 6px -2px rgba(42, 85, 196, 0.55);
 }
 
 .pms-nav-popper .pu-text {

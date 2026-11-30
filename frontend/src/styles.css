@@ -14,6 +14,13 @@
   --pms-primary-deep: #2a5fd8;
   --pms-primary-weak: #eef3ff;
 
+  /* 品牌渐变与浅色底：顶栏、标签栏、主按钮等强调面统一取用 */
+  --pms-brand-grad: linear-gradient(135deg, #3d74ef 0%, #2a55c4 100%);
+  --pms-brand-grad-soft: linear-gradient(180deg, #f7faff 0%, #eef4fd 100%);
+  --pms-brand-tint: #eaf1ff;
+  --pms-brand-line: #dbe7ff;
+  --pms-shadow-brand: 0 4px 14px -6px rgba(42, 85, 196, 0.45);
+
   /* 状态色：健康 / 预警 / 风险，KPI、图表与标签统一取用 */
   --pms-ok: #2f9e5f;
   --pms-ok-weak: #eaf7f0;
@@ -86,6 +93,14 @@ body,
   margin-bottom: 0;
 }
 
+/* 页面首块卡片（标题/筛选区）给一层品牌浅色渐变，作为内容区的视觉起点 */
+.pms-page > .pms-card:first-child {
+  background:
+    radial-gradient(120% 180% at 100% 0%, rgba(51, 112, 255, 0.1) 0%, rgba(51, 112, 255, 0) 62%),
+    linear-gradient(180deg, #fbfdff 0%, #ffffff 78%);
+  border-color: var(--pms-brand-line);
+}
+
 .pms-card > h3 {
   display: flex;
   align-items: center;
@@ -136,12 +151,20 @@ body,
 }
 
 /* 投影只给实心主按钮，文字按钮（link/text）保持纯文本 */
-.el-button--primary:not(.is-link):not(.is-text) {
-  box-shadow: 0 1px 2px rgba(51, 112, 255, 0.24);
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
+  background-image: var(--pms-brand-grad);
+  border-color: transparent;
+  box-shadow: 0 2px 8px -2px rgba(42, 95, 216, 0.42);
 }
 
-.el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):hover {
-  box-shadow: 0 3px 10px rgba(51, 112, 255, 0.24);
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain):not(.is-disabled):hover {
+  background-image: linear-gradient(135deg, #4b84ff 0%, #2f66e2 100%);
+  border-color: transparent;
+  box-shadow: 0 4px 14px -4px rgba(51, 112, 255, 0.5);
+}
+
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain):not(.is-disabled):active {
+  box-shadow: 0 1px 4px -1px rgba(42, 95, 216, 0.45);
 }
 
 .el-input__wrapper,
@@ -162,6 +185,8 @@ body,
 .el-table th.el-table__cell {
   font-weight: 600;
   letter-spacing: 0.01em;
+  background-image: var(--pms-brand-grad-soft);
+  color: #4b5a72;
 }
 
 .el-table .cell {
@@ -218,9 +243,16 @@ body,
 }
 
 .el-tabs__nav .el-tabs__item.is-active {
-  background: var(--pms-surface);
+  background: linear-gradient(180deg, #ffffff 0%, #f2f7ff 100%);
   color: var(--pms-primary-deep);
   box-shadow: 0 1px 2px rgba(16, 35, 70, 0.08);
+}
+
+/* 分段单选（列表页常用筛选器）选中态用品牌渐变，和主按钮呼应 */
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background-image: var(--pms-brand-grad);
+  border-color: transparent;
+  box-shadow: 0 1px 5px -1px rgba(42, 95, 216, 0.42);
 }
 
 .el-tabs__nav .el-tabs__item:focus-visible {

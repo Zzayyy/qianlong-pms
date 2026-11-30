@@ -423,10 +423,23 @@ onUnmounted(() => {
 }
 
 .head-main h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 0 4px;
   font-size: 16px;
   font-weight: 600;
   color: var(--pms-text);
+}
+
+/* 标题前的品牌渐变短竖条，给页面一个色彩起点 */
+.head-main h2::before {
+  content: '';
+  flex: none;
+  width: 4px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--pms-brand-grad);
 }
 
 .head-main p {

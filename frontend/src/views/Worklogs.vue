@@ -228,6 +228,28 @@ const STATUS_META: Record<string, { label: string; type: TagType }> = {
 const statusMeta = (status: string) =>
   STATUS_META[status] || { label: status || '-', type: 'info' as TagType }
 
+/** 日志类型 / 状态的颜色档，与样式里的 .is-xxx 一一对应（仅用于区分，不承载业务含义） */
+const LOG_TYPE_TONE: Record<string, string> = {
+  PROJECT: 'is-project',
+  PERSONAL: 'is-personal',
+  MEETING: 'is-meeting',
+  MEETING_COMPANY: 'is-meeting',
+  MEETING_DEPT: 'is-meeting',
+  MEETING_PROJECT: 'is-meeting'
+}
+const logTypeTone = (value: string | undefined) =>
+  LOG_TYPE_TONE[String(value || 'PROJECT').toUpperCase()] || 'is-project'
+
+const STATUS_TONE: Record<string, string> = {
+  DRAFT: 'is-draft',
+  SUBMITTED: 'is-submitted',
+  PENDING_APPROVE: 'is-pending',
+  CONFIRMED: 'is-confirmed',
+  REJECTED: 'is-rejected'
+}
+const statusTone = (status: string) =>
+  STATUS_TONE[String(status || 'DRAFT').toUpperCase()] || 'is-draft'
+
 const localToday = () => {
   const now = new Date()
   const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -1851,17 +1873,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span v-if="selectedTitle" class="editor-project">{{ selectedTitle }}</span>
           </div>
           <div class="editor-head-ops">
-            <el-tag v-if="!pickedCount" type="info" size="small" effect="plain">
-              未选对象
-            </el-tag>
-            <el-tag
-              v-else
-              size="small"
-              effect="plain"
-              :type="isProjectType(form.logType) ? 'primary' : 'success'"
-            >
+            <span v-if="!pickedCount" class="type-chip is-none">未选对象</span>
+            <span v-else class="type-chip" :class="logTypeTone(form.logType)">
               {{ isProjectType(form.logType) ? '项目日志' : logTypeLabel(form.logType) }}
-            </el-tag>
+            </span>
           </div>
         </div>
 
@@ -2021,9 +2036,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span class="editor-day-count">
               {{ dayRows.length }} 条 ·
               <b :class="{ over: dayStrip.over }">{{ dayStrip.hours }}h</b>
-              <el-tag v-if="dayStrip.over" type="warning" size="small" effect="plain">
-                超预警
-              </el-tag>
+              <span v-if="dayStrip.over" class="over-badge">超预警</span>
             </span>
           </div>
           <div class="editor-day-list">
@@ -2181,6 +2194,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="项目 / 类型" min-width="170">
           <template #default="{ row }">
+            <span class="type-mark" :class="logTypeTone(row.logType)" aria-hidden="true"></span>
             <span
               v-if="isProjectType(row.logType)"
               class="project-cell"
@@ -2188,17 +2202,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             >
               {{ rowProjectText(row) }}
             </span>
-            <el-tag
-              v-else
-              size="small"
-              :type="row.logType === 'PERSONAL' ? 'info' : 'success'"
-              effect="plain"
-            >
+            <span v-else class="type-text" :class="logTypeTone(row.logType)">
               {{ logTypeLabel(row.logType) }}
-            </el-tag>
-            <el-tag v-if="row.riskFlag" size="small" type="danger" effect="plain" class="risk-tag">
-              风险
-            </el-tag>
+            </span>
+            <span v-if="row.riskFlag" class="risk-badge">风险</span>
           </template>
         </el-table-column>
         <el-table-column
@@ -2215,9 +2222,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusMeta(row.status).type">
-              {{ statusMeta(row.status).label }}
-            </el-tag>
+            <span class="status-badge" :class="statusTone(row.status)">
+              <i aria-hidden="true"></i>{{ statusMeta(row.status).label }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column v-if="tab === 'team'" label="提交人" width="120">
@@ -2386,30 +2393,30 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </p>
             </div>
             <div class="detail-tags">
-              <el-tag
+              <span
                 v-if="!isProjectType(detail.worklog.logType)"
-                :type="detail.worklog.logType === 'PERSONAL' ? 'info' : 'success'"
-                effect="plain"
+                class="type-chip"
+                :class="logTypeTone(detail.worklog.logType)"
               >
                 {{ logTypeLabel(detail.worklog.logType) }}
-              </el-tag>
-              <el-tag :type="statusMeta(detail.worklog.status).type">
-                {{ statusMeta(detail.worklog.status).label }}
-              </el-tag>
-              <el-tag v-if="detail.worklog.riskFlag" type="danger" effect="plain">风险</el-tag>
+              </span>
+              <span class="status-badge" :class="statusTone(detail.worklog.status)">
+                <i aria-hidden="true"></i>{{ statusMeta(detail.worklog.status).label }}
+              </span>
+              <span v-if="detail.worklog.riskFlag" class="risk-badge">风险</span>
             </div>
           </div>
 
           <div class="metrics">
-            <div class="metric">
+            <div class="metric is-date">
               <span>日期</span>
               <b>{{ detail.worklog.logDate }}</b>
             </div>
-            <div class="metric">
+            <div class="metric is-hours">
               <span>工时</span>
               <b>{{ detail.worklog.totalHours }}h</b>
             </div>
-            <div class="metric">
+            <div class="metric is-linked">
               <span>关联</span>
               <b>{{
                 detail.worklog.taskName ||
@@ -2422,7 +2429,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   : '未关联')
               }}</b>
             </div>
-            <div class="metric">
+            <div class="metric" :class="detail.worklog.lateDays > 0 ? 'is-late' : 'is-submit'">
               <span>{{ detail.worklog.lateDays > 0 ? '补填' : '提交时间' }}</span>
               <b>
                 {{
@@ -2452,7 +2459,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <p class="detail-text">{{ displayText(detail.worklog.plan) || '—' }}</p>
           </section>
           <!-- 问题与阻塞少填：没内容时整块不出现，有内容才排在明日计划下方 -->
-          <section v-if="displayText(detail.worklog.problem)" class="detail-section">
+          <section v-if="displayText(detail.worklog.problem)" class="detail-section is-problem">
             <h4>问题与阻塞</h4>
             <p class="detail-text">{{ displayText(detail.worklog.problem) }}</p>
           </section>
@@ -2607,13 +2614,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :class="{ 'is-read': item.status === 'READ' }"
           >
             <div class="ri-head">
-              <el-tag
-                size="small"
-                effect="plain"
-                :type="item.status === 'READ' ? 'info' : 'warning'"
+              <span
+                class="status-badge"
+                :class="item.status === 'READ' ? 'is-draft' : 'is-submitted'"
               >
-                {{ item.status === 'READ' ? '已读' : '待处理' }}
-              </el-tag>
+                <i aria-hidden="true"></i>{{ item.status === 'READ' ? '已读' : '待处理' }}
+              </span>
               <span class="ri-date">{{ item.logDate }}</span>
               <span class="ri-type">{{ item.remindType === 'AUTO' ? '系统催办' : '手动催办' }}</span>
             </div>
@@ -3033,6 +3039,19 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 14.5px;
   font-weight: 600;
   color: var(--pms-text);
+}
+
+/* 左栏与填写区标题共用品牌渐变短条，和系统其他页面标题呼应 */
+.rail-head h3::before,
+.editor-title h3::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 13px;
+  margin-right: 7px;
+  border-radius: 2px;
+  background: var(--pms-brand-grad);
+  vertical-align: -1px;
 }
 
 .rail-count {
@@ -3936,12 +3955,205 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .hours-cell {
+  display: inline-block;
+  min-width: 46px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #f4f7fc;
+  color: var(--pms-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 类型 / 状态色标 ----------------
+   色彩只用来区分「日志类型」和「流转状态」两类信息：
+   类型用小圆点 + 彩色文字，状态用柔和底色的胶囊；正文保持中性色。 */
+.type-mark {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--pms-text-3);
+}
+
+.type-mark.is-project,
+.type-chip.is-project::before {
+  background: #3370ff;
+}
+
+.type-mark.is-personal,
+.type-chip.is-personal::before {
+  background: #7c6cf0;
+}
+
+.type-mark.is-meeting,
+.type-chip.is-meeting::before {
+  background: #2f9e5f;
+}
+
+.type-text {
   font-weight: 500;
 }
 
-.risk-tag {
-  margin-left: 4px;
+.type-text.is-project {
+  color: var(--pms-primary-deep);
+}
+
+.type-text.is-personal {
+  color: #5b49c9;
+}
+
+.type-text.is-meeting {
+  color: #167a52;
+}
+
+.type-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #f4f7fc;
+  color: var(--pms-text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.type-chip::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pms-text-3);
+}
+
+.type-chip.is-project {
+  border-color: #dce8ff;
+  background: #eef3ff;
+  color: var(--pms-primary-deep);
+}
+
+.type-chip.is-personal {
+  border-color: #e5defb;
+  background: #f3f0ff;
+  color: #5b49c9;
+}
+
+.type-chip.is-meeting {
+  border-color: #d5ecdf;
+  background: #e9f7f1;
+  color: #167a52;
+}
+
+.type-chip.is-none {
+  border-color: var(--pms-line);
+  background: #f7f9fd;
+  color: var(--pms-text-3);
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.status-badge i {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.status-badge.is-draft {
+  border-color: #e3e9f2;
+  background: #f4f7fb;
+  color: #5b6779;
+}
+
+.status-badge.is-submitted {
+  border-color: #f3e0bb;
+  background: #fff6e6;
+  color: #9a5b00;
+}
+
+.status-badge.is-pending {
+  border-color: #e2d8fb;
+  background: #f3efff;
+  color: #6a45c8;
+}
+
+.status-badge.is-confirmed {
+  border-color: #d2ebda;
+  background: #eaf7ef;
+  color: #1f7a44;
+}
+
+.status-badge.is-rejected {
+  border-color: #f6d5d5;
+  background: #fdeeee;
+  color: #b02a2a;
+}
+
+.risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 1px solid #f6d5d5;
+  border-radius: 6px;
+  background: #fdeeee;
+  color: #b02a2a;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: 1px;
+}
+
+.risk-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* 当日工时超预警：与风险徽章同尺寸，换成琥珀色 */
+.over-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 1px solid #f3e0bb;
+  border-radius: 6px;
+  background: #fff6e6;
+  color: #9a5b00;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: 1px;
 }
 
 .pager {
@@ -4081,6 +4293,36 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   min-width: 0;
 }
 
+/* 详情四格：各给一层很浅的底色，扫读时能快速定位信息类型 */
+.metric.is-date {
+  border-color: #e1eaf9;
+  background: linear-gradient(180deg, #f8fbff 0%, #f2f7ff 100%);
+}
+
+.metric.is-hours {
+  border-color: #dcefe4;
+  background: linear-gradient(180deg, #f8fdfa 0%, #eef8f2 100%);
+}
+
+.metric.is-linked {
+  border-color: #e6e1f9;
+  background: linear-gradient(180deg, #faf9ff 0%, #f3f1fe 100%);
+}
+
+.metric.is-submit {
+  border-color: #e7ecf4;
+  background: linear-gradient(180deg, #fafcff 0%, #f5f8fc 100%);
+}
+
+.metric.is-late {
+  border-color: #f5e4c4;
+  background: linear-gradient(180deg, #fffbf3 0%, #fff5e6 100%);
+}
+
+.metric.is-late span {
+  color: #9a5b00;
+}
+
 .metric span {
   font-size: 11.5px;
   color: var(--pms-text-3);
@@ -4104,6 +4346,24 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 13px;
   font-weight: 600;
   color: var(--pms-text);
+}
+
+/* 问题与阻塞：淡琥珀底 + 左侧细条，提示这是需要额外关注的一段内容 */
+.detail-section.is-problem {
+  padding: 10px 12px;
+  border: 1px solid #f5e4c4;
+  border-left: 3px solid #d68a12;
+  border-radius: 8px;
+  background: #fffbf3;
+}
+
+.detail-section.is-problem h4 {
+  color: #9a5b00;
+}
+
+.detail-section.is-problem .detail-text {
+  border-color: #f3e6cd;
+  background: #fffdf8;
 }
 
 .detail-text {
