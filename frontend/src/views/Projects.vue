@@ -1573,13 +1573,24 @@ const loadDetail = async (id: string, tab?: unknown) => {
     weeklyPage.value.pageNum = 1
     weeklyTargetReport.value = null
     await loadWeeklies()
+    // 换项目时团队日志回到本周第一页，避免沿用上一个项目的筛选
+    projectLogsScope.value = 'WEEK'
+    projectLogsKeyword.value = ''
+    projectLogsPage.value.pageNum = 1
+    projectLogs.value = []
+    projectLogsTotal.value = 0
+    projectLogsSummary.value = null
     // 标签栏与面包屑改用项目名，同时打开多个项目时不再是一排「项目详情」
     setPageTitle(pagePath, String(detail.value.projectName || ''))
     const target = typeof tab === 'string' ? tab : 'plan'
     const allowed = new Set(['team', 'plan', 'risks', 'issues', 'docs'])
     if (store.has('change:view')) allowed.add('changes')
-    if (canViewWeekly.value) allowed.add('weekly')
+    if (canViewWeekly.value) {
+      allowed.add('weekly')
+      allowed.add('logs')
+    }
     activeTab.value = allowed.has(target) ? target : 'plan'
+    if (activeTab.value === 'logs') void loadProjectLogs()
     await nextTick()
     pageEl.value?.scrollIntoView({ block: 'start' })
   } catch {
@@ -1594,6 +1605,7 @@ const loadDetail = async (id: string, tab?: unknown) => {
 watch(activeTab, (value) => {
   if (isDetailView && value === 'risks' && detail.value.id) void loadAlerts()
   if (isDetailView && value === 'issues' && detail.value.id) void loadIssueStats()
+  if (isDetailView && value === 'logs' && detail.value.id) void loadProjectLogs()
   // 明细页签里改过风险 / 变更后回到概览，动态要跟上
   if (isDetailView && detail.value.id) void loadActivities(String(detail.value.id))
 })
@@ -1749,6 +1761,14 @@ const teamLogKeyword = ref('')
 const teamLogPage = ref({ pageNum: 1, pageSize: 20 })
 const teamLogTotal = ref(0)
 const teamLogSummary = ref<TeamWorklogSummary | null>(null)
+/* 项目详情「团队日志」主页签：与周报里的子页签同源，默认看本周、可切整个项目周期 */
+const projectLogs = ref<Record<string, unknown>[]>([])
+const projectLogsLoading = ref(false)
+const projectLogsTotal = ref(0)
+const projectLogsSummary = ref<TeamWorklogSummary | null>(null)
+const projectLogsScope = ref<'WEEK' | 'ALL'>('WEEK')
+const projectLogsKeyword = ref('')
+const projectLogsPage = ref({ pageNum: 1, pageSize: 20 })
 const weeklyEditing = ref(false)
 const weeklySaving = ref(false)
 const weeklyForm = ref({ title: '', content: '' })
@@ -1883,6 +1903,49 @@ const loadTeamLogs = async () => {
 const searchTeamLogs = () => {
   teamLogPage.value.pageNum = 1
   loadTeamLogs()
+}
+
+/* ------------------------------ 团队日志（项目主页签） ------------------------------ */
+/** 本周一与本周日（ISO 周，项目团队日志「本周」范围）。 */
+const currentWeekRange = () => {
+  const start = mondayOf()
+  const endDate = new Date(`${start}T00:00:00`)
+  endDate.setDate(endDate.getDate() + 6)
+  const month = String(endDate.getMonth() + 1).padStart(2, '0')
+  const day = String(endDate.getDate()).padStart(2, '0')
+  return { start, end: `${endDate.getFullYear()}-${month}-${day}` }
+}
+
+/** 项目团队日志：按「本周 / 整个项目周期」取已生效日志，附人数与工时汇总。 */
+const loadProjectLogs = async () => {
+  if (!detail.value.id || !canViewWeekly.value) return
+  projectLogsLoading.value = true
+  try {
+    const weekOnly = projectLogsScope.value === 'WEEK'
+    const week = currentWeekRange()
+    const data = await projectTeamWorklogs({
+      projectId: detail.value.id,
+      dateFrom: weekOnly ? week.start : undefined,
+      dateTo: weekOnly ? week.end : undefined,
+      keyword: projectLogsKeyword.value.trim() || undefined,
+      pageNum: projectLogsPage.value.pageNum,
+      pageSize: projectLogsPage.value.pageSize
+    })
+    projectLogs.value = data.list || []
+    projectLogsTotal.value = Number(data.total || 0)
+    projectLogsSummary.value = data.summary || null
+  } catch {
+    projectLogs.value = []
+    projectLogsTotal.value = 0
+    projectLogsSummary.value = null
+  } finally {
+    projectLogsLoading.value = false
+  }
+}
+
+const searchProjectLogs = () => {
+  projectLogsPage.value.pageNum = 1
+  void loadProjectLogs()
 }
 
 const openWeeklyReport = async (row: any) => {
@@ -3607,6 +3670,80 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <p class="issue-tip">
               工时占比 = 问题工时 / 项目实际工时；问题工时需在日志中关联问题后统计（下一步接入）。
             </p>
+          </el-tab-pane>
+
+          <el-tab-pane v-if="canViewWeekly" label="团队日志" name="logs" lazy>
+            <div class="pane-ops">
+              <el-radio-group v-model="projectLogsScope" size="small" @change="searchProjectLogs">
+                <el-radio-button value="WEEK">本周</el-radio-button>
+                <el-radio-button value="ALL">整个项目周期</el-radio-button>
+              </el-radio-group>
+              <el-input
+                v-model="projectLogsKeyword"
+                size="small"
+                clearable
+                style="width: 200px"
+                placeholder="搜索内容 / 问题 / 计划"
+                @keyup.enter="searchProjectLogs"
+                @clear="searchProjectLogs"
+              />
+              <el-button size="small" :loading="projectLogsLoading" @click="loadProjectLogs">
+                刷新
+              </el-button>
+              <span class="pane-spacer"></span>
+              <span class="block-tip">
+                实时数据 · {{ projectLogsSummary?.memberCount ?? 0 }} 人参与 /
+                {{ projectLogsSummary?.totalHours ?? 0 }} h
+              </span>
+            </div>
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              class="team-log-tip"
+              title="日志为实时数据；周报正文里的统计是生成时的快照，补填日志后两者可能不一致"
+            />
+            <el-table
+              v-loading="projectLogsLoading"
+              :data="projectLogs"
+              size="small"
+              max-height="460"
+              empty-text="当前范围内没有已生效的团队日志"
+            >
+              <el-table-column label="日期" prop="logDate" width="110" />
+              <el-table-column label="填报人" width="100">
+                <template #default="{ row }">{{ row.realName || row.userName || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="任务" min-width="130" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.taskName || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="工时" width="80" align="right">
+                <template #default="{ row }">{{ Number(row.totalHours || 0) }} h</template>
+              </el-table-column>
+              <el-table-column label="内容" min-width="240" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.content || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="问题 / 风险" min-width="170" show-overflow-tooltip>
+                <template #default="{ row }">
+                  {{ row.riskFlag ? row.problem || '已标记风险' : row.problem || '—' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag size="small" effect="plain">
+                    {{ LOG_STATUS_LABEL[row.status] || row.status }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-pagination
+              v-model:current-page="projectLogsPage.pageNum"
+              :page-size="projectLogsPage.pageSize"
+              :total="projectLogsTotal"
+              layout="total, prev, pager, next"
+              class="weekly-pager"
+              @current-change="loadProjectLogs"
+            />
           </el-tab-pane>
 
           <el-tab-pane label="文档" name="docs">
@@ -5981,4 +6118,5 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     justify-content: center;
   }
 }
+
 </style>
