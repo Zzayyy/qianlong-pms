@@ -33,7 +33,12 @@ from pms.project.models import (
     PrjStageMember,
     PrjTask,
 )
-from pms.project.progress import StageProgress, TaskProgress, project_progress, stage_progress
+from pms.project.progress import (
+    StageProgress,
+    plan_stage_progress,
+    plan_stage_status,
+    project_progress,
+)
 from pms.project.state import (
     TASK_TYPES,
     MilestoneStatus,
@@ -86,6 +91,18 @@ _PROJECT_STATUS_TEXT: Final[dict[str, str]] = {
     "TERMINATED": "已终止",
     "CLOSED": "已关闭",
 }
+
+_STAGE_STATUS_TEXT: Final[dict[str, str]] = {
+    "NOT_STARTED": "未开始",
+    "IN_PROGRESS": "进行中",
+    "DONE": "已完成",
+    "CANCELLED": "已取消",
+}
+
+
+def _auto_reason(reason: str, fallback: str) -> str:
+    """变更原因留空时自动生成，避免阶段维护每次都强制用户填写。"""
+    return (reason or "").strip() or fallback
 
 
 def _value_text(value: object) -> str:
@@ -856,38 +873,89 @@ async def freeze_baseline(
     return baseline
 
 
-async def recalc_progress(session: AsyncSession, project_id: int) -> float:
-    """重算项目进度：任务加权 → 阶段加权 → 项目进度。"""
-    stages = await list_stages(session, project_id)
-    tasks = await list_tasks(session, project_id)
-    by_stage: dict[int, list[TaskProgress]] = {}
-    for task in tasks:
-        by_stage.setdefault(task.stage_id, []).append(
-            TaskProgress(weight=float(task.weight), progress=float(task.progress))
-        )
-    stage_inputs = [
-        StageProgress(
-            weight=float(stage.weight),
-            progress=(
-                stage_progress(by_stage.get(stage.id, []))
-                if stage.id in by_stage
-                else float(stage.progress)
-            ),
-        )
+def stage_plan_progress(stage: PrjStage, today: date | None = None) -> float:
+    """单个阶段按计划时间计算的展示进度（不落库）。"""
+    return plan_stage_progress(
+        status=stage.status,
+        plan_start=stage.plan_start,
+        plan_end=stage.plan_end,
+        actual_end=stage.actual_end,
+        today=today,
+    )
+
+
+def project_plan_progress(stages: list[PrjStage], today: date | None = None) -> float:
+    """按阶段计划进度加权计算项目进度（不落库，供读接口展示）。"""
+    inputs = [
+        StageProgress(weight=float(stage.weight), progress=stage_plan_progress(stage, today))
         for stage in stages
+        if stage.status != "CANCELLED"
     ]
-    value = project_progress(stage_inputs)
+    return project_progress(inputs)
+
+
+async def preview_progress_map(
+    session: AsyncSession, project_ids: set[int]
+) -> dict[int, float]:
+    """批量计算多个项目「此刻」的计划进度（列表页展示用，不落库）。"""
+    ids = {int(item) for item in project_ids if item}
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(
+            PrjStage.project_id,
+            PrjStage.status,
+            PrjStage.weight,
+            PrjStage.plan_start,
+            PrjStage.plan_end,
+            PrjStage.actual_end,
+        ).where(PrjStage.project_id.in_(ids), PrjStage.deleted == 0)
+    )
+    today = date.today()
+    grouped: dict[int, list[StageProgress]] = {}
+    for project_id, status, weight, plan_start, plan_end, actual_end in rows.all():
+        code = str(status or "")
+        if code == "CANCELLED":
+            continue
+        grouped.setdefault(int(project_id), []).append(
+            StageProgress(
+                weight=float(weight or 0),
+                progress=plan_stage_progress(
+                    status=code,
+                    plan_start=plan_start,
+                    plan_end=plan_end,
+                    actual_end=actual_end,
+                    today=today,
+                ),
+            )
+        )
+    return {project_id: project_progress(items) for project_id, items in grouped.items()}
+
+
+async def recalc_progress(session: AsyncSession, project_id: int) -> float:
+    """重算项目进度：阶段按计划时间计算 → 阶段加权 → 项目进度。
+
+    任务体系已从项目页移除，阶段进度不再由任务加权，而是按计划起止日期
+    推算（`plan_stage_progress`）；已取消的阶段不参与项目进度加权。
+    """
+    stages = await list_stages(session, project_id)
     project = await _get_project(session, project_id)
-    project.progress = value
+    today = date.today()
     for stage in stages:
-        if stage.id in by_stage:
-            stage.progress = stage_progress(by_stage[stage.id])
-            # 任务有了进度，阶段自动进入「进行中」；完成阶段仍需人工点击（要校验交付文档）
-            if stage.progress > 0 and stage.status == "NOT_STARTED":
-                stage.status = "IN_PROGRESS"
-                if stage.actual_start is None:
-                    # 自动开工同样记录实际开始日，避免报表/基线里这一列为空
-                    stage.actual_start = date.today().isoformat()
+        stage.progress = stage_plan_progress(stage, today)
+        effective = plan_stage_status(
+            status=stage.status,
+            plan_start=stage.plan_start,
+            today=today,
+            project_status=project.status,
+        )
+        if effective == "IN_PROGRESS" and stage.status == "NOT_STARTED":
+            # 到了计划开始日自动开工，实际开始日只在第一次推进时落库
+            stage.status = "IN_PROGRESS"
+            if stage.actual_start is None:
+                stage.actual_start = today.isoformat()
+    value = project_plan_progress(stages, today)
+    project.progress = value
     await session.flush()
     return value
 
@@ -1119,7 +1187,7 @@ async def create_stage(
             session,
             project_id=project_id,
             title="新增阶段",
-            reason=reason,
+            reason=_auto_reason(reason, f"新增阶段「{stage.stage_name}」"),
             operator_id=operator_id,
             change_type="SCHEDULE",
             biz_type="STAGE",
@@ -1402,7 +1470,7 @@ async def update_stage(
 
     `member_ids` 为 None 表示本次不改参与人，传空列表则清空。
 
-    字段确有变化时写一条「编辑阶段」留痕，`reason` 必填。
+    字段确有变化时写一条「编辑阶段」留痕，`reason` 留空时自动生成。
     """
     stage = await _get_stage(session, project_id, stage_id)
     before_name = stage.stage_name
@@ -1427,7 +1495,7 @@ async def update_stage(
         session,
         project_id=project_id,
         title="编辑阶段",
-        reason=reason,
+        reason=_auto_reason(reason, f"编辑阶段「{stage.stage_name}」"),
         operator_id=operator_id,
         change_type="SCHEDULE",
         biz_type="STAGE",
@@ -1450,7 +1518,7 @@ async def delete_stage(
     operator_id: int = 0,
     reason: str = "",
 ) -> None:
-    """删除阶段（存在关联任务时拒绝，避免任务悬挂）；`reason` 必填。"""
+    """删除阶段（存在关联任务时拒绝，避免任务悬挂）；`reason` 留空时自动生成。"""
     stage = await _get_stage(session, project_id, stage_id)
     count_stmt = select(func.count(PrjTask.id)).where(
         PrjTask.project_id == project_id,
@@ -1468,7 +1536,7 @@ async def delete_stage(
         session,
         project_id=project_id,
         title="删除阶段",
-        reason=reason,
+        reason=_auto_reason(reason, f"删除阶段「{stage_name}」"),
         operator_id=operator_id,
         change_type="SCHEDULE",
         biz_type="STAGE",
@@ -1485,8 +1553,23 @@ async def change_stage_status(
     operator_id: int = 0,
     reason: str = "",
 ) -> PrjStage:
-    """推进阶段状态；完成前按参数校验节点交付文档（R-PRJ-06）；`reason` 必填。"""
+    """推进阶段状态；完成前按参数校验节点交付文档（R-PRJ-06）；`reason` 留空时自动生成。"""
     stage = await _get_stage(session, project_id, stage_id)
+    # 进度按计划时间走之后，到了计划开始日的阶段视为已开工：
+    # 直接点「完成」时先把库里的「未开始」推进到「进行中」，避免状态机拒绝。
+    if stage.status == TaskStatus.NOT_STARTED and target == TaskStatus.DONE:
+        project = await _get_project(session, project_id)
+        if (
+            plan_stage_status(
+                status=stage.status,
+                plan_start=stage.plan_start,
+                project_status=project.status,
+            )
+            == "IN_PROGRESS"
+        ):
+            stage.status = TaskStatus.IN_PROGRESS
+            if stage.actual_start is None:
+                stage.actual_start = date.today().isoformat()
     before_status = stage.status
     status = assert_task_transit(stage.status, target)
     if status is TaskStatus.DONE:
@@ -1511,7 +1594,10 @@ async def change_stage_status(
         session,
         project_id=project_id,
         title="变更阶段状态",
-        reason=reason,
+        reason=_auto_reason(
+            reason,
+            f"阶段「{stage.stage_name}」状态变更为{_STAGE_STATUS_TEXT.get(str(status), str(status))}",
+        ),
         operator_id=operator_id,
         change_type="SCHEDULE",
         biz_type="STAGE",

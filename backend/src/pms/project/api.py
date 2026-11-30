@@ -24,6 +24,7 @@ from pms.org.models import SysDept, SysUser
 from pms.project import alerts as alert_service
 from pms.project import service
 from pms.project.models import PrjProject, PrjStage
+from pms.project.progress import plan_stage_progress, plan_stage_status
 from pms.project.visibility import (
     can_manage_stage_tasks,
     can_view_project,
@@ -67,31 +68,52 @@ async def _current_stage_map(
     rows = await session.execute(
         select(
             PrjStage.project_id,
+            PrjProject.status,
             PrjStage.stage_name,
             PrjStage.status,
-            PrjStage.progress,
             PrjStage.owner_id,
             PrjStage.plan_start,
             PrjStage.plan_end,
+            PrjStage.actual_end,
         )
+        .join(PrjProject, PrjProject.id == PrjStage.project_id)
         .where(PrjStage.project_id.in_(project_ids), PrjStage.deleted == 0)
         .order_by(PrjStage.project_id, PrjStage.seq, PrjStage.id)
     )
     stages: dict[int, dict[str, object]] = {}
     totals: dict[int, int] = {}
-    for project_id, stage_name, status, progress, owner_id, plan_start, plan_end in rows.all():
+    for (
+        project_id,
+        project_status,
+        stage_name,
+        status,
+        owner_id,
+        plan_start,
+        plan_end,
+        actual_end,
+    ) in rows.all():
         code = str(status or "")
         if code == "CANCELLED":
             continue
         key = int(project_id)
         totals[key] = totals.get(key, 0) + 1
         # 已完成的阶段跳过，第一个未完成的就是「当前阶段」
+        effective = plan_stage_status(
+            status=code,
+            plan_start=plan_start,
+            project_status=str(project_status or ""),
+        )
         if code == "DONE" or key in stages:
             continue
         stages[key] = {
             "currentStage": str(stage_name or ""),
-            "currentStageStatus": code,
-            "currentStageProgress": round(float(progress or 0), 1),
+            "currentStageStatus": effective,
+            "currentStageProgress": round(
+                plan_stage_progress(
+                    status=code, plan_start=plan_start, plan_end=plan_end, actual_end=actual_end
+                ),
+                1,
+            ),
             "currentStageOwnerId": int(owner_id or 0),
             "currentStageStart": str(plan_start or ""),
             "currentStageEnd": str(plan_end or ""),
@@ -119,9 +141,15 @@ def _can_view_amount(context: AuthContext) -> bool:
 
 
 def _project_out(
-    project: PrjProject, pm_name: str = "", show_amount: bool = True
+    project: PrjProject,
+    pm_name: str = "",
+    show_amount: bool = True,
+    progress: float | None = None,
 ) -> dict[str, object]:
-    """项目出参（`pmName` 随行下发，仅 `project:view` 的角色也能看到负责人姓名）。"""
+    """项目出参（`pmName` 随行下发，仅 `project:view` 的角色也能看到负责人姓名）。
+
+    `progress` 传入时用即时计算的计划进度（读接口不依赖库里的旧值）。
+    """
     return {
         "id": project.id,
         "projectCode": project.project_code,
@@ -129,7 +157,7 @@ def _project_out(
         "summary": project.summary or "",
         "status": project.status,
         "health": project.health,
-        "progress": float(project.progress),
+        "progress": float(project.progress if progress is None else progress),
         "deptId": project.dept_id,
         "pmId": project.pm_id,
         "pmName": pm_name or "",
@@ -225,7 +253,7 @@ class StageIn(BaseModel):
     planEnd: str | None = None
     # 阶段参与人（负责人之外的多人分工）；传空数组表示清空，仅新增时生效
     memberIds: list[int] | None = None
-    # 变更原因（新增/编辑阶段必填，写入变更记录）
+    # 变更原因（可留空，后端按「新增/编辑阶段「名称」」自动生成）
     reason: str = Field(default="", max_length=500)
 
     @field_validator("planStart", "planEnd", mode="before")
@@ -419,6 +447,10 @@ async def list_projects(
     visible_items = [item for item in items if await _can_view(session, context, item)]
     names = await _user_names(session, {item.pm_id for item in visible_items})
     show_amount = _can_view_amount(context)
+    # 进度按计划时间即时计算（不依赖库里的旧值），当前页一次批量算完
+    progress_map = await service.preview_progress_map(
+        session, {item.id for item in visible_items}
+    )
     # 「当前阶段」按当前页批量取，避免逐项目查询
     stage_map = await _current_stage_map(session, {item.id for item in visible_items})
     # 当前阶段负责人的姓名与项目经理一起批量补齐，前端不依赖人员列表权限
@@ -431,7 +463,12 @@ async def list_projects(
     return paged(
         [
             {
-                **_project_out(item, names.get(item.pm_id, ""), show_amount=show_amount),
+                **_project_out(
+                    item,
+                    names.get(item.pm_id, ""),
+                    show_amount=show_amount,
+                    progress=progress_map.get(item.id),
+                ),
                 **stage_map.get(
                     item.id,
                     {"currentStage": "", "currentStageStatus": "", "currentStageProgress": None},
@@ -484,7 +521,11 @@ async def project_detail(
         raise DataForbiddenError("无该项目访问权限")
     names = await _user_names(session, {project.pm_id})
     can_view_amount = _can_view_amount(context)
-    data = _project_out(project, names.get(project.pm_id, ""), show_amount=can_view_amount)
+    # 阶段进度按计划时间计算，读详情时顺手刷新一次，避免库里的旧值（0%）一直挂着
+    progress = await service.recalc_progress(session, project_id)
+    data = _project_out(
+        project, names.get(project.pm_id, ""), show_amount=can_view_amount, progress=progress
+    )
     # 前端据此决定是否展示合同额列/指标（与后端下发口径一致）
     data["canViewAmount"] = can_view_amount
     data["canManage"] = await is_project_manager(session, context, project)
@@ -514,9 +555,9 @@ async def project_detail(
     from pms.report import service as report_service
 
     health = await report_service.refresh_project_health(session, project_id)
-    if str(data["health"]) != health:
-        data["health"] = health
-        await session.commit()
+    data["health"] = health
+    # 详情读取会写回计划进度与健康度，统一提交
+    await session.commit()
     return ok(data)
 
 
@@ -645,10 +686,14 @@ async def stages(
                 "memberNames": [names.get(uid, "") for uid in member_map.get(item.id, [])],
                 "seq": item.seq,
                 "weight": float(item.weight),
-                "progress": float(item.progress),
+                "progress": round(service.stage_plan_progress(item), 1),
                 "planStart": item.plan_start,
                 "planEnd": item.plan_end,
-                "status": item.status,
+                "status": plan_stage_status(
+                    status=item.status,
+                    plan_start=item.plan_start,
+                    project_status=project.status,
+                ),
                 "canEditTasks": manager
                 or (task_perm and int(item.owner_id or 0) == context.user_id),
             }
@@ -680,6 +725,8 @@ async def create_stage(
         reason=body.reason,
         member_ids=body.memberIds or [],
     )
+    # 新增阶段会改变阶段权重，立即按计划时间重算项目进度
+    await service.recalc_progress(session, project_id)
     await session.commit()
     return ok({"id": stage.id})
 
@@ -721,7 +768,7 @@ async def delete_stage(
     context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
     reason: Annotated[str, Query(max_length=500)] = "",
 ) -> object:
-    """删除阶段；阶段下仍有任务时拒绝；`reason` 必填（写入变更记录）。"""
+    """删除阶段；阶段下仍有任务时拒绝；`reason` 留空时自动生成（写入变更记录）。"""
     project = await service.get_project(session, project_id)
     await ensure_project_manager(session, context, project)
     await service.delete_stage(

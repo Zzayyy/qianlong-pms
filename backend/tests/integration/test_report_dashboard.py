@@ -11,7 +11,6 @@ from typing import Final
 
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.core.context import AuthContext
 from pms.core.database import get_session_factory
@@ -88,7 +87,17 @@ async def test_dashboards_and_aggregate(worklog_confirm_required: None) -> None:
             created[PrjProject].append(project.id)
             await project_service.submit_for_approval(session, project.id)
             await project_service.approve_project(session, project.id, pm.id)
-            stage = await project_service.create_stage(session, project.id, "开发阶段", weight=1, seq=1)
+            # 阶段按计划时间计进度：10 天工期已过 5 天 → 50%
+            today = date.today()
+            stage = await project_service.create_stage(
+                session,
+                project.id,
+                "开发阶段",
+                weight=1,
+                seq=1,
+                plan_start=(today - timedelta(days=4)).isoformat(),
+                plan_end=(today + timedelta(days=5)).isoformat(),
+            )
             created[PrjStage].append(stage.id)
             await project_service.add_member(session, project.id, member.id, dept.id, "MEMBER")
             task = await project_service.create_task(
@@ -134,9 +143,9 @@ async def test_dashboards_and_aggregate(worklog_confirm_required: None) -> None:
             await session.refresh(task)
             assert float(task.actual_hours) == 8
             assert metric["health"] in {"GREEN", "YELLOW", "RED"}
-            assert float(metric["progress"]) == 60
-            # SPI 按项目时间轴折算应完成量，进度 60% 至少不算落后（0.6 为旧口径下限）
-            assert float(metric["spi"]) >= 0.6
+            assert float(metric["progress"]) == 50
+            # 进度改为按阶段计划时间计算后，SPI 仍按项目时间轴折算，只校验口径可用
+            assert float(metric["spi"]) > 0
             assert len(dashboard["stages"]) == 1
 
             # 2. 部门与公司看板

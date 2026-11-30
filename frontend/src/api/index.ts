@@ -84,7 +84,7 @@ export const createStage = (id: string, data: Record<string, unknown>) =>
 export const updateStage = (id: string, stageId: string, data: Record<string, unknown>) =>
   put<{ id: string }>(`/projects/${id}/stages/${stageId}`, data)
 
-/** 删除阶段：`reason` 必填，写入项目变更记录（DELETE 走查询串）。 */
+/** 删除阶段：`reason` 可选，留空时由后端自动生成并写入项目变更记录（DELETE 走查询串）。 */
 export const deleteStage = (id: string, stageId: string, reason = '') =>
   del<unknown>(`/projects/${id}/stages/${stageId}`, reason ? { reason } : undefined)
 

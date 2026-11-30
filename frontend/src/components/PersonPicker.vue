@@ -234,10 +234,11 @@ const confirm = () => {
 <style scoped>
 .person-picker {
   display: flex;
+  box-sizing: border-box;
   min-height: 32px;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 3px 8px;
   border: 1px solid var(--el-border-color);
   border-radius: 6px;
   background: var(--el-fill-color-blank);

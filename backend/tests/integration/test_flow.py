@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import time
+from datetime import date, timedelta
 from typing import Final
 
 import pytest
@@ -163,8 +164,27 @@ async def test_crm_to_project_flow() -> None:
             assert approved.status == "APPROVED"
 
             # 6. 阶段 / 任务 / 里程碑 / 成员
-            stage_a = await project_service.create_stage(session, project.id, "需求", weight=1, seq=1)
-            stage_b = await project_service.create_stage(session, project.id, "开发", weight=3, seq=2)
+            # 阶段进度按计划时间计算，这里给两个阶段固定比例的排期：
+            # 需求 10 天工期已过 3 天 → 30%，开发 10 天工期已过 2 天 → 20%
+            today = date.today()
+            stage_a = await project_service.create_stage(
+                session,
+                project.id,
+                "需求",
+                weight=1,
+                seq=1,
+                plan_start=(today - timedelta(days=2)).isoformat(),
+                plan_end=(today + timedelta(days=7)).isoformat(),
+            )
+            stage_b = await project_service.create_stage(
+                session,
+                project.id,
+                "开发",
+                weight=3,
+                seq=2,
+                plan_start=(today - timedelta(days=1)).isoformat(),
+                plan_end=(today + timedelta(days=8)).isoformat(),
+            )
             created[PrjStage].extend([stage_a.id, stage_b.id])
             task_a = await project_service.create_task(
                 session, project.id, "需求调研", stage_id=stage_a.id, weight=1, plan_hours=40
@@ -189,17 +209,11 @@ async def test_crm_to_project_flow() -> None:
                 await project_service.remove_member(session, project.id, member.id)
             await session.commit()
 
-            # 7. 进度：需求 100%、开发 50% → 阶段权重 1:3 → 62.5
-            # 项目维护者（PM）可改任意任务进度
-            await project_service.update_task_progress(
-                session, task_a.id, 100, user.id, privileged=True
-            )
-            await project_service.update_task_progress(
-                session, task_b.id, 50, user.id, privileged=True
-            )
+            # 7. 进度：阶段按计划时间计算（30% × 1 + 20% × 3）÷ 4 = 22.5%
+            # 任务体系已从项目页移除，任务进度不再参与阶段/项目进度
             progress = await project_service.recalc_progress(session, project.id)
             await session.commit()
-            assert round(progress, 2) == 62.5
+            assert round(progress, 2) == 22.5
 
             # 8. 状态流转
             started = await project_service.change_status(session, project.id, "IN_PROGRESS", user.id)

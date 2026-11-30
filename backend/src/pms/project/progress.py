@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Final, Sequence
 
 
@@ -26,6 +27,11 @@ class StageProgress:
 
 
 _PERCENT: Final[float] = 100.0
+
+#: 项目已启动的状态：只有这些状态下，阶段才按计划开始日自动进入「进行中」
+_STARTED_PROJECT_STATUSES: Final[frozenset[str]] = frozenset(
+    {"APPROVED", "IN_PROGRESS", "SUSPENDED"}
+)
 
 
 def normalize(values: Sequence[float]) -> list[float]:
@@ -50,6 +56,78 @@ def project_progress(stages: Sequence[StageProgress]) -> float:
         return 0.0
     weights = normalize([stage.weight for stage in stages])
     return sum(weight * stage.progress for weight, stage in zip(weights, stages, strict=True))
+
+
+def _as_date(value: object) -> date | None:
+    """把阶段计划日期归一化成 `date`（列可能是 date，也可能来自接口的 ISO 字符串）。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def plan_stage_status(
+    *,
+    status: str,
+    plan_start: object = None,
+    today: date | None = None,
+    project_status: str = "",
+) -> str:
+    """按计划开始日推导阶段的「展示状态」。
+
+    进度改成按时间计算后，状态也应由日历推进，避免出现「计划进度 80%、状态未开始」：
+
+    - 已完成 / 已取消 → 保持原状态，不自动推进；
+    - 项目还没启动（草稿、审批中、已结束等，由 `project_status` 判断）→ 保持原状态；
+    - 其余情况：到了计划开始日就视为「进行中」，否则保持「未开始」。
+    """
+    if status in {"DONE", "CANCELLED"}:
+        return status
+    if project_status and project_status not in _STARTED_PROJECT_STATUSES:
+        return status
+    start = _as_date(plan_start)
+    if start is not None and (today or date.today()) >= start:
+        return "IN_PROGRESS"
+    return status
+
+
+def plan_stage_progress(
+    *,
+    status: str,
+    plan_start: object = None,
+    plan_end: object = None,
+    actual_end: object = None,
+    today: date | None = None,
+) -> float:
+    """阶段「计划进度」按计划时间计算（0~100，未完成最多 99）。
+
+    任务体系已从项目页移除后，进度只跟排期走，与阶段状态相互独立
+    （状态仍由人工「开始 / 完成」流转，进度只看日历）：
+
+    - 已完成（DONE 或已填实际结束日）→ 100；
+    - 已取消（CANCELLED）→ 0，且不参与项目进度加权；
+    - 其余情况按「已过天数 ÷ 计划工期」折算；
+    - 计划日期缺失或工期非法（结束早于开始）时无法折算，返回 0；
+    - 未完成最多 99：100 只代表阶段真正完成，超期没做完不会显示 100%。
+    """
+    if status == "DONE" or actual_end:
+        return 100.0
+    if status == "CANCELLED":
+        return 0.0
+    start = _as_date(plan_start)
+    end = _as_date(plan_end)
+    if start is None or end is None:
+        return 0.0
+    total = (end - start).days + 1
+    if total <= 0:
+        return 0.0
+    elapsed = ((today or date.today()) - start).days + 1
+    ratio = elapsed / total * 100
+    return round(min(max(ratio, 0.0), 99.0), 1)
 
 
 def spi(earned_value: float, planned_value: float) -> float:

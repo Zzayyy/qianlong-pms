@@ -36,18 +36,20 @@ def _last_weekday() -> str:
 
 
 def test_scheduler_jobs() -> None:
-    """调度器装配六个任务（含审计按月归档、邮件派发、周报自动生成）。"""
+    """调度器装配七个任务（含审计按月归档、邮件派发、周报自动生成、进度刷新）。"""
     scheduler = build_scheduler()
     jobs = {job.id: job.name for job in scheduler.get_jobs()}
     assert set(jobs) == {
         "worklog_remind",
         "report_aggregate",
+        "progress_refresh",
         "change_sla",
         "audit_archive",
         "mail_dispatch",
         "weekly_generate",
     }
     assert "归档" in jobs["audit_archive"]
+    assert "进度" in jobs["progress_refresh"]
 
 
 async def test_remind_job_is_idempotent() -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from pms.project.progress import (
     HealthThresholds,
     StageProgress,
@@ -9,6 +11,8 @@ from pms.project.progress import (
     cpi,
     evaluate_health,
     normalize,
+    plan_stage_progress,
+    plan_stage_status,
     project_progress,
     spi,
     stage_progress,
@@ -114,3 +118,121 @@ def test_health_thresholds_configurable() -> None:
         )
         == "GREEN"
     )
+
+
+def test_plan_progress_by_date() -> None:
+    """阶段进度按计划起止日期折算：含开始日，保留 1 位小数。"""
+    start = date(2026, 11, 1)
+    value = plan_stage_progress(
+        status="IN_PROGRESS",
+        plan_start=start,
+        plan_end=start + timedelta(days=9),
+        today=start + timedelta(days=4),
+    )
+    assert value == 50.0
+
+
+def test_plan_progress_done_and_independent_of_status() -> None:
+    """进度只看日历：未开始但已到排期同样按日期折算；完成/填实际结束恒为 100。"""
+    start = date(2026, 11, 1)
+    assert (
+        plan_stage_progress(
+            status="NOT_STARTED",
+            plan_start=start,
+            plan_end=start + timedelta(days=9),
+            today=start + timedelta(days=4),
+        )
+        == 50.0
+    )
+    assert plan_stage_progress(status="DONE", today=start) == 100.0
+    assert plan_stage_progress(status="IN_PROGRESS", actual_end=start, today=start) == 100.0
+
+
+def test_plan_progress_capped_below_100() -> None:
+    """超期但未完成最多 99，100 只留给真正完成的阶段。"""
+    start = date(2026, 11, 1)
+    assert (
+        plan_stage_progress(
+            status="IN_PROGRESS",
+            plan_start=start,
+            plan_end=start + timedelta(days=9),
+            today=start + timedelta(days=60),
+        )
+        == 99.0
+    )
+
+
+def test_plan_progress_missing_schedule() -> None:
+    """没排期、工期非法或还没到开始日时无法折算，返回 0。"""
+    start = date(2026, 11, 10)
+    assert plan_stage_progress(status="IN_PROGRESS") == 0.0
+    assert (
+        plan_stage_progress(
+            status="IN_PROGRESS",
+            plan_start=start,
+            plan_end=start - timedelta(days=1),
+            today=start,
+        )
+        == 0.0
+    )
+    assert (
+        plan_stage_progress(
+            status="IN_PROGRESS",
+            plan_start=start,
+            plan_end=start + timedelta(days=9),
+            today=start - timedelta(days=3),
+        )
+        == 0.0
+    )
+
+
+def test_plan_progress_cancelled() -> None:
+    """已取消阶段进度为 0（不参与项目加权）。"""
+    start = date(2026, 11, 1)
+    assert (
+        plan_stage_progress(
+            status="CANCELLED",
+            plan_start=start,
+            plan_end=start + timedelta(days=9),
+            today=start + timedelta(days=3),
+        )
+        == 0.0
+    )
+
+
+def test_plan_status_auto_start() -> None:
+    """到了计划开始日自动进入进行中；未到开始日、项目未启动或已完成/取消时保持原状态。"""
+    start = date(2026, 11, 10)
+    assert (
+        plan_stage_status(
+            status="NOT_STARTED", plan_start=start, today=start, project_status="APPROVED"
+        )
+        == "IN_PROGRESS"
+    )
+    assert (
+        plan_stage_status(
+            status="NOT_STARTED",
+            plan_start=start,
+            today=start - timedelta(days=1),
+            project_status="IN_PROGRESS",
+        )
+        == "NOT_STARTED"
+    )
+    assert (
+        plan_stage_status(
+            status="NOT_STARTED", plan_start=start, today=start, project_status="DRAFT"
+        )
+        == "NOT_STARTED"
+    )
+    assert (
+        plan_stage_status(status="DONE", plan_start=start, today=start, project_status="APPROVED")
+        == "DONE"
+    )
+    assert (
+        plan_stage_status(
+            status="CANCELLED", plan_start=start, today=start, project_status="APPROVED"
+        )
+        == "CANCELLED"
+    )
+    assert plan_stage_status(status="NOT_STARTED", project_status="APPROVED") == "NOT_STARTED"
+

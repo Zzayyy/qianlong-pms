@@ -388,6 +388,33 @@ body,
   border-radius: 14px;
 }
 
+/* 确认框的状态图标用装饰色（浅亮），文字仍用深色语义色：
+   避免 24px 的大图标直接用深棕 / 深红，看起来发黑发闷 */
+.el-message-box__status.el-message-box-icon--warning {
+  --el-messagebox-color: var(--pms-orange);
+  color: var(--pms-orange);
+}
+
+.el-message-box__status.el-message-box-icon--success {
+  --el-messagebox-color: var(--pms-teal);
+  color: var(--pms-teal);
+}
+
+.el-message-box__status.el-message-box-icon--error {
+  --el-messagebox-color: var(--pms-red);
+  color: var(--pms-red);
+}
+
+.el-message-box__status.el-message-box-icon--info {
+  --el-messagebox-color: var(--pms-text-3);
+  color: var(--pms-text-3);
+}
+
+.el-message-box__status.el-message-box-icon--primary {
+  --el-messagebox-color: var(--pms-primary);
+  color: var(--pms-primary);
+}
+
 .el-drawer__body {
   padding: 0;
 }

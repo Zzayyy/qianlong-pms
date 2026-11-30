@@ -152,6 +152,31 @@ async def job_aggregate_daily(day: str | None = None) -> dict[str, int]:
     return result
 
 
+async def job_refresh_progress() -> int:
+    """按计划时间刷新全部项目的阶段与项目进度（每日 00:30）。
+
+    阶段进度只跟计划起止日期走，日期每过一天数值就会变，因此需要定时刷新
+    落库值（项目列表、看板、周报读的都是库里的 `progress`）。
+    """
+    from pms.project import service as project_service
+    from pms.project.models import PrjProject
+
+    factory = get_session_factory()
+    count = 0
+    async with factory() as session:
+        project_ids = (
+            (await session.execute(select(PrjProject.id).where(PrjProject.deleted == 0)))
+            .scalars()
+            .all()
+        )
+        for project_id in project_ids:
+            await project_service.recalc_progress(session, int(project_id))
+            count += 1
+        await session.commit()
+    logger.info("项目进度刷新完成：%s 个项目", count)
+    return count
+
+
 async def job_change_sla(_session: AsyncSession | None = None) -> int:
     """变更审批超时提醒：统计超过 SLA 仍未审批的节点数量（当前仅记录日志）。"""
     from datetime import datetime
@@ -246,6 +271,11 @@ async def _aggregate_exclusive() -> Any:
     return await run_exclusive("report_aggregate", job_aggregate_daily)
 
 
+async def _progress_exclusive() -> Any:
+    """项目进度刷新（带分布式锁）。"""
+    return await run_exclusive("progress_refresh", job_refresh_progress)
+
+
 async def _sla_exclusive() -> Any:
     """变更审批超时提醒（带分布式锁）。"""
     return await run_exclusive("change_sla", job_change_sla)
@@ -279,6 +309,13 @@ def build_scheduler() -> AsyncIOScheduler:
         CronTrigger(hour=1, minute=0),
         id="report_aggregate",
         name="看板日聚合（每日 01:00）",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _progress_exclusive,
+        CronTrigger(hour=0, minute=30),
+        id="progress_refresh",
+        name="项目进度刷新（每日 00:30）",
         replace_existing=True,
     )
     scheduler.add_job(

@@ -9,8 +9,9 @@ from typing import Final
 
 import pytest
 from fastapi import UploadFile
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
+from pms.change.models import ChgRequest
 from pms.common.exceptions import BizRuleError, ConflictError, ForbiddenError
 from pms.core.context import AuthContext
 from pms.core.database import get_session_factory
@@ -155,6 +156,19 @@ async def test_stage_documents_and_directors() -> None:
             )
             assert done.status == "DONE"
             assert done.progress == 100
+            # 变更原因留空时由后端自动生成，台账不需要用户每次手填
+            record = (
+                await session.execute(
+                    select(ChgRequest)
+                    .where(
+                        ChgRequest.project_id == project.id,
+                        ChgRequest.title == "变更阶段状态",
+                    )
+                    .order_by(ChgRequest.id.desc())
+                )
+            ).scalars().first()
+            assert record is not None
+            assert "状态变更为已完成" in record.reason
 
             # 6. 删除权限：路人不能删，上传人本人可以
             with pytest.raises(ForbiddenError):

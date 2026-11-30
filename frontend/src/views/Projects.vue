@@ -1105,16 +1105,13 @@ const saveStage = async () => {
     ElMessage.warning('计划结束不能早于计划开始')
     return
   }
-  const reason = await askChangeReason(stageForm.value.id ? '编辑阶段' : '新增阶段')
-  if (!reason) return
   const payload = {
     stageName: stageForm.value.stageName,
     ownerId: stageForm.value.ownerId || 0,
     weight: Number(stageForm.value.weight || 0),
     seq: Number(stageForm.value.seq || 1),
     planStart: stageForm.value.planStart || null,
-    planEnd: stageForm.value.planEnd || null,
-    reason
+    planEnd: stageForm.value.planEnd || null
   }
   if (stageForm.value.id) {
     await updateStage(detail.value.id, stageForm.value.id, payload)
@@ -1157,7 +1154,7 @@ const promptUploadDoc = async (row: any) => {
 }
 
 const finishStage = async (row: any) => {
-  // 先校验交付文档：避免用户填完变更原因才被后端拒绝
+  // 先校验交付文档，避免点了完成才被后端拒绝
   if (createOptions.value.stageDocRequired && docCount(row.id) === 0) {
     if (!canUploadDoc.value) {
       ElMessage.warning(
@@ -1168,10 +1165,8 @@ const finishStage = async (row: any) => {
     await promptUploadDoc(row)
     return
   }
-  const reason = await askChangeReason(`完成阶段「${row.stageName}」`)
-  if (!reason) return
   try {
-    await stageStatus(detail.value.id, row.id, 'DONE', reason)
+    await stageStatus(detail.value.id, row.id, 'DONE')
   } catch (err) {
     // 兜底：参数刚打开、或文档被删时后端仍会拦截，同样给出上传入口
     if (errorText(err).includes('交付文档') && canUploadDoc.value) {
@@ -1190,9 +1185,7 @@ const removeStage = async (row: any) => {
   } catch {
     return
   }
-  const reason = await askChangeReason(`删除阶段「${row.stageName}」`)
-  if (!reason) return
-  await deleteStage(detail.value.id, row.id, reason)
+  await deleteStage(detail.value.id, row.id)
   ElMessage.success('阶段已删除')
   stages.value = await listStages(detail.value.id)
 }
@@ -2463,7 +2456,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="进度" width="150">
+        <el-table-column label="计划进度" width="150">
           <template #default="{ row }">
             <div class="progress-cell">
               <span class="progress-track">
@@ -2622,7 +2615,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-input
                 v-model="createForm.summary"
                 type="textarea"
-                :rows="3"
+                :rows="6"
                 maxlength="200"
                 show-word-limit
                 placeholder="一句话说清项目要解决什么问题、交付什么"
@@ -3314,14 +3307,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     <span>{{ row.ownerName || (row.ownerId ? userName(row.ownerId) : '未指定') }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="进度" width="150" class-name="pms-mobile-hide">
+                <el-table-column label="计划进度" width="150" class-name="pms-mobile-hide">
+                  <template #header>
+                    <el-tooltip
+                      content="按阶段计划起止日期自动计算：已过天数 ÷ 计划工期，完成时 100%"
+                      placement="top"
+                    >
+                      <span>计划进度</span>
+                    </el-tooltip>
+                  </template>
                   <template #default="{ row }">
-                    <div class="progress-cell">
+                    <div
+                      v-if="(row.planStart && row.planEnd) || row.status === 'DONE'"
+                      class="progress-cell"
+                    >
                       <span class="progress-track">
                         <span class="progress-fill" :style="{ width: progressWidth(row) }"></span>
                       </span>
                       <b>{{ Math.round(Number(row.progress || 0)) }}%</b>
                     </div>
+                    <span v-else class="cell-muted">未排期</span>
                   </template>
                 </el-table-column>
                 <el-table-column label="状态" width="110">
