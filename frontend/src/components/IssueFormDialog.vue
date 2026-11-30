@@ -56,7 +56,9 @@ const form = reactive({
   priority: 'MEDIUM',
   ownerId: '',
   foundDate: '',
-  remark: ''
+  remark: '',
+  /** 新建时是否邮件通知负责人（编辑不涉及） */
+  notifyOwner: true
 })
 
 const saving = ref(false)
@@ -285,7 +287,8 @@ const fill = async () => {
     priority: String(row?.priority || 'MEDIUM'),
     ownerId: row?.ownerId ? String(row.ownerId) : '',
     foundDate: String(row?.foundDate || nowDate()),
-    remark: String(row?.remark || '')
+    remark: String(row?.remark || ''),
+    notifyOwner: true
   })
   clearPending()
   await loadProjectMembers(form.projectId)
@@ -337,11 +340,17 @@ const save = async () => {
       remark: form.remark || ''
     }
     let issueId = form.id
+    let mailCount = 0
     if (issueId) {
       await updateIssue(issueId, payload)
     } else {
-      const created = await createIssue({ ...payload, issueType: props.issueType })
+      const created = await createIssue({
+        ...payload,
+        issueType: props.issueType,
+        notifyOwner: form.notifyOwner && Boolean(form.ownerId)
+      })
       issueId = String(created.id)
+      mailCount = Number(created.mailCount || 0)
     }
     // 新建态暂存的图片/附件在拿到问题 ID 后上传
     for (const item of pendingImages.value) {
@@ -351,7 +360,13 @@ const save = async () => {
       await uploadOne(issueId, item.file)
     }
     clearPending()
-    ElMessage.success(isEdit.value ? '问题已更新' : '已提交')
+    ElMessage.success(
+      isEdit.value
+        ? '问题已更新'
+        : mailCount > 0
+          ? '已提交，稍后会邮件通知负责人'
+          : '已提交'
+    )
     emit('saved', issueId)
     emit('update:modelValue', false)
   } catch {
@@ -492,6 +507,16 @@ const close = () => emit('update:modelValue', false)
           />
         </el-form-item>
       </div>
+      <el-form-item v-if="!isEdit" label="邮件通知">
+        <div class="notify-block">
+          <el-checkbox v-model="form.notifyOwner" :disabled="!form.ownerId">
+            登记后邮件通知负责人
+          </el-checkbox>
+          <span class="notify-tip">
+            {{ form.ownerId ? '邮件由后台邮件服务异步发送' : '未选择负责人，不会发送邮件' }}
+          </span>
+        </div>
+      </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="form.remark" maxlength="500" show-word-limit />
       </el-form-item>
@@ -596,6 +621,19 @@ const close = () => emit('update:modelValue', false)
 
 .upload-block {
   width: 100%;
+}
+
+/* 邮件通知：勾选项 + 说明文字一行放下 */
+.notify-block {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.notify-tip {
+  font-size: 12px;
+  color: var(--pms-text-3);
 }
 
 .upload-head {

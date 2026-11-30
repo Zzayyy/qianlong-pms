@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import DataForbiddenError, NotFoundError
+from pms.common.logging import get_logger
 from pms.common.response import ok, paged
 from pms.core.context import AuthContext
 from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
@@ -18,11 +20,18 @@ from pms.file import service as file_service
 from pms.issue import service
 from pms.issue.models import IssIssue
 from pms.issue.state import ISSUE_STATUSES, ISSUE_TYPES, PRIORITIES, SEVERITIES
+from pms.notice import mail as mail_service
 from pms.org.models import SysUser
 from pms.project import service as project_service
 from pms.project.models import PrjProject
 
 router = APIRouter(prefix="/api/v1/issues", tags=["问题跟踪"])
+
+logger = get_logger(__name__)
+
+#: 严重程度 / 优先级中文，用于邮件正文
+_SEVERITY_TEXT = {"LOW": "低", "MEDIUM": "中", "HIGH": "高", "URGENT": "紧急"}
+_PRIORITY_TEXT = {"LOW": "低", "MEDIUM": "中", "HIGH": "高"}
 
 
 class IssueIn(BaseModel):
@@ -42,6 +51,8 @@ class IssueIn(BaseModel):
     ownerId: int = 0
     foundDate: str | None = None
     remark: str = ""
+    #: 登记后是否邮件通知负责人（未指派负责人时无效）
+    notifyOwner: bool = True
 
 
 class IssueUpdateIn(BaseModel):
@@ -106,6 +117,48 @@ async def _user_names(session: AsyncSession, user_ids: set[int]) -> dict[int, st
         int(user_id): str(real_name or username)
         for user_id, username, real_name in result.all()
     }
+
+
+async def _notify_owner(
+    session: AsyncSession, issue: IssIssue, operator_id: int
+) -> int:
+    """登记问题后邮件通知负责人（仅入队，失败不影响主流程）。
+
+    未指派负责人时不发信；SMTP 未配置或模板停用时 `notify_event` 返回 0。
+    """
+    owner_id = int(issue.owner_id or 0)
+    if not owner_id:
+        return 0
+    try:
+        projects = await _project_names(session, {int(issue.project_id or 0)})
+        products = await _product_names(session, {int(issue.product_id or 0)})
+        is_prod = issue.issue_type == "PROD"
+        return await mail_service.notify_event(
+            session,
+            "ISSUE_REPORTED",
+            biz_type="ISSUE",
+            biz_id=issue.id,
+            operator_id=operator_id,
+            user_ids={owner_id},
+            context={
+                "issue": {
+                    "no": issue.issue_no,
+                    "title": issue.title,
+                    "type": "生产问题" if is_prod else "Bug",
+                    "severity": _SEVERITY_TEXT.get(issue.severity, issue.severity),
+                    "priority": _PRIORITY_TEXT.get(issue.priority, issue.priority),
+                    "projectName": projects.get(int(issue.project_id or 0), ""),
+                    "productName": products.get(int(issue.product_id or 0), ""),
+                    "foundDate": str(issue.found_date or ""),
+                },
+                "operator": {"name": await mail_service.user_name(session, operator_id)},
+                "time": date.today().isoformat(),
+                "link": "/prod-issues" if is_prod else "/bugs",
+            },
+        )
+    except Exception:  # noqa: BLE001 - 邮件失败不影响问题登记
+        logger.exception("问题邮件通知入队失败：%s", issue.id)
+        return 0
 
 
 def _out(
@@ -276,7 +329,10 @@ async def create_issue(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
 ) -> object:
-    """登记一条问题：有查看权限即可提交（所有人可提）。"""
+    """登记一条问题：有查看权限即可提交（所有人可提）。
+
+    `notifyOwner` 为真且已指派负责人时，额外给负责人生成一封邮件（与登记同事务入队）。
+    """
     issue = await service.create_issue(
         session,
         context,
@@ -291,8 +347,9 @@ async def create_issue(
         found_date=body.foundDate,
         remark=body.remark,
     )
+    mail_count = await _notify_owner(session, issue, context.user_id) if body.notifyOwner else 0
     await session.commit()
-    return ok({"id": issue.id, "issueNo": issue.issue_no})
+    return ok({"id": issue.id, "issueNo": issue.issue_no, "mailCount": mail_count})
 
 
 @router.get("/{issue_id}", summary="问题详情")

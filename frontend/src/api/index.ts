@@ -1210,7 +1210,7 @@ export const issueAttachmentUrl = (id: string, fileId: string) =>
   fileObjectUrl(`/issues/${id}/attachments/${fileId}/download`)
 
 export const createIssue = (data: Record<string, unknown>) =>
-  post<{ id: string; issueNo: string }>('/issues', data)
+  post<{ id: string; issueNo: string; mailCount?: number }>('/issues', data)
 
 export const updateIssue = (id: string, data: Record<string, unknown>) =>
   put<{ id: string }>(`/issues/${id}`, data)

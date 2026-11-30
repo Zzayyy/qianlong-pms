@@ -170,6 +170,24 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             '<p><a href="{{ link }}" style="color:#1f4fd8;">查看任务</a></p>'
         ),
     },
+    {
+        "eventCode": "ISSUE_REPORTED",
+        "name": "问题登记",
+        "message": "登记 Bug / 生产问题后触发，收件人为问题负责人",
+        "receiverRoles": "ISSUE_OWNER",
+        "subject": "【PMS】新{{ issue.type }}：{{ issue.title }}",
+        "body": (
+            "<p>{{ operator.name }} 登记了一条{{ issue.type }}，请及时处理。</p>"
+            "<p><b>编号：</b>{{ issue.no }}<br>"
+            "<b>标题：</b>{{ issue.title }}<br>"
+            "<b>严重程度：</b>{{ issue.severity }}<br>"
+            "<b>优先级：</b>{{ issue.priority }}<br>"
+            "<b>所属项目：</b>{{ issue.projectName or '—' }}<br>"
+            "<b>所属产品：</b>{{ issue.productName or '—' }}<br>"
+            "<b>发现日期：</b>{{ issue.foundDate or '—' }}</p>"
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">前往系统处理</a></p>'
+        ),
+    },
 )
 
 DEFAULT_TEMPLATES: Final[dict[str, dict[str, str]]] = {
