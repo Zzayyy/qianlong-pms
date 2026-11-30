@@ -2,62 +2,111 @@
    全局设计令牌
    ============================================================ */
 :root {
-  --pms-bg: #f4f6fa;
+  /* ---- 中性色：页面 / 卡片 / 次级区域三级底色 ---- */
+  --pms-bg: #f4f7fc;
+  --pms-bg-soft: #f8faff;
   --pms-surface: #ffffff;
-  --pms-line: #e8edf6;
+  --pms-line: #e5eaf3;
   --pms-line-soft: #eef2f8;
-  --pms-text: #16233d;
-  --pms-text-2: #5b6779;
-  --pms-text-3: #8b95a8;
+  --pms-text: #1d2b45;
+  --pms-text-2: #64748b;
+  --pms-text-3: #7c8da6;
 
-  --pms-primary: #3370ff;
-  --pms-primary-deep: #2a5fd8;
-  --pms-primary-weak: #eef3ff;
+  /* ---- 品牌主色（现代蓝） ---- */
+  --pms-primary: #356df3;
+  --pms-primary-deep: #285edb;
+  --pms-primary-strong: #204fc5;
+  --pms-primary-weak: #edf3ff;
+  --pms-primary-selected: #e6eeff;
 
-  /* 品牌渐变与浅色底：顶栏、标签栏、主按钮等强调面统一取用 */
-  --pms-brand-grad: linear-gradient(135deg, #3d74ef 0%, #2a55c4 100%);
-  --pms-brand-grad-soft: linear-gradient(180deg, #f7faff 0%, #eef4fd 100%);
-  --pms-brand-tint: #eaf1ff;
-  --pms-brand-line: #dbe7ff;
-  --pms-shadow-brand: 0 4px 14px -6px rgba(42, 85, 196, 0.45);
+  /* 极少量渐变仅用于标题装饰条、头像等小面积元素 */
+  --pms-brand-grad: linear-gradient(135deg, #4a7ef5 0%, #285edb 100%);
+  --pms-brand-grad-soft: linear-gradient(180deg, #f8faff 0%, #eef4fd 100%);
+  --pms-brand-tint: #edf3ff;
+  --pms-brand-line: #d8e4ff;
+  --pms-shadow-brand: 0 4px 14px -6px rgba(53, 109, 243, 0.4);
 
-  /* 状态色：健康 / 预警 / 风险，KPI、图表与标签统一取用 */
-  --pms-ok: #2f9e5f;
-  --pms-ok-weak: #eaf7f0;
-  --pms-warn: #d68a12;
-  --pms-warn-weak: #fff6e8;
-  --pms-danger: #cf3f3f;
-  --pms-danger-weak: #fdeeee;
+  /* ---- 辅助色：浅底 + 深文字的成对定义 ---- */
+  /* 青绿：会议 / 成功 / 完成 */
+  --pms-teal: #18b89a;
+  --pms-ok: #0b7a66;
+  --pms-ok-weak: #e9f9f4;
+  --pms-teal-line: #cfefe6;
+  /* 紫色：协同 / 特殊业务 */
+  --pms-purple: #8b6ce8;
+  --pms-purple-text: #6d4bd1;
+  --pms-purple-weak: #f2eefe;
+  --pms-purple-line: #e0d6fb;
+  /* 橙色：提醒 / 待处理 / 风险提示 */
+  --pms-orange: #f2a541;
+  --pms-warn: #9a5b00;
+  --pms-warn-weak: #fff4e2;
+  --pms-warn-line: #fbe3be;
+  /* 红色：错误 / 异常 / 危险操作 */
+  --pms-red: #e65b68;
+  --pms-danger: #b42318;
+  --pms-danger-weak: #fdeeef;
+  --pms-danger-line: #f9d7db;
 
   --pms-radius: 12px;
   --pms-radius-sm: 8px;
 
-  /* Element Plus 主色与中性色对齐品牌 */
-  --el-color-primary: #3370ff;
-  --el-color-primary-dark-2: #2a5fd8;
-  --el-color-primary-light-3: #6494ff;
-  --el-color-primary-light-5: #94b8ff;
-  --el-color-primary-light-7: #c1d6ff;
-  --el-color-primary-light-8: #d5e3ff;
-  --el-color-primary-light-9: #eaf1ff;
+  /* ---- Element Plus 主题对齐 ----
+     语义色取「浅底可读」的深色值，鲜艳色只用于圆点等装饰（见 --pms-teal 等） */
+  --el-color-primary: #356df3;
+  --el-color-primary-dark-2: #285edb;
+  --el-color-primary-light-3: #7299f7;
+  --el-color-primary-light-5: #9ab6f9;
+  --el-color-primary-light-7: #c2d3fb;
+  --el-color-primary-light-8: #d8e4ff;
+  --el-color-primary-light-9: #edf3ff;
 
-  --el-text-color-primary: #16233d;
-  --el-text-color-regular: #5b6779;
-  --el-text-color-secondary: #8b95a8;
-  --el-text-color-placeholder: #a8b1c1;
+  --el-color-success: #0b7a66;
+  --el-color-success-light-3: #54a294;
+  --el-color-success-light-5: #85bcb2;
+  --el-color-success-light-7: #b6d7d1;
+  --el-color-success-light-8: #cfefe6;
+  --el-color-success-light-9: #e9f9f4;
 
-  --el-border-color: #dfe6f1;
-  --el-border-color-light: #e8edf6;
+  --el-color-warning: #a9660a;
+  --el-color-warning-light-3: #c39454;
+  --el-color-warning-light-5: #d4b284;
+  --el-color-warning-light-7: #e5d1b6;
+  --el-color-warning-light-8: #fbe3be;
+  --el-color-warning-light-9: #fff4e2;
+
+  --el-color-danger: #b42318;
+  --el-color-danger-light-3: #ca655d;
+  --el-color-danger-light-5: #da918c;
+  --el-color-danger-light-7: #e8bdba;
+  --el-color-danger-light-8: #f9d7db;
+  --el-color-danger-light-9: #fdeeef;
+
+  --el-color-info: #5b6b80;
+  --el-color-info-light-3: #8c97a6;
+  --el-color-info-light-5: #adb5c0;
+  --el-color-info-light-7: #ced3d9;
+  --el-color-info-light-8: #e4e9f1;
+  --el-color-info-light-9: #f3f5f9;
+
+  --el-text-color-primary: #1d2b45;
+  --el-text-color-regular: #64748b;
+  --el-text-color-secondary: #7c8da6;
+  --el-text-color-placeholder: #a8b5c8;
+
+  --el-border-color: #dde4ef;
+  --el-border-color-light: #e5eaf3;
   --el-border-color-lighter: #eef2f8;
-  --el-border-color-extra-light: #f3f6fb;
-  --el-fill-color-light: #f6f8fc;
-  --el-fill-color-lighter: #fafbfe;
-  --el-bg-color-page: #f4f6fa;
+  --el-border-color-extra-light: #f4f7fb;
+  --el-fill-color-light: #f8faff;
+  --el-fill-color-lighter: #fbfcff;
+  --el-bg-color-page: #f4f7fc;
 
   --el-border-radius-base: 8px;
   --el-border-radius-small: 6px;
   --el-font-size-base: 14px;
 }
+
 
 html,
 body,
@@ -151,19 +200,19 @@ body,
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   background-color: var(--pms-primary);
   border-color: var(--pms-primary);
-  box-shadow: 0 1px 2px rgba(42, 95, 216, 0.18);
+  box-shadow: 0 1px 2px rgba(53, 109, 243, 0.22);
 }
 
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):not(.is-disabled):hover {
-  background-color: #2f66e6;
-  border-color: #2f66e6;
-  box-shadow: 0 3px 10px -4px rgba(42, 95, 216, 0.45);
+  background-color: var(--pms-primary-deep);
+  border-color: var(--pms-primary-deep);
+  box-shadow: 0 3px 10px -4px rgba(53, 109, 243, 0.5);
 }
 
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):not(.is-disabled):active {
-  background-color: #2a5fd8;
-  border-color: #2a5fd8;
-  box-shadow: 0 1px 3px rgba(42, 95, 216, 0.3);
+  background-color: var(--pms-primary-strong);
+  border-color: var(--pms-primary-strong);
+  box-shadow: 0 1px 3px rgba(32, 79, 197, 0.3);
 }
 
 .el-input__wrapper,
@@ -173,11 +222,26 @@ body,
   transition: box-shadow 0.18s ease;
 }
 
+/* 输入类控件聚焦：品牌色描边 + 淡蓝光晕 */
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow:
+    0 0 0 1px var(--pms-primary) inset,
+    0 0 0 3px rgba(53, 109, 243, 0.12);
+}
+
+.el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1px var(--pms-primary) inset,
+    0 0 0 3px rgba(53, 109, 243, 0.12);
+}
+
 .el-table {
   --el-table-border-color: var(--pms-line-soft);
-  --el-table-header-bg-color: #fafbfe;
-  --el-table-header-text-color: #5b6779;
-  --el-table-row-hover-bg-color: #f7faff;
+  --el-table-header-bg-color: #f8faff;
+  --el-table-header-text-color: #64748b;
+  --el-table-row-hover-bg-color: #f4f8ff;
+  --el-table-current-row-bg-color: var(--pms-primary-selected);
   font-size: 13.5px;
 }
 
@@ -185,8 +249,8 @@ body,
   font-weight: 600;
   letter-spacing: 0.01em;
   background-image: none;
-  background-color: #f7f9fc;
-  color: #4b5a72;
+  background-color: #f8faff;
+  color: #64748b;
 }
 
 .el-table .cell {
@@ -196,6 +260,45 @@ body,
 .el-tag {
   border-radius: 6px;
   font-weight: 500;
+}
+
+/* 浅色标签：统一为「浅底 + 同色系深文字」，保证 12px 下仍清晰可读。
+   深色 / 朴素两种 effect 不受影响。 */
+.el-tag--primary:not(.el-tag--dark):not(.el-tag--plain) {
+  border-color: var(--pms-brand-line);
+  background-color: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.el-tag--success:not(.el-tag--dark):not(.el-tag--plain) {
+  border-color: var(--pms-teal-line);
+  background-color: var(--pms-ok-weak);
+  color: var(--pms-ok);
+}
+
+.el-tag--warning:not(.el-tag--dark):not(.el-tag--plain) {
+  border-color: var(--pms-warn-line);
+  background-color: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.el-tag--danger:not(.el-tag--dark):not(.el-tag--plain),
+.el-tag--error:not(.el-tag--dark):not(.el-tag--plain) {
+  border-color: var(--pms-danger-line);
+  background-color: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+.el-tag--info:not(.el-tag--dark):not(.el-tag--plain) {
+  border-color: #e4e9f1;
+  background-color: #f3f5f9;
+  color: #5b6b80;
+}
+
+/* 朴素标签：文字与描边用可读的深色，避免浅色系只剩淡描边 */
+.el-tag--primary.el-tag--plain {
+  color: var(--pms-primary-deep);
+  border-color: var(--pms-brand-line);
 }
 
 /* 分段式页签，替代默认下划线 */
@@ -210,8 +313,8 @@ body,
 
 .el-tabs__nav {
   padding: 3px;
-  background: #eef2f8;
-  border: 1px solid #e3e9f4;
+  background: #f1f4fa;
+  border: 1px solid var(--pms-line);
   border-radius: 10px;
 }
 
@@ -253,7 +356,7 @@ body,
 .el-radio-button.is-active
   .el-radio-button__original-radio:not(:disabled)
   + .el-radio-button__inner {
-  background-color: var(--pms-primary-weak);
+  background-color: var(--pms-primary-selected);
   border-color: var(--pms-brand-line);
   color: var(--pms-primary-deep);
   font-weight: 600;

@@ -954,7 +954,7 @@ const markAllNotices = async () => {
   width: 224px;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #ffffff 0%, #fbfcff 100%);
+  background: var(--pms-bg-soft);
   border-right: 1px solid var(--pms-line);
   overflow: hidden;
   transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -973,7 +973,7 @@ const markAllNotices = async () => {
   padding: 0 16px;
   border: 0;
   border-bottom: 1px solid var(--pms-line);
-  background: linear-gradient(180deg, #f3f7ff 0%, #ffffff 100%);
+  background: var(--pms-surface);
   text-align: left;
   cursor: pointer;
 }
@@ -1076,12 +1076,12 @@ const markAllNotices = async () => {
 }
 
 .side-item:hover {
-  background: #f0f5ff;
+  background: #eff4fd;
   color: var(--pms-primary-deep);
 }
 
 .side-item.is-active {
-  background: #edf3ff;
+  background: var(--pms-primary-selected);
   color: var(--pms-primary-deep);
   font-weight: 600;
 }
@@ -1139,7 +1139,7 @@ const markAllNotices = async () => {
 }
 
 .icon-btn:hover {
-  background: #e9f1ff;
+  background: #eff4fd;
   color: var(--pms-primary-deep);
 }
 
@@ -1183,7 +1183,7 @@ const markAllNotices = async () => {
 }
 
 .crumb-link:hover {
-  background: #e8f0ff;
+  background: #eff4fd;
   color: var(--pms-primary-deep);
 }
 
@@ -1277,11 +1277,11 @@ const markAllNotices = async () => {
 }
 
 .notice-item:hover {
-  background: #f2f7ff;
+  background: #f4f8ff;
 }
 
 .notice-item.is-unread {
-  background: linear-gradient(90deg, #f0f5ff 0%, #f7faff 100%);
+  background: #eef4ff;
   box-shadow: inset 2px 0 0 var(--pms-primary);
 }
 
@@ -1385,7 +1385,7 @@ const markAllNotices = async () => {
 }
 
 .user-btn:hover {
-  background: #eef4ff;
+  background: #eff4fd;
 }
 
 .avatar {
@@ -1394,11 +1394,11 @@ const markAllNotices = async () => {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--pms-brand-grad);
+  background: var(--pms-primary);
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
-  box-shadow: 0 2px 6px -2px rgba(42, 85, 196, 0.55);
+  box-shadow: 0 2px 6px -2px rgba(53, 109, 243, 0.55);
 }
 
 .user-caret {
@@ -1412,7 +1412,7 @@ const markAllNotices = async () => {
   display: flex;
   align-items: center;
   padding: 0 12px;
-  background: #fbfcfe;
+  background: var(--pms-bg-soft);
   border-bottom: 1px solid var(--pms-line);
 }
 
@@ -1450,7 +1450,7 @@ const markAllNotices = async () => {
 }
 
 .tab:hover {
-  background: #e9f0ff;
+  background: #eff4fd;
   color: var(--pms-primary-deep);
 }
 
@@ -1460,7 +1460,7 @@ const markAllNotices = async () => {
 }
 
 .tab.is-active {
-  background: var(--pms-primary-weak);
+  background: var(--pms-primary-selected);
   border-color: var(--pms-brand-line);
   color: var(--pms-primary-deep);
   font-weight: 600;
@@ -1606,7 +1606,7 @@ const markAllNotices = async () => {
   gap: 10px;
   padding: 0 16px;
   border-bottom: 1px solid var(--pms-line);
-  background: linear-gradient(180deg, #f3f7ff 0%, #ffffff 100%);
+  background: var(--pms-bg-soft);
 }
 
 .drawer-body {
@@ -1649,7 +1649,7 @@ const markAllNotices = async () => {
 }
 
 .drawer-item.is-active {
-  background: #edf3ff;
+  background: var(--pms-primary-selected);
   color: var(--pms-primary-deep);
   font-weight: 600;
 }
@@ -1728,11 +1728,11 @@ const markAllNotices = async () => {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--pms-brand-grad);
+  background: var(--pms-primary);
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
-  box-shadow: 0 2px 6px -2px rgba(42, 85, 196, 0.55);
+  box-shadow: 0 2px 6px -2px rgba(53, 109, 243, 0.5);
 }
 
 .pms-nav-popper .pu-text {

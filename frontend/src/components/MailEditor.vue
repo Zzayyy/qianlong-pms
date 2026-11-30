@@ -63,17 +63,17 @@ const FONT_SIZES = [
 ]
 
 const TEXT_COLORS = [
-  '#16233d',
-  '#5b6779',
-  '#8b95a8',
-  '#cf3f3f',
-  '#d68a12',
-  '#2f9e5f',
-  '#3370ff',
-  '#7a4fd8'
+  '#1d2b45',
+  '#64748b',
+  '#7c8da6',
+  '#b42318',
+  '#9a5b00',
+  '#0b7a66',
+  '#356df3',
+  '#6d4bd1'
 ]
 
-const HIGHLIGHT_COLORS = ['#fff1a8', '#d8f5df', '#dbe9ff', '#ffe0e0', '#f0e6ff', '#e9edf5']
+const HIGHLIGHT_COLORS = ['#fff1a8', '#e9f9f4', '#edf3ff', '#fdeeef', '#f2eefe', '#f3f5f9']
 
 const LINE_HEIGHTS = ['1.5', '1.75', '2', '2.5']
 const ALIGNS = [
@@ -887,7 +887,7 @@ onBeforeUnmount(() => {
 }
 
 .me-menu-item:hover {
-  background: #eef3ff;
+  background: #edf3ff;
   color: var(--pms-primary-deep);
 }
 

@@ -246,10 +246,10 @@ const onKpiClick = (item: KpiCard) => {
 /* ------------------------------ 状态图表 ------------------------------ */
 
 const COLORS = {
-  primary: '#3370ff',
-  ok: '#2f9e5f',
-  warn: '#d68a12',
-  danger: '#cf3f3f'
+  primary: '#356df3',
+  ok: '#18b89a',
+  warn: '#f2a541',
+  danger: '#e65b68'
 }
 
 /** 状态条颜色跟状态标签一致，避免同一状态两种色系。 */
@@ -258,7 +258,7 @@ const STATUS_BAR_COLOR: Record<TagType, string> = {
   success: COLORS.ok,
   warning: COLORS.warn,
   danger: COLORS.danger,
-  info: '#94a3b8'
+  info: '#7c8da6'
 }
 
 const statusOption = computed(() => {
@@ -269,7 +269,7 @@ const statusOption = computed(() => {
     tooltip: {
       trigger: 'item',
       confine: true,
-      backgroundColor: 'rgba(22, 35, 61, 0.92)',
+      backgroundColor: 'rgba(29, 43, 69, 0.92)',
       borderWidth: 0,
       padding: [8, 10],
       textStyle: { color: '#fff', fontSize: 12 },
@@ -531,8 +531,8 @@ const exportBoard = () => {
 }
 
 .quick-item:hover {
-  border-color: #c9d9f8;
-  box-shadow: 0 6px 16px -12px rgba(16, 35, 70, 0.35);
+  border-color: var(--pms-brand-line);
+  box-shadow: 0 6px 16px -12px rgba(29, 43, 69, 0.35);
   transform: translateY(-1px);
 }
 
@@ -586,27 +586,27 @@ const exportBoard = () => {
 }
 
 .todo-warning .quick-icon {
-  color: #d48806;
+  color: var(--pms-warn);
 }
 
 .todo-warning .quick-count {
-  background: #fff5e6;
-  color: #ad6800;
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
 }
 
 .todo-danger .quick-icon {
-  color: #cf1322;
+  color: var(--pms-danger);
 }
 
 .todo-danger .quick-count {
-  background: #fdecec;
-  color: #cf1322;
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
 }
 
 .quick-arrow {
   flex: none;
   margin-left: 4px;
-  color: #b9c3d4;
+  color: #a8b5c8;
   transition:
     color 0.16s ease,
     transform 0.16s ease;
@@ -708,14 +708,14 @@ const exportBoard = () => {
   margin-top: 6px;
   overflow: hidden;
   border-radius: 2px;
-  background: #eef2f8;
+  background: var(--pms-line-soft);
 }
 
 .kpi-track i {
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: linear-gradient(90deg, #7aa2ff, var(--pms-primary));
+  background: var(--pms-primary);
   transition: width 0.24s ease;
 }
 

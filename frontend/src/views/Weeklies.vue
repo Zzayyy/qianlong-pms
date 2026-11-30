@@ -827,7 +827,7 @@ onMounted(async () => {
 
 .source-text em {
   font-style: normal;
-  color: var(--pms-warn, #d68a12);
+  color: var(--pms-warn, #9a5b00);
 }
 
 .pager {

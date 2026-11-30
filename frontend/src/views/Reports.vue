@@ -184,7 +184,7 @@ const memberLoad = ref<MemberLoad[]>([])
  */
 const trendOption = computed(() => {
   const items = trend.value
-  const axisText = { fontSize: 10, color: '#8a93a6' }
+  const axisText = { fontSize: 10, color: '#7c8da6' }
   return {
     grid: { left: 4, right: 4, top: 28, bottom: 2, containLabel: true },
     tooltip: {
@@ -210,13 +210,13 @@ const trendOption = computed(() => {
       itemWidth: 10,
       itemHeight: 10,
       itemGap: 14,
-      textStyle: { fontSize: 11, color: '#5b6479' }
+      textStyle: { fontSize: 11, color: '#64748b' }
     },
     xAxis: {
       type: 'category',
       data: items.map((point) => String(point.date || '').slice(5)),
       axisTick: { show: false },
-      axisLine: { lineStyle: { color: '#e3e9f4' } },
+      axisLine: { lineStyle: { color: '#e5eaf3' } },
       axisLabel: axisText
     },
     yAxis: [
@@ -244,8 +244,8 @@ const trendOption = computed(() => {
         symbolSize: 4,
         showSymbol: false,
         data: items.map((point) => Number(point.avgProgress || 0)),
-        lineStyle: { width: 2, color: '#3370ff' },
-        itemStyle: { color: '#3370ff', borderColor: '#fff', borderWidth: 1.5 },
+        lineStyle: { width: 2, color: '#356df3' },
+        itemStyle: { color: '#356df3', borderColor: '#fff', borderWidth: 1.5 },
         areaStyle: {
           color: {
             type: 'linear',
@@ -266,8 +266,8 @@ const trendOption = computed(() => {
         yAxisIndex: 1,
         barWidth: '34%',
         data: items.map((point) => Number(point.redCount || 0)),
-        itemStyle: { color: '#cfe0ff', borderRadius: [4, 4, 0, 0] },
-        emphasis: { itemStyle: { color: '#b9d2ff' } }
+        itemStyle: { color: '#d8e4ff', borderRadius: [4, 4, 0, 0] },
+        emphasis: { itemStyle: { color: '#c2d3fb' } }
       }
     ]
   }
@@ -1101,8 +1101,8 @@ onMounted(async () => {
 }
 
 .tone-warning .kpi-icon {
-  background: #fff5e6;
-  color: #b8770f;
+        background: var(--pms-warn-weak);
+        color: var(--pms-warn);
 }
 
 .tone-danger .kpi-icon {
@@ -1190,15 +1190,15 @@ onMounted(async () => {
 }
 
 .bg-ok {
-  background: #2f9e5f;
+  background: var(--pms-teal);
 }
 
 .bg-warn {
-  background: #d68a12;
+  background: var(--pms-orange);
 }
 
 .bg-danger {
-  background: #cf3f3f;
+  background: var(--pms-red);
 }
 
 .health-list {
@@ -1224,15 +1224,15 @@ onMounted(async () => {
 }
 
 .dot-ok {
-  background: #2f9e5f;
+  background: var(--pms-teal);
 }
 
 .dot-warn {
-  background: #d68a12;
+  background: var(--pms-orange);
 }
 
 .dot-danger {
-  background: #cf3f3f;
+  background: var(--pms-red);
 }
 
 .health-label {
@@ -1288,7 +1288,7 @@ onMounted(async () => {
   display: block;
   height: 100%;
   border-radius: 6px;
-  background: linear-gradient(90deg, #7aa2ff, #3370ff);
+  background: var(--pms-primary);
 }
 
 .mini-stats {
@@ -1426,23 +1426,23 @@ onMounted(async () => {
 }
 
 .index-ok {
-  color: #2f9e5f;
+  color: var(--pms-ok);
   font-variant-numeric: tabular-nums;
 }
 
 .index-warn {
-  color: #b8770f;
+  color: var(--pms-warn);
   font-variant-numeric: tabular-nums;
 }
 
 .index-bad {
-  color: #cf3f3f;
+  color: var(--pms-danger);
   font-variant-numeric: tabular-nums;
 }
 
 .delay-bad,
 .danger-text {
-  color: #cf3f3f;
+  color: var(--pms-danger);
   font-weight: 500;
 }
 

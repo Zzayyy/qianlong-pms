@@ -152,8 +152,8 @@ const onSubmit = () => {
   --ink-2: #4d525a;
   --ink-3: #666c75;
   --hairline: #d9e2f2;
-  --accent: #2453cf;
-  --accent-press: #1c40a6;
+  --accent: #285edb;
+  --accent-press: #204fc5;
 
   min-height: 100dvh;
   display: flex;
@@ -167,14 +167,14 @@ const onSubmit = () => {
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Hiragino Sans GB', system-ui, -apple-system,
     'Segoe UI', sans-serif;
 
-  /* Element Plus 主色令牌收敛到品牌深蓝，仅作用于本页 */
-  --el-color-primary: #2453cf;
-  --el-color-primary-dark-2: #1c40a6;
-  --el-color-primary-light-3: #526fdc;
-  --el-color-primary-light-5: #8ba0e7;
-  --el-color-primary-light-7: #c0ccf2;
-  --el-color-primary-light-8: #d6def6;
-  --el-color-primary-light-9: #ebeff9;
+  /* Element Plus 主色令牌收敛到品牌蓝，仅作用于本页 */
+  --el-color-primary: #356df3;
+  --el-color-primary-dark-2: #285edb;
+  --el-color-primary-light-3: #7299f7;
+  --el-color-primary-light-5: #9ab6f9;
+  --el-color-primary-light-7: #c2d3fb;
+  --el-color-primary-light-8: #d8e4ff;
+  --el-color-primary-light-9: #edf3ff;
 }
 
 /* 全页统一内容宽度与左右边距，页头、主体、页脚严格对齐 */

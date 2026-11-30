@@ -530,16 +530,16 @@ const buildInsertHtml = (row: Record<string, unknown>, mode: 'summary' | 'link')
     const href = `${baseUrl()}#/projects`
     const title = `${String(row.projectName || '')}（${String(row.projectCode || '')}）`
     const anchor = (text: string) =>
-      `<a href="${href}" target="_blank" rel="noopener" style="color:#3370ff;text-decoration:none;">${text}</a>`
+      `<a href="${href}" target="_blank" rel="noopener" style="color:#356df3;text-decoration:none;">${text}</a>`
     const link = anchor('在系统中查看项目 →')
     if (mode === 'link') {
       return `<p><b>项目：</b>${anchor(esc(title))}</p>`
     }
     return (
-      `<div style="margin:10px 0;padding:12px 14px;background:#f7faff;border:1px solid #e2eaf8;border-left:3px solid #3370ff;border-radius:8px;">` +
-      `<div style="font-size:12px;letter-spacing:.04em;color:#8b95a8;">PMS 项目</div>` +
-      `<div style="margin-top:2px;font-size:15px;font-weight:600;color:#16233d;">${esc(title)}</div>` +
-      `<div style="margin-top:6px;font-size:13px;line-height:1.85;color:#5b6779;">` +
+      `<div style="margin:10px 0;padding:12px 14px;background:#f5f9ff;border:1px solid #d8e4ff;border-left:3px solid #356df3;border-radius:8px;">` +
+      `<div style="font-size:12px;letter-spacing:.04em;color:#7c8da6;">PMS 项目</div>` +
+      `<div style="margin-top:2px;font-size:15px;font-weight:600;color:#1d2b45;">${esc(title)}</div>` +
+      `<div style="margin-top:6px;font-size:13px;line-height:1.85;color:#64748b;">` +
       `负责人：${esc(row.pmName || '—')}<br>` +
       `项目状态：${esc(dictOf(PROJECT_STATUS, row.status).label)}<br>` +
       `计划周期：${esc(row.planStart || '—')} ~ ${esc(row.planEnd || '—')}<br>` +
@@ -552,16 +552,16 @@ const buildInsertHtml = (row: Record<string, unknown>, mode: 'summary' | 'link')
   const href = `${baseUrl()}#${projectId ? `/changes?projectId=${projectId}` : '/changes'}`
   const title = `${String(row.title || '')}（${String(row.requestCode || '')}）`
   const anchor = (text: string) =>
-    `<a href="${href}" target="_blank" rel="noopener" style="color:#3370ff;text-decoration:none;">${text}</a>`
+    `<a href="${href}" target="_blank" rel="noopener" style="color:#356df3;text-decoration:none;">${text}</a>`
   const link = anchor('在系统中查看变更 →')
   if (mode === 'link') {
     return `<p><b>变更：</b>${anchor(esc(title))}</p>`
   }
   return (
-    `<div style="margin:10px 0;padding:12px 14px;background:#f7faff;border:1px solid #e2eaf8;border-left:3px solid #d68a12;border-radius:8px;">` +
-    `<div style="font-size:12px;letter-spacing:.04em;color:#8b95a8;">PMS 变更</div>` +
-    `<div style="margin-top:2px;font-size:15px;font-weight:600;color:#16233d;">${esc(title)}</div>` +
-    `<div style="margin-top:6px;font-size:13px;line-height:1.85;color:#5b6779;">` +
+    `<div style="margin:10px 0;padding:12px 14px;background:#f5f9ff;border:1px solid #d8e4ff;border-left:3px solid #f2a541;border-radius:8px;">` +
+    `<div style="font-size:12px;letter-spacing:.04em;color:#7c8da6;">PMS 变更</div>` +
+    `<div style="margin-top:2px;font-size:15px;font-weight:600;color:#1d2b45;">${esc(title)}</div>` +
+    `<div style="margin-top:6px;font-size:13px;line-height:1.85;color:#64748b;">` +
     `所属项目：${esc(row.projectName || '—')}<br>` +
     `提交时间：${esc(row.submitTime ? String(row.submitTime).slice(0, 16) : '—')}</div>` +
     `<div style="margin-top:8px;font-size:13px;">${link}</div>` +
@@ -581,7 +581,7 @@ const confirmInsert = () => {
 
 const insertSignature = () => {
   const name = store.profile?.realName || store.profile?.username || '我'
-  const lines = [`<p><br></p>`, `<p style="color:#5b6779;font-size:13px;">—— ${name}`]
+  const lines = [`<p><br></p>`, `<p style="color:#64748b;font-size:13px;">—— ${name}`]
   if (store.profile?.deptName) lines.push(`<br>${store.profile.deptName}`)
   lines.push(`<br>PMS 项目全生命周期管理系统</p>`)
   editorRef.value?.insertHtml(lines.join(''))
@@ -602,20 +602,20 @@ const previewVisible = ref(false)
 /** 统一生成邮件预览 HTML（写邮件预览、模板预览共用）。 */
 const buildPreviewDoc = (subject: string, body: string) => {
   const title = esc(subject.trim() || '邮件预览')
-  const content = body || '<p style="color:#8b95a8;">（正文为空）</p>'
+  const content = body || '<p style="color:#7c8da6;">（正文为空）</p>'
   const from = options.value
     ? `${options.value.fromName} &lt;${options.value.sender || '未配置发件人'}&gt;`
     : '未配置发件人'
   return `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:20px;background:#f4f6fb;font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;">
   <div style="max-width:680px;margin:0 auto;">
-    <div style="padding:12px 16px;background:#fff;border:1px solid #e2eaf8;border-radius:10px 10px 0 0;font-size:12px;color:#8b95a8;">
+    <div style="padding:12px 16px;background:#fff;border:1px solid #d8e4ff;border-radius:10px 10px 0 0;font-size:12px;color:#7c8da6;">
       发件人：${from}<br>主题：${title}
     </div>
-    <div style="margin-top:8px;padding:16px;background:linear-gradient(120deg,#eef4ff,#f8faff);border-radius:10px 10px 0 0;border:1px solid #e2eaf8;border-bottom:0;">
+    <div style="margin-top:8px;padding:16px;background:linear-gradient(120deg,#eef4ff,#f8faff);border-radius:10px 10px 0 0;border:1px solid #d8e4ff;border-bottom:0;">
       <span style="font-size:16px;font-weight:600;color:#1f4fd8;">${title}</span>
     </div>
-    <div style="padding:20px;background:#fff;border:1px solid #e2eaf8;border-radius:0 0 10px 10px;font-size:14px;line-height:1.75;color:#1f2328;">
+    <div style="padding:20px;background:#fff;border:1px solid #d8e4ff;border-radius:0 0 10px 10px;font-size:14px;line-height:1.75;color:#1f2328;">
       ${content}
     </div>
     <p style="margin:14px 0 0;text-align:center;font-size:12px;color:#93a0b5;">本邮件由 PMS 项目全生命周期管理系统发送</p>
@@ -1943,7 +1943,7 @@ onBeforeUnmount(() => {
 }
 
 .side-item:hover {
-  background: #eef3ff;
+  background: #edf3ff;
   color: var(--pms-primary-deep);
 }
 
@@ -1982,7 +1982,7 @@ onBeforeUnmount(() => {
 }
 
 .side-more:hover {
-  background: #eef3ff;
+  background: #edf3ff;
 }
 
 .side-empty {
@@ -2167,7 +2167,7 @@ onBeforeUnmount(() => {
 }
 
 .rec-row:hover {
-  background: #f7faff;
+  background: #f5f9ff;
 }
 
 /* 人员行用固定列宽：邮箱缺失时黄色标签也占同一列，保证每行字段纵向对齐 */
@@ -2184,7 +2184,7 @@ onBeforeUnmount(() => {
 }
 
 .rec-row.clickable:hover {
-  background: #eef3ff;
+  background: #edf3ff;
 }
 
 .rec-name {
@@ -2341,11 +2341,11 @@ onBeforeUnmount(() => {
 }
 
 .insert-item:hover {
-  background: #f7faff;
+  background: #f5f9ff;
 }
 
 .insert-item.active {
-  background: #eef3ff;
+  background: #edf3ff;
   box-shadow: inset 3px 0 0 var(--pms-primary);
 }
 
@@ -2446,11 +2446,11 @@ onBeforeUnmount(() => {
 }
 
 .tpl-item:hover {
-  background: #f7faff;
+  background: #f5f9ff;
 }
 
 .tpl-item.active {
-  background: #eef3ff;
+  background: #edf3ff;
   box-shadow: inset 3px 0 0 var(--pms-primary);
 }
 

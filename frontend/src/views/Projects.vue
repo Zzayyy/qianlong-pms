@@ -4320,15 +4320,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #2eb872;
+  background: var(--pms-teal);
 }
 
 .health.is-yellow i {
-  background: #e6a23c;
+  background: var(--pms-orange);
 }
 
 .health.is-red i {
-  background: #f56c6c;
+  background: var(--pms-red);
 }
 
 .progress-cell {
@@ -4343,14 +4343,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   height: 6px;
   overflow: hidden;
   border-radius: 4px;
-  background: #eef2f8;
+  background: var(--pms-line-soft);
 }
 
 .progress-fill {
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: linear-gradient(90deg, #7aa2ff, #3370ff);
+  background: var(--pms-primary);
 }
 
 .progress-cell b {
@@ -5111,13 +5111,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .activity-dock:hover .dock-tab {
   background: #f2f7ff;
-  color: var(--pms-primary, #3370ff);
+  color: var(--pms-primary, #356df3);
 }
 
 .dock-tab em {
   font-style: normal;
   font-size: 11px;
-  color: var(--pms-primary, #3370ff);
+  color: var(--pms-primary, #356df3);
 }
 
 .dock-panel {
@@ -5174,7 +5174,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .dock-foot span {
-  color: var(--pms-primary, #3370ff);
+  color: var(--pms-primary, #356df3);
   cursor: pointer;
 }
 

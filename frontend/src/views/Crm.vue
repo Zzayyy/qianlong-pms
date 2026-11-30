@@ -2723,13 +2723,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .tone-warning .kpi-icon {
-  background: #fff5e6;
-  color: #b8770f;
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
 }
 
 .tone-success .kpi-icon {
-  background: #eaf7ee;
-  color: #3a9e5f;
+  background: var(--pms-ok-weak);
+  color: var(--pms-ok);
 }
 
 /* ---------------- 列表 ---------------- */
