@@ -15,7 +15,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pms.core.database import dispose_engine, get_session_factory  # noqa: E402
-from pms.core.redis import close_redis  # noqa: E402
 from pms.system.seed import (  # noqa: E402
     DEFAULT_PASSWORD,
     USERS,
@@ -47,8 +46,6 @@ async def run(password: str) -> int:
         async with factory() as session:
             summary = await seed_all(session, password=password)
     finally:
-        # 权限缓存清理会用到 Redis 连接，退出前显式关闭，避免事件循环关闭时的告警
-        await close_redis()
         await dispose_engine()
     print(
         f"新增：字典 {summary.dicts}（项 {summary.dict_items}）/ 权限 {summary.permissions} /"

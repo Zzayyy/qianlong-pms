@@ -18,7 +18,7 @@ from pms.common.exceptions import (
 )
 from pms.common.logging import get_logger
 from pms.core.config import get_settings
-from pms.core.redis import (
+from pms.core.cache import (
     PERM_CACHE,
     bump_user_epoch,
     cache_delete,

@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Final
-from urllib.parse import quote
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -43,11 +42,6 @@ class Settings(BaseSettings):
     db_pool_use_lifo: bool = True
     db_echo: bool = False
 
-    redis_host: str = "127.0.0.1"
-    redis_port: int = 6379
-    redis_db: int = 0
-    redis_password: str = ""
-
     jwt_secret_key: str = "please-change-me-too"
     jwt_expire_minutes: int = 120
 
@@ -72,12 +66,6 @@ class Settings(BaseSettings):
             f"mysql+aiomysql://{self.db_user}:{self.db_password}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}?charset=utf8mb4"
         )
-
-    @property
-    def redis_url(self) -> str:
-        """Redis 连接串（密码做 URL 编码，避免 @ / & 等字符破坏解析）。"""
-        auth = f":{quote(self.redis_password, safe='')}@" if self.redis_password else ""
-        return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
     @property
     def cors_origin_list(self) -> list[str]:

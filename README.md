@@ -5,7 +5,7 @@
 ## 技术栈
 
 - 后端：**Python 3.12** + FastAPI + SQLAlchemy 2（async）+ Pydantic v2 + Alembic + Uvicorn（`backend/`）
-- 存储：MySQL 8（`192.168.1.136` / 库 `qloffice`）+ Redis 7（缓存 / 会话黑名单 / 幂等）
+- 存储：MySQL 8（`192.168.1.136` / 库 `qloffice`）；认证为无状态 JWT，登出黑名单、权限与参数缓存放在应用进程内存（单进程部署）
 - 附件：服务器本地磁盘 `backend/data/uploads`（预留对象存储适配）
 - 前端：Vue 3 + TypeScript + Vite + Element Plus（`frontend/`），**响应式**，手机端可查看与填报；
   构建产物 `frontend/dist` 随仓库发布，**运行期由 Python 直接托管，不需要 Node.js**
@@ -109,7 +109,7 @@ py -3.12 backend/scripts/start.py --check            # 只做环境自检，不�
 ## 当前进度
 
 - 设计稿 v1.1.2 已确认（Python 3.12 技术栈、客户与商机纳入一期、规则后台可调、响应式 Web）
-- **I0 基础框架**：统一响应体 / 异常 / 错误码、配置、数据库会话、Redis、JWT、traceId 日志
+- **I0 基础框架**：统一响应体 / 异常 / 错误码、配置、数据库会话、进程内缓存、JWT、traceId 日志
 - **I1 组织与权限**：部门 / 用户 / 角色 / 权限点模型，数据范围求解（需求 3 可见性规则），
   `ConfigService` 系统参数（**所有业务规则阈值后台可调**），登录/登出/用户/角色/授权/参数接口
 - **I2 客户与商机 + 项目周期**：客户/联系人/商机/跟进、**商机转项目**；项目立项审批（层级按金额阈值）、

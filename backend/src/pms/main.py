@@ -29,7 +29,6 @@ from pms.common.response import ApiResponse, SafeJSONResponse, now_text, ok
 from pms.common.trace import get_trace_id, new_trace_id, set_trace_id
 from pms.core.config import get_settings
 from pms.core.database import dispose_engine
-from pms.core.redis import close_redis
 from pms.crm import api as crm_api
 from pms.crm import product_api
 from pms.file import api as file_api
@@ -116,7 +115,6 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         start_scheduler()
     yield
     shutdown_scheduler()
-    await close_redis()
     await dispose_engine()
 
 

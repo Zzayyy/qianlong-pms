@@ -15,8 +15,7 @@ alembic>=1.13
 pydantic>=2.7
 pydantic-settings>=2.3
 
-# --- 缓存 / 调度 ---
-redis>=5.0
+# --- 调度 ---
 apscheduler>=3.10
 
 # --- 认证 / 加密 ---

@@ -16,7 +16,7 @@ from pms.common.exceptions import (
 )
 from pms.core.context import AuthContext
 from pms.core.database import get_session
-from pms.core.redis import blacklist_contains, get_user_epoch
+from pms.core.cache import blacklist_contains, get_user_epoch
 from pms.core.security import decode_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -95,7 +95,7 @@ async def load_permissions(
     context: Annotated[AuthContext, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AuthContext:
-    """加载权限点（Redis 缓存 + 数据库兜底），返回带权限的上下文。"""
+    """加载权限点（进程内缓存 + 数据库兜底），返回带权限的上下文。"""
     from pms.org.service import resolve_user_permissions  # 延迟导入避免循环依赖
 
     permissions = await resolve_user_permissions(session, context.user_id)

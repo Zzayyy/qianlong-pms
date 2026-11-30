@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import BizRuleError
 from pms.common.logging import get_logger
-from pms.core.redis import CONFIG_CACHE, cache_delete, cache_get, cache_set
 from pms.system.defaults import CONFIG_REMARKS, DEFAULT_CONFIGS, config_type, effective_remark
 from pms.system.models import SysConfig
 
@@ -78,11 +77,6 @@ def validate_value(key: str, raw: str) -> str:
     return value
 
 
-def _cache_key(key: str) -> str:
-    """缓存键。"""
-    return f"{CONFIG_CACHE}{key}"
-
-
 def invalidate(key: str | None = None) -> None:
     """失效参数缓存（进程内）。"""
     if key is None:
@@ -99,20 +93,14 @@ class ConfigService:
         self._session = session
 
     async def get_raw(self, key: str) -> str:
-        """读取原始字符串值。"""
+        """读取原始字符串值（进程内缓存 → 数据库 → 默认值）。"""
         cached = _local_cache.get(key)
         now = time.monotonic()
         if cached is not None and cached[1] > now:
             return cached[0]
 
-        remote = await cache_get(_cache_key(key))
-        if remote is not None:
-            _local_cache[key] = (remote, now + _LOCAL_TTL)
-            return remote
-
         value = await self._query_db(key)
         _local_cache[key] = (value, now + _LOCAL_TTL)
-        await cache_set(_cache_key(key), value, ttl=_LOCAL_TTL)
         return value
 
     async def _query_db(self, key: str) -> str:
@@ -169,7 +157,6 @@ class ConfigService:
             config.update_by = operator_id
         await self._session.flush()
         invalidate(key)
-        await cache_delete(_cache_key(key))
         return config
 
     async def seed_defaults(self, operator_id: int = 0) -> int:

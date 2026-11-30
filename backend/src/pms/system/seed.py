@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.logging import get_logger
-from pms.core.redis import PERM_CACHE, cache_delete_prefix
+from pms.core.cache import PERM_CACHE, cache_delete_prefix
 from pms.core.security import hash_password
 from pms.org.models import SysDept, SysPermission, SysRole, SysRolePermission, SysUser, SysUserRole
 from pms.system.config_service import ConfigService

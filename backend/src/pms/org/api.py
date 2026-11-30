@@ -22,7 +22,7 @@ from pms.core.deps import (
     require_any_permission,
     require_permissions,
 )
-from pms.core.redis import blacklist_add
+from pms.core.cache import blacklist_add
 from pms.core.security import decode_access_token
 from pms.org import service
 from pms.org.models import SysDept, SysUser
