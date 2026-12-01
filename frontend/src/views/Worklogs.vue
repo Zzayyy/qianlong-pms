@@ -30,7 +30,6 @@ import {
   deleteWorklog,
   deleteWorklogComment,
   exportWorklogs,
-  listTasks,
   listWorklogs,
   myWorklogIssues,
   readAllWorklogReminders,
@@ -69,15 +68,6 @@ interface WorklogOption {
   step: number
   today: string
   projects: WorklogProject[]
-}
-
-/** 项目下的任务（日志下钻用，选填）。 */
-interface WorklogTask {
-  id: string
-  taskName: string
-  progress: number
-  planHours: number
-  status: string
 }
 
 interface WorklogRow {
@@ -955,9 +945,6 @@ const selectedTitle = computed(() => {
 
 const pickedCount = computed(() => (selectedKey.value ? 1 : 0))
 
-/** 单选模式下日志只有一个归属项目，关联对象下拉/工时都取这一条。 */
-const currentProjectId = computed(() => form.items[0]?.projectId || '')
-
 /* ------------------------------ 已写清单（按所选日期） ------------------------------ */
 const dayTargets = ref<WorklogDayTarget[]>([])
 
@@ -1026,27 +1013,12 @@ const openDayLog = (row: any) => {
 /** 新增时工时默认 0，由填写人按实际投入录入，不再预填一整天。 */
 const defaultHours = () => (formMode.value === 'create' ? 0 : undefined)
 
-/* 任务下钻：按项目懒加载任务列表（任务选填，不选只记项目级工时） */
-const taskMap = ref<Record<string, WorklogTask[]>>({})
-const taskLoading = ref<Record<string, boolean>>({})
-
-const loadProjectTasks = async (projectId: string) => {
-  const key = String(projectId || '')
-  if (!key || taskMap.value[key] !== undefined || taskLoading.value[key]) return
-  taskLoading.value = { ...taskLoading.value, [key]: true }
-  try {
-    const rows = (await listTasks(key)) as unknown as WorklogTask[]
-    taskMap.value = { ...taskMap.value, [key]: Array.isArray(rows) ? rows : [] }
-  } catch {
-    taskMap.value = { ...taskMap.value, [key]: [] }
-  } finally {
-    taskLoading.value = { ...taskLoading.value, [key]: false }
-  }
+/** 打开「风险」就展开「问题与阻塞」：项目风险台账的正文取自这里。 */
+const onRiskToggle = (value: string | number | boolean) => {
+  if (value) problemOpen.value = true
 }
 
-const tasksOf = (projectId: string) => taskMap.value[String(projectId)] || []
-
-/* 问题下钻：Bug / 生产问题也能作为日志关联对象（与任务二选一） */
+/* 问题下钻：只为编辑历史日志时按项目补齐问题名（对象本身在左栏选） */
 const issueMap = ref<Record<string, WorklogIssue[]>>({})
 const issueLoading = ref<Record<string, boolean>>({})
 
@@ -1062,29 +1034,6 @@ const loadProjectIssues = async (projectId: string) => {
   } finally {
     issueLoading.value = { ...issueLoading.value, [key]: false }
   }
-}
-
-/**
- * 按类型取问题（下拉里 Bug / 生产问题分组展示）。
- * 已关闭的问题不再作为新选择，但编辑历史日志时要保留当前已选中的那一条。
- */
-const issuesOf = (projectId: string, type: 'BUG' | 'PROD') => {
-  const key = String(projectId)
-  const selected = form.items.find((item) => item.projectId === key)?.issueId
-  return (issueMap.value[key] || []).filter(
-    (item) =>
-      item.issueType === type && (item.status !== 'CLOSED' || String(item.id) === selected)
-  )
-}
-
-/** 明细「关联对象」：任务与问题互斥，用前缀区分同一个下拉的值。 */
-const targetValue = (item: LogFormItem) =>
-  item.issueId ? `issue:${item.issueId}` : item.taskId ? `task:${item.taskId}` : ''
-
-const setTarget = (item: LogFormItem, value: string) => {
-  const [kind, id] = String(value || '').split(':')
-  item.taskId = kind === 'task' ? id || '' : ''
-  item.issueId = kind === 'issue' ? id || '' : ''
 }
 
 /** 问题展示名：「Bug BUG-001 标题」/「生产问题 PROD-002 标题」。 */
@@ -1119,8 +1068,6 @@ const selectProject = (project: WorklogProject) => {
     hours: defaultHours(),
     progressAfter: 0
   })
-  void loadProjectTasks(key)
-  void loadProjectIssues(key)
 }
 
 /** 选中 Bug / 生产问题：以该问题为对象，所属项目自动带出。 */
@@ -1143,8 +1090,6 @@ const selectIssue = (issue: WorklogMyIssue) => {
     hours: defaultHours(),
     progressAfter: 0
   })
-  void loadProjectTasks(pid)
-  void loadProjectIssues(pid)
 }
 
 /** 选中会议：不绑项目、不填明细，只手工填工时与内容。 */
@@ -1301,9 +1246,8 @@ const openEdit = async (row: any) => {
     })
     // 已有问题描述时展开，避免编辑时看不到内容
     problemOpen.value = Boolean(worklog.problem)
-    // 回显关联下拉：编辑历史日志时按项目把任务/问题列表补回来
+    // 编辑历史日志时把项目问题列表补回来：已关闭问题不在左栏，靠它显示关联对象名
     form.items.forEach((item) => {
-      void loadProjectTasks(item.projectId)
       void loadProjectIssues(item.projectId)
     })
     await loadDaySummary()
@@ -1371,6 +1315,12 @@ const validateForm = () => {
 const persistForm = async (submitAfter: boolean) => {
   if (!canCreate.value || formSaving.value || formSubmitting.value) return
   if (!validateForm()) return
+  // 勾了风险却没写「问题与阻塞」：项目风险台账里只会落一条没有正文的条目，提交前拦一下
+  if (submitAfter && isProjectType(form.logType) && form.riskFlag && !form.problem.trim()) {
+    problemOpen.value = true
+    ElMessage.warning('勾选了风险，请在「问题与阻塞」里写一句风险说明')
+    return
+  }
   if (submitAfter) {
     try {
       await ElMessageBox.confirm(
@@ -1955,7 +1905,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 @change="loadDaySummary"
               />
             </div>
-            <!-- 工时与日期两个必填挨着放，其后才是选填的关联对象 -->
+            <!-- 日期 + 工时 + 风险：对象已在左栏「我的工作」选定，这里不再重复选 -->
             <div v-if="form.items.length || !isProjectType(form.logType)" class="field meta-hours">
               <label>工时 <em>*</em></label>
               <el-input-number
@@ -1975,62 +1925,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 controls-position="right"
               />
             </div>
-            <div v-if="form.items.length" class="field meta-target">
-              <label>关联对象</label>
-              <el-select
-                :model-value="targetValue(form.items[0])"
-                clearable
-                filterable
-                placeholder="任务 / Bug / 生产问题（选填）"
-                :loading="taskLoading[currentProjectId] || issueLoading[currentProjectId]"
-                @update:model-value="(value: string) => setTarget(form.items[0], String(value || ''))"
-                @visible-change="
-                  (open: boolean) => {
-                    if (!open) return
-                    loadProjectTasks(currentProjectId)
-                    loadProjectIssues(currentProjectId)
-                  }
-                "
-              >
-                <el-option-group v-if="tasksOf(currentProjectId).length" label="任务">
-                  <el-option
-                    v-for="task in tasksOf(currentProjectId)"
-                    :key="`task-${task.id}`"
-                    :label="task.taskName"
-                    :value="`task:${task.id}`"
-                  >
-                    <span class="task-opt">
-                      <span class="task-opt-name">{{ task.taskName }}</span>
-                      <span class="task-opt-meta">
-                        {{ Math.round(Number(task.progress || 0)) }}%
-                      </span>
-                    </span>
-                  </el-option>
-                </el-option-group>
-                <el-option-group v-if="issuesOf(currentProjectId, 'BUG').length" label="Bug">
-                  <el-option
-                    v-for="issue in issuesOf(currentProjectId, 'BUG')"
-                    :key="`bug-${issue.id}`"
-                    :label="issueLabel(issue)"
-                    :value="`issue:${issue.id}`"
-                  />
-                </el-option-group>
-                <el-option-group
-                  v-if="issuesOf(currentProjectId, 'PROD').length"
-                  label="生产问题"
-                >
-                  <el-option
-                    v-for="issue in issuesOf(currentProjectId, 'PROD')"
-                    :key="`prod-${issue.id}`"
-                    :label="issueLabel(issue)"
-                    :value="`issue:${issue.id}`"
-                  />
-                </el-option-group>
-              </el-select>
-            </div>
             <div v-if="isProjectType(form.logType)" class="field meta-risk">
               <label>风险</label>
-              <el-switch v-model="form.riskFlag" />
+              <el-switch v-model="form.riskFlag" @change="onRiskToggle" />
             </div>
           </div>
         </div>
@@ -2061,11 +1958,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <!-- 问题与阻塞默认收起，点开才占版面；填写过自动展开 -->
           <div class="field span-full">
             <button type="button" class="problem-toggle" @click="problemOpen = !problemOpen">
-              <span class="problem-sign">{{ problemOpen ? '−' : '+' }}</span>
-              问题与阻塞
-              <span class="problem-note">
-                {{ form.problem ? '已填写' : '可选，遇到阻碍时再填' }}
+              <span class="problem-sign" :class="{ 'is-filled': form.problem?.trim() }">
+                {{ problemOpen ? '−' : '+' }}
               </span>
+              问题与阻塞
             </button>
             <el-input
               v-if="problemOpen"
@@ -2079,10 +1975,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
         </div>
 
-        <!-- 当日已填清单：填满卡片底部剩余空间，点条目看日志详情 -->
-        <div class="editor-day">
+        <!-- 当日已填清单：没有填写记录时整块不出现，避免空状态再占一行小字 -->
+        <div v-if="dayRows.length" class="editor-day">
           <div class="editor-day-head">
-            <span>当日已填清单</span>
+            <span>当日已填</span>
             <span class="editor-day-count">
               {{ dayRows.length }} 条 ·
               <b :class="{ over: dayStrip.over }">{{ dayStrip.hours }}h</b>
@@ -2102,9 +1998,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <span class="editor-day-name">{{ row.target }}</span>
               <span class="editor-day-hours">{{ row.hours }}h</span>
             </button>
-            <p v-if="!dayRows.length" class="editor-day-empty">
-              {{ form.logDate }} 还没有填日志
-            </p>
           </div>
         </div>
 
@@ -3414,38 +3307,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   flex: none;
 }
 
-/* 单选模式：关联对象与工时并到日期这一行，不再单独占一块 */
-.log-meta .meta-target {
-  flex: 0 0 240px;
-}
-
 /* 会议等非项目日志没有明细，工时在顶部单独填 */
 .log-meta .meta-hours {
   flex: none;
   width: 130px;
-}
-
-
-
-/* 关联对象下拉（选填）：任务 / Bug / 生产问题，不选时工时只记到项目 */
-.task-opt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.task-opt-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-opt-meta {
-  flex: none;
-  font-size: 12px;
-  color: var(--pms-text-3);
-  font-variant-numeric: tabular-nums;
 }
 
 /* 本周工时分布（移到底部）：左侧统计与项目工时，右侧热力图 */
@@ -3798,10 +3663,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--pms-text-2);
+  color: var(--pms-label);
   font-family: inherit;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -3822,10 +3687,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   line-height: 1;
 }
 
-.problem-note {
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--pms-text-3);
+/* 已填写时只换个颜色提示，不再多写一行说明文字 */
+.problem-sign.is-filled {
+  border-color: var(--pms-primary);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
 }
 
 .editor-title {
@@ -3863,13 +3729,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   background: var(--pms-surface);
 }
 
-/* 当日已填清单：撑满卡片底部，超出时列表内部滚动，不会把卡片越撑越高 */
+/* 当日已填清单：只在有记录时出现，撑满卡片底部，超出时列表内部滚动 */
 .editor-day {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   gap: 6px;
-  min-height: 72px;
+  min-height: 0;
   max-height: 280px;
   margin-top: 12px;
   padding-top: 12px;
@@ -3940,13 +3806,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 11.5px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
-}
-
-.editor-day-empty {
-  margin: 0;
-  padding: 6px 2px;
-  font-size: 11.5px;
-  color: var(--pms-text-3);
 }
 
 .editor-day-count b {
@@ -4328,8 +4187,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .field > label,
 .field-label > label {
   font-size: 13.5px;
-  font-weight: 500;
-  color: var(--pms-text-2);
+  font-weight: 600;
+  color: var(--pms-label);
 }
 
 .field-label {

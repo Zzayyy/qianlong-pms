@@ -549,8 +549,9 @@ onMounted(async () => {
 .prompt-form :deep(.el-form-item__label) {
   padding-bottom: 6px;
   font-size: 12.5px;
+  font-weight: 600;
   line-height: 1.4;
-  color: var(--pms-text-2, #4b5563);
+  color: var(--pms-label);
 }
 
 .form-row {

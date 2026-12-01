@@ -2186,6 +2186,23 @@ async def find_risk_by_source_key(
     return row
 
 
+async def remove_risk_by_source_key(
+    session: AsyncSession, project_id: int, source_key: str, operator_id: int = 0
+) -> bool:
+    """按幂等键回滚自动生成的风险（日志被驳回 / 撤销确认时调用）。
+
+    只回滚仍「开放」的条目：PM 已经关闭或改过的说明他做过判断，
+    保留台账记录比删掉更安全。返回是否真的删了一条。
+    """
+    risk = await find_risk_by_source_key(session, project_id, source_key)
+    if risk is None or str(risk.status).upper() != "OPEN":
+        return False
+    risk.deleted = 1
+    risk.update_by = operator_id
+    await session.flush()
+    return True
+
+
 async def update_risk(
     session: AsyncSession,
     project_id: int,

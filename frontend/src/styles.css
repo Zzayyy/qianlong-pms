@@ -11,6 +11,8 @@
   --pms-text: #1d2b45;
   --pms-text-2: #5b6b82;
   --pms-text-3: #6c7d95;
+  /* 表单字段标题：比正文略浅、比次级文字深，保证在浅底上看得清 */
+  --pms-label: #33415c;
 
   /* ---- 品牌主色（现代蓝） ---- */
   --pms-primary: #356df3;
@@ -234,6 +236,19 @@ body,
   box-shadow:
     0 0 0 1px var(--pms-primary) inset,
     0 0 0 3px rgba(53, 109, 243, 0.12);
+}
+
+/* ---- 表单字段标题：统一加深加粗，浅灰在浅底上对比度不足 ---- */
+.el-form-item__label {
+  color: var(--pms-label);
+  font-weight: 600;
+}
+
+/* 自定义 .field 结构的字段标题（多数页面在 scoped 样式里另有关键字重，这里兜底） */
+.field > label,
+.field-label > label {
+  color: var(--pms-label);
+  font-weight: 600;
 }
 
 .el-table {

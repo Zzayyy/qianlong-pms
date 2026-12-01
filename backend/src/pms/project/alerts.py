@@ -248,7 +248,8 @@ def build_alerts(
                 key=f"WORKLOG_PROBLEM:{_text(row.get('id'))}",
                 source="WORKLOG",
                 level=log_risk_level(problem),
-                risk_type="ISSUE",
+                # 台账统一记「风险」：已发生的问题走项目「Bug / 生产问题」页签，不再单独建类型
+                risk_type="RISK",
                 title=f"日志反映问题：{_summary(problem)}",
                 evidence=(
                     f"{log_date} 日志（{_text(row.get('worklogNo'))}）："

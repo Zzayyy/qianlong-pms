@@ -2059,7 +2059,8 @@ onBeforeUnmount(() => {
   flex: 0 0 52px;
   padding-top: 3px;
   font-size: 13px;
-  color: var(--pms-text-3);
+  font-weight: 500;
+  color: var(--pms-label);
 }
 
 .chip-area {

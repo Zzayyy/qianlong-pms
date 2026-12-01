@@ -582,6 +582,8 @@ async def _apply_confirm_effects(
             if (item.project_id or worklog.project_id)
         }
         problem = str(worklog.problem or "").strip()
+        # 只勾了风险没写问题：用工作内容兜底，避免台账里出现只有编号、没有正文的条目
+        content = str(worklog.content or "").strip()
         for project_id in project_ids:
             key = f"WORKLOG:{worklog.worklog_no}"
             if await project_service.find_risk_by_source_key(session, project_id, key):
@@ -594,9 +596,9 @@ async def _apply_confirm_effects(
                 title=(
                     f"日志问题：{problem_summary(problem)}"
                     if problem
-                    else f"日志风险：{worklog.worklog_no}"
+                    else f"日志风险：{problem_summary(content) or worklog.worklog_no}"
                 ),
-                description=problem,
+                description=problem or content,
                 level=log_risk_level(problem),
                 owner_id=worklog.user_id,
                 source="WORKLOG",
@@ -632,7 +634,7 @@ async def reject(
     worklog.update_by = operator_id
     await session.flush()
     if was_confirmed:
-        await _rollback_effort(session, worklog)
+        await _rollback_effort(session, worklog, operator_id)
     return worklog
 
 
@@ -646,7 +648,7 @@ async def unconfirm(session: AsyncSession, worklog_id: int, operator_id: int) ->
     worklog.confirm_time = None
     worklog.update_by = operator_id
     await session.flush()
-    await _rollback_effort(session, worklog)
+    await _rollback_effort(session, worklog, operator_id)
     return worklog
 
 
@@ -1817,11 +1819,14 @@ async def _replace_items(
     await session.flush()
 
 
-async def _rollback_effort(session: AsyncSession, worklog: WlWorklog) -> None:
+async def _rollback_effort(
+    session: AsyncSession, worklog: WlWorklog, operator_id: int = 0
+) -> None:
     """撤销/驳回后按新状态重算任务与问题的工时（该日志不再计入即自然归零）。
 
     工时归零会带着任务进度一起回落，所以这里必须同步重算项目进度，
-    否则阶段/项目进度会停在撤销前的数值。
+    否则阶段/项目进度会停在撤销前的数值。日志推出的自动风险也在这里一并回滚，
+    避免日志已经不生效、台账里还挂着一条风险。
     """
     items = await list_items(session, worklog.id)
     await _recalc_task_hours(
@@ -1835,7 +1840,9 @@ async def _rollback_effort(session: AsyncSession, worklog: WlWorklog) -> None:
         for item in items
         if item.project_id or worklog.project_id
     }
+    key = f"WORKLOG:{worklog.worklog_no}"
     for project_id in project_ids:
+        await project_service.remove_risk_by_source_key(session, project_id, key, operator_id)
         await project_service.recalc_progress(session, project_id)
 
 

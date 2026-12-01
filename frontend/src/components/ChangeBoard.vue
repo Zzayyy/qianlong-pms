@@ -1605,8 +1605,8 @@ watch(
 
 .field > label {
   font-size: 12.5px;
-  font-weight: 500;
-  color: var(--pms-text-2);
+  font-weight: 600;
+  color: var(--pms-label);
 }
 
 .field em {

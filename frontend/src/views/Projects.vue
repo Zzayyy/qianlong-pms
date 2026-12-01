@@ -72,7 +72,6 @@ import {
   PROJECT_STATUS,
   RISK_LEVEL,
   RISK_STATUS,
-  RISK_TYPE,
   dictOf,
   type DictItem
 } from '@/utils/dict'
@@ -630,7 +629,8 @@ const openIssueDetail = (row: any) => {
 
 /* ------------------------------ 风险与问题 ------------------------------ */
 const risks = ref<any[]>([])
-const riskFilter = ref('')
+/** 台账只有「风险」一种类型（已发生的问题走项目「Bug / 生产问题」页签），这里只留状态筛选 */
+const riskOnlyOpen = ref(false)
 const riskVisible = ref(false)
 const riskForm = ref<any>({
   id: '',
@@ -644,19 +644,19 @@ const riskForm = ref<any>({
 })
 /** 风险登记与节点维护同权：project:edit + 本项目管理权。 */
 const canManageRisk = computed(() => canEdit.value && canManage.value)
-const RISK_TABS = computed(() => [
-  { key: '', label: '全部', count: risks.value.length },
-  { key: 'RISK', label: '风险', count: risks.value.filter((r) => r.riskType === 'RISK').length },
-  { key: 'ISSUE', label: '问题', count: risks.value.filter((r) => r.riskType === 'ISSUE').length },
-  { key: 'CLOSED', label: '已关闭', count: risks.value.filter((r) => r.status === 'CLOSED').length }
-])
-const filteredRisks = computed(() =>
-  risks.value.filter((item) => {
-    if (!riskFilter.value) return true
-    if (riskFilter.value === 'CLOSED') return item.status === 'CLOSED'
-    return item.riskType === riskFilter.value
-  })
+/** 按「只看未关闭」收窄后的台账，表格与空状态都看它。 */
+const riskScoped = computed(() =>
+  riskOnlyOpen.value ? risks.value.filter((item) => item.status === 'OPEN') : risks.value
 )
+
+/** 标题下的副信息：只放概率（历史「问题」类型条目额外标注一下类型）。 */
+const riskSubText = (row: any) => {
+  const parts: string[] = []
+  if (row.riskType === 'ISSUE') parts.push('问题')
+  const probability = Number(row.probability || 0)
+  if (probability > 0) parts.push(`概率 ${Math.round(probability)}%`)
+  return parts.join(' · ')
+}
 const openRiskCount = computed(() => risks.value.filter((item) => item.status === 'OPEN').length)
 
 const loadRisks = async () => {
@@ -767,7 +767,7 @@ const openRisk = (row?: any) => {
       }
     : {
         id: '',
-        riskType: riskFilter.value === 'ISSUE' ? 'ISSUE' : 'RISK',
+        riskType: 'RISK',
         title: '',
         description: '',
         level: 'MEDIUM',
@@ -780,7 +780,7 @@ const openRisk = (row?: any) => {
 
 const saveRisk = async () => {
   if (!riskForm.value.title.trim()) {
-    ElMessage.warning('请填写风险或问题的标题')
+    ElMessage.warning('请填写风险标题')
     return
   }
   const payload = {
@@ -1566,7 +1566,7 @@ const loadDetail = async (id: string, tab?: unknown) => {
     stages.value = await listStages(id)
     members.value = await listMembers(id)
     await loadNodeData()
-    riskFilter.value = ''
+    riskOnlyOpen.value = false
     await loadRisks()
     await loadAlerts()
     // 页签标题要显示问题数量，详情加载时就取一次（切页签时再刷新）
@@ -3518,33 +3518,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </div>
 
             <div class="list-head">
-              <div class="chip-tabs">
-                <button
-                  v-for="item in RISK_TABS"
-                  :key="item.key"
-                  type="button"
-                  class="chip"
-                  :class="[`is-${item.key || 'ALL'}`, { 'is-active': riskFilter === item.key }]"
-                  :aria-pressed="riskFilter === item.key"
-                  @click="riskFilter = item.key"
-                >
-                  <i class="chip-dot"></i>
-                  {{ item.label }}
-                  <em>{{ item.count }}</em>
-                </button>
-              </div>
               <div class="list-side">
-                <span class="list-total">未关闭 {{ openRiskCount }} 条</span>
+                <label class="risk-open-filter">
+                  <el-switch v-model="riskOnlyOpen" size="small" />
+                  只看未关闭
+                  <b>{{ openRiskCount }}</b>
+                </label>
                 <el-button size="small" type="primary" :disabled="!canManageRisk" @click="openRisk()">
                   登记风险
                 </el-button>
               </div>
             </div>
             <p v-if="!canManageRisk" class="perm-hint">仅项目经理 / PMO 可登记与关闭风险，其他成员可查看</p>
-            <el-table :data="filteredRisks" size="small">
+            <el-table :data="riskScoped" size="small">
               <template #empty>
                 <el-empty
-                  description="还没有风险或问题：登记后会计入看板「开放风险」与健康度判定"
+                  :description="
+                    riskOnlyOpen
+                      ? '当前没有未关闭的风险'
+                      : '还没有风险：登记后会计入看板「开放风险」与健康度判定'
+                  "
                   :image-size="64"
                 >
                   <el-button v-if="canManageRisk" size="small" type="primary" @click="openRisk()">
@@ -3555,10 +3548,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-table-column label="标题" min-width="200">
                 <template #default="{ row }">
                   <div class="cell-main">{{ row.title }}</div>
-                  <div class="cell-sub">
-                    {{ dictOf(RISK_TYPE, row.riskType).label }} · 概率
-                    {{ Math.round(Number(row.probability || 0)) }}%
-                  </div>
+                  <div v-if="riskSubText(row)" class="cell-sub">{{ riskSubText(row) }}</div>
                 </template>
               </el-table-column>
               <!-- 影响 / 措施并入描述，列表只显示一行，hover 看全文 -->
@@ -3626,7 +3616,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </el-tab-pane>
 
           <el-tab-pane
-            :label="`问题（${issueStats.bugTotal + issueStats.prodTotal}）`"
+            :label="`Bug / 生产问题（${issueStats.bugTotal + issueStats.prodTotal}）`"
             name="issues"
           >
             <div v-loading="issueLoading" class="issue-summary">
@@ -4270,31 +4260,25 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
     <el-dialog
       v-model="riskVisible"
-      :title="riskForm.id ? '编辑风险' : '登记风险 / 问题'"
+      :title="riskForm.id ? '编辑风险' : '登记风险'"
       width="min(680px, 94vw)"
       align-center
       :close-on-click-modal="false"
     >
       <div class="form-grid">
         <div class="field">
-          <label>类型</label>
-          <el-select v-model="riskForm.riskType">
-            <el-option v-for="(item, code) in RISK_TYPE" :key="code" :label="item.label" :value="code" />
-          </el-select>
-        </div>
-        <div class="field">
           <label>等级</label>
           <el-select v-model="riskForm.level">
             <el-option v-for="(item, code) in RISK_LEVEL" :key="code" :label="item.label" :value="code" />
           </el-select>
         </div>
-        <div class="field span-2">
-          <label>标题 <em>*</em></label>
-          <el-input v-model="riskForm.title" maxlength="200" show-word-limit placeholder="如：第三方接口联调进度不可控" />
-        </div>
         <div class="field">
           <label>发生概率（%）</label>
           <el-input-number v-model="riskForm.probability" :min="0" :max="100" :step="10" />
+        </div>
+        <div class="field span-2">
+          <label>标题 <em>*</em></label>
+          <el-input v-model="riskForm.title" maxlength="200" show-word-limit placeholder="如：第三方接口联调进度不可控" />
         </div>
         <div class="field">
           <label>责任人</label>
@@ -4335,7 +4319,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :rows="3"
             maxlength="500"
             show-word-limit
-            placeholder="描述风险或问题，可附上影响与应对措施"
+            placeholder="描述风险内容，可附上影响与应对措施"
           />
         </div>
       </div>
@@ -4406,6 +4390,23 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* 风险台账：状态开关与类型 chip 分开，开关后面带未关闭条数 */
+.risk-open-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--pms-text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.risk-open-filter b {
+  font-weight: 600;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .filter-row {
@@ -4788,8 +4789,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .field > label {
   font-size: 12.5px;
-  font-weight: 500;
-  color: var(--pms-text-2);
+  font-weight: 600;
+  color: var(--pms-label);
 }
 
 .field em {
@@ -5876,8 +5877,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .doc-upload-field > label {
   font-size: 12px;
-  font-weight: 500;
-  color: var(--pms-text-2);
+  font-weight: 600;
+  color: var(--pms-label);
   white-space: nowrap;
 }
 
