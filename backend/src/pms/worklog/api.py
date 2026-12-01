@@ -115,6 +115,8 @@ def _out(
         "lateDays": worklog.late_days,
         "riskFlag": worklog.risk_flag,
         "submitTime": worklog.submit_time.isoformat() if worklog.submit_time else "",
+        # 精确到分钟的提交时刻：同一天多条日志时用来区分先后（老数据可能为空）
+        "submitAt": worklog.submit_at.strftime("%Y-%m-%d %H:%M") if worklog.submit_at else "",
         "confirmTime": worklog.confirm_time.isoformat() if worklog.confirm_time else "",
         "rejectReason": worklog.reject_reason,
     }

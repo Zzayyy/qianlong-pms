@@ -1102,6 +1102,15 @@ const selectMeeting = () => {
   form.items.splice(0, form.items.length)
 }
 
+/** 日期列时刻：同一天提交时补上 HH:mm 分辨先后；补填日志提交日不同，完整时间放悬浮提示。 */
+const logClock = (row: any) => {
+  const raw = String(row.submitAt || '').trim()
+  if (!raw) return ''
+  const [day, clock = ''] = raw.split(' ')
+  if (!clock || day !== String(row.logDate || '')) return ''
+  return clock.slice(0, 5)
+}
+
 /** 左栏点击分发：会议 / 项目 / 问题三选一。 */
 const selectRailRow = (row: RailRow) => {
   if (row.kind === 'MEETING') selectMeeting()
@@ -2154,8 +2163,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
 
       <el-table v-loading="listLoading" :data="rows" size="small">
-        <el-table-column label="日期" width="110">
-          <template #default="{ row }">{{ row.logDate }}</template>
+        <el-table-column label="日期" width="146">
+          <template #default="{ row }">
+            <span :title="row.submitAt ? `提交于 ${row.submitAt}` : ''">
+              {{ row.logDate }}
+              <span v-if="logClock(row)" class="log-clock">{{ logClock(row) }}</span>
+            </span>
+          </template>
         </el-table-column>
         <el-table-column label="项目 / 类型" min-width="170">
           <template #default="{ row }">
@@ -3971,6 +3985,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .hours-cell {
   color: var(--pms-text);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 日期后面的提交时刻：弱化成次级信息，不影响日期本身的辨识 */
+.log-clock {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
 }
 

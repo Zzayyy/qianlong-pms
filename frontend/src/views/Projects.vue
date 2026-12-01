@@ -1781,6 +1781,18 @@ const projectLogsKeyword = ref('')
 const projectLogsPage = ref({ pageNum: 1, pageSize: 20 })
 const weeklyEditing = ref(false)
 const weeklySaving = ref(false)
+
+/**
+ * 日期列时刻：同一天提交时补上 HH:mm，用来分辨同日多条日志。
+ * 补填日志的提交日与工作日期不同，不并排显示（容易被误读成当天），完整时间放在悬浮提示里。
+ */
+const logClockText = (row: any) => {
+  const raw = String(row.submitAt || '').trim()
+  if (!raw) return ''
+  const [day, clock = ''] = raw.split(' ')
+  if (!clock || day !== String(row.logDate || '')) return ''
+  return clock.slice(0, 5)
+}
 const weeklyForm = ref({ title: '', content: '' })
 
 const weeklyStats = computed<WeeklyStats>(() => (weeklyReport.value?.stats as WeeklyStats) || {})
@@ -3116,12 +3128,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               max-height="420"
               empty-text="当前范围内没有已生效的团队日志"
             >
-              <el-table-column label="日期" prop="logDate" width="110" />
+              <el-table-column label="日期" width="146">
+                <template #default="{ row }">
+                  <span :title="row.submitAt ? `提交于 ${row.submitAt}` : ''">
+                    {{ row.logDate }}
+                    <span v-if="logClockText(row)" class="cell-time">{{ logClockText(row) }}</span>
+                  </span>
+                </template>
+              </el-table-column>
               <el-table-column label="填报人" width="100">
                 <template #default="{ row }">{{ row.realName || row.userName || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="任务" min-width="130" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.taskName || '—' }}</template>
               </el-table-column>
               <el-table-column label="工时" width="80" align="right">
                 <template #default="{ row }">{{ Number(row.totalHours || 0) }} h</template>
@@ -3739,12 +3755,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               max-height="460"
               empty-text="当前范围内没有已生效的团队日志"
             >
-              <el-table-column label="日期" prop="logDate" width="110" />
+              <el-table-column label="日期" width="146">
+                <template #default="{ row }">
+                  <span :title="row.submitAt ? `提交于 ${row.submitAt}` : ''">
+                    {{ row.logDate }}
+                    <span v-if="logClockText(row)" class="cell-time">{{ logClockText(row) }}</span>
+                  </span>
+                </template>
+              </el-table-column>
               <el-table-column label="填报人" width="100">
                 <template #default="{ row }">{{ row.realName || row.userName || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="任务" min-width="130" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.taskName || '—' }}</template>
               </el-table-column>
               <el-table-column label="工时" width="80" align="right">
                 <template #default="{ row }">{{ Number(row.totalHours || 0) }} h</template>
@@ -4462,6 +4482,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .cell-main {
   font-weight: 500;
   color: var(--pms-text);
+}
+
+/* 日期后面的时刻：弱化成次级信息，不影响日期本身的辨识 */
+.cell-time {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .cell-sub {
