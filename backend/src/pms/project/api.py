@@ -1392,16 +1392,38 @@ async def list_attachments(
     bizType: Annotated[str, Query()] = "",
     bizId: Annotated[int, Query()] = 0,
 ) -> object:
-    """项目/节点文档列表（按 `bizType` 过滤：PROJECT / STAGE / MILESTONE / TASK）。"""
+    """项目/节点文档列表（按 `bizType` 过滤：PROJECT / STAGE / MILESTONE / TASK / ISSUE）。
+
+    问题附件额外带上问题编号与类型，文档页签里才能区分「Bug 附件」和「生产问题附件」。
+    """
     from pms.file import service as file_service
 
     project = await service.get_project(session, project_id)
     await ensure_project_visible(session, context, project)
-    return ok(
-        await file_service.list_attachments(
-            session, project_id, biz_type=bizType, biz_id=bizId
-        )
+    rows = await file_service.list_attachments(
+        session, project_id, biz_type=bizType, biz_id=bizId
     )
+    issue_ids = {
+        int(row["bizId"])
+        for row in rows
+        if str(row.get("bizType") or "").upper() == "ISSUE" and int(row.get("bizId") or 0)
+    }
+    if issue_ids:
+        from pms.issue.models import IssIssue
+
+        pairs = await session.execute(
+            select(IssIssue.id, IssIssue.issue_no, IssIssue.issue_type).where(
+                IssIssue.id.in_(issue_ids), IssIssue.deleted == 0
+            )
+        )
+        issues = {int(item[0]): (str(item[1] or ""), str(item[2] or "")) for item in pairs.all()}
+        for row in rows:
+            if str(row.get("bizType") or "").upper() != "ISSUE":
+                continue
+            issue_no, issue_type = issues.get(int(row.get("bizId") or 0), ("", ""))
+            row["issueNo"] = issue_no
+            row["issueType"] = issue_type
+    return ok(rows)
 
 
 # ------------------------------ 风险 / 问题 ------------------------------

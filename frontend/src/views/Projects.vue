@@ -3,7 +3,7 @@ defineOptions({ name: 'ProjectsPage' })
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowLeft, Check, ClipboardCheck, Plus, Timer, X, Zap } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, Check, ClipboardCheck, CloudUpload, Plus, Timer, X, Zap } from 'lucide-vue-next'
 import {
   addMember,
   approveProject,
@@ -32,6 +32,7 @@ import {
   listWeeklies,
   projectActivities,
   projectAttachments,
+  projectFileObjectUrl,
   projectDetail,
   projectDirectors,
   projectIssueStats,
@@ -557,6 +558,11 @@ const docFilter = ref('')
 const docKeyword = ref('')
 const docUploadTarget = ref<'PROJECT' | 'STAGE' | 'OTHER'>('PROJECT')
 const docUploadBizId = ref('')
+/** 上传文档弹窗：上传是低频动作，收进弹窗后列表页只留筛选行 */
+const docUploadVisible = ref(false)
+const openDocUpload = () => {
+  docUploadVisible.value = true
+}
 const uploading = ref(false)
 const stageVisible = ref(false)
 const stageForm = ref<any>({
@@ -879,22 +885,74 @@ const DOC_TYPE_LABEL: Record<string, string> = {
   STAGE: '阶段文档',
   MILESTONE: '里程碑文档',
   TASK: '任务文档',
+  ISSUE: '问题附件',
   OTHER: '其他'
 }
 const DOC_TABS = [
   { key: '', label: '全部' },
   { key: 'PROJECT', label: '项目文档' },
   { key: 'STAGE', label: '阶段文档' },
+  { key: 'ISSUE_BUG', label: 'Bug 附件' },
+  { key: 'ISSUE_PROD', label: '生产问题附件' },
   { key: 'OTHER', label: '其他' }
 ]
-const docTagType = (bizType: string): 'info' | 'success' | 'warning' | 'primary' => {
+/** 问题附件的类型（后端在附件出参里补的 issueType）：BUG / PROD。 */
+const docIssueType = (row: any) => String(row.issueType || '').toUpperCase()
+/** 归属文案：问题附件按 Bug / 生产问题分开，其余按 bizType 映射。 */
+const docTypeLabel = (row: any) => {
+  if (row.bizType === 'ISSUE') {
+    if (docIssueType(row) === 'PROD') return '生产问题附件'
+    if (docIssueType(row) === 'BUG') return 'Bug 附件'
+    return '问题附件'
+  }
+  return DOC_TYPE_LABEL[row.bizType] || row.bizType
+}
+/**
+ * 归档类型比对：问题附件按 Bug / 生产问题拆开；
+ * 「其他」兜住零散的里程碑 / 任务 / 其他文档，以及问题已删除、类型未知的附件。
+ */
+const docTabMatch = (row: any, key: string) => {
+  if (!key) return true
+  const bizType = String(row.bizType || '')
+  const issueType = docIssueType(row)
+  if (key === 'ISSUE_BUG') return bizType === 'ISSUE' && issueType === 'BUG'
+  if (key === 'ISSUE_PROD') return bizType === 'ISSUE' && issueType === 'PROD'
+  if (key === 'OTHER') {
+    if (bizType === 'PROJECT' || bizType === 'STAGE') return false
+    if (bizType === 'ISSUE') return issueType !== 'BUG' && issueType !== 'PROD'
+    return true
+  }
+  return bizType === key
+}
+/** 文件类型筛选（按扩展名归档，和左侧格式块同一套口径）。 */
+const docKindFilter = ref('')
+const DOC_KIND_OPTIONS = [
+  { value: '', label: '全部类型' },
+  { value: 'image', label: '图片' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'word', label: 'Word' },
+  { value: 'excel', label: '表格' },
+  { value: 'ppt', label: 'PPT' },
+  { value: 'archive', label: '压缩包' },
+  { value: 'other', label: '其他文件' }
+]
+const docTagType = (row: any): 'info' | 'success' | 'warning' | 'primary' => {
+  const bizType = String(row.bizType || '')
   if (bizType === 'PROJECT') return 'info'
   if (bizType === 'STAGE') return 'success'
-  if (bizType === 'MILESTONE') return 'warning'
-  return 'primary'
+  if (bizType === 'ISSUE') return docIssueType(row) === 'PROD' ? 'warning' : 'primary'
+  return 'warning'
 }
-const docCountOf = (type: string) =>
-  type ? docs.value.filter((item) => item.bizType === type).length : docs.value.length
+
+/** 附件归属的问题：点编号直接跳到对应问题详情 */
+const openDocIssue = (row: any) => {
+  const base = docIssueType(row) === 'PROD' ? '/prod-issues' : '/bugs'
+  router.push(`${base}/${String(row.bizId || '')}`)
+}
+const docCountOf = (key: string) =>
+  key
+    ? docs.value.filter((item) => docTabMatch(item, key)).length
+    : docs.value.length
 
 /** 归属节点名称：阶段被删除时给出兜底文案；里程碑已停用，仅保留历史文档展示。 */
 const docScopeName = (row: any) => {
@@ -909,7 +967,8 @@ const docScopeName = (row: any) => {
 const filteredDocs = computed(() => {
   const keyword = docKeyword.value.trim().toLowerCase()
   return docs.value.filter((item) => {
-    if (docFilter.value && item.bizType !== docFilter.value) return false
+    if (!docTabMatch(item, docFilter.value)) return false
+    if (docKindFilter.value && docKind(item.fileName) !== docKindFilter.value) return false
     if (!keyword) return true
     const name = String(item.fileName || '').toLowerCase()
     const uploader = String(item.uploader || '').toLowerCase()
@@ -967,6 +1026,49 @@ const DOC_KIND_LABEL: Record<string, string> = {
 }
 const docKind = (fileName: string) => DOC_KIND[docExt(fileName).toLowerCase()] || 'other'
 const docFormatLabel = (fileName: string) => DOC_KIND_LABEL[docKind(fileName)]
+
+/* 图片文档在列表里显示缩略图：下载接口要鉴权，逐条转成 objectURL */
+const docThumbs = ref<Record<string, string>>({})
+const thumbFailed = new Set<string>()
+
+const revokeDocThumbs = () => {
+  Object.values(docThumbs.value).forEach((url) => URL.revokeObjectURL(url))
+  docThumbs.value = {}
+}
+
+const loadDocThumbs = async () => {
+  const targets = docs.value
+    .filter(
+      (item) =>
+        docKind(String(item.fileName || '')) === 'image' &&
+        !docThumbs.value[String(item.fileId)] &&
+        !thumbFailed.has(String(item.fileId))
+    )
+    // 图片很多时别一次性发几十个请求，先取前 40 张
+    .slice(0, 40)
+  for (const item of targets) {
+    const key = String(item.fileId)
+    try {
+      const url = await projectFileObjectUrl(key)
+      docThumbs.value = { ...docThumbs.value, [key]: url }
+    } catch {
+      thumbFailed.add(key)
+    }
+  }
+}
+
+watch(docs, () => {
+  // 列表变了：先回收已经不在列表里的缩略图，再补新的，避免 blob 泄漏
+  const alive = new Set(docs.value.map((item) => String(item.fileId)))
+  Object.keys(docThumbs.value).forEach((key) => {
+    if (alive.has(key)) return
+    URL.revokeObjectURL(docThumbs.value[key])
+    delete docThumbs.value[key]
+  })
+  void loadDocThumbs()
+})
+
+onUnmounted(revokeDocThumbs)
 
 /** `YYYY-MM-DD` → Date，供日期选择器的 default-value 定位到对应月份。 */
 const toDate = (iso?: string): Date | undefined => {
@@ -1131,7 +1233,8 @@ const goUploadStageDoc = (row: any) => {
   docUploadTarget.value = 'STAGE'
   docUploadBizId.value = String(row.id)
   docKeyword.value = ''
-  ElMessage.info(`已定位到「${row.stageName}」的文档上传，选择文件上传后即可标记完成`)
+  docUploadVisible.value = true
+  ElMessage.info(`已定位到「${row.stageName}」的文档上传，选文件上传后即可标记完成`)
 }
 
 /** 取后端业务错误文案（`AxiosError.response.data.message` 或 `Error.message`）。 */
@@ -3836,6 +3939,19 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </button>
               </div>
               <div class="doc-toolbar-side">
+                <el-select
+                  v-model="docKindFilter"
+                  class="doc-kind-filter"
+                  size="small"
+                  placeholder="全部类型"
+                >
+                  <el-option
+                    v-for="item in DOC_KIND_OPTIONS"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                  />
+                </el-select>
                 <el-input
                   v-model="docKeyword"
                   class="doc-search"
@@ -3846,51 +3962,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <span class="list-total">
                   {{ filteredDocs.length }} 个文件 · {{ formatSize(docTotalSize) }}
                 </span>
+                <el-button
+                  v-if="canUploadDoc"
+                  type="primary"
+                  size="small"
+                  :icon="CloudUpload"
+                  @click="openDocUpload"
+                >
+                  上传文档
+                </el-button>
               </div>
             </div>
-
-            <div v-if="canUploadDoc" class="doc-upload">
-              <div class="doc-upload-field">
-                <label>归属类型</label>
-                <el-select v-model="docUploadTarget" size="small" @change="docUploadBizId = ''">
-                  <el-option label="项目文档" value="PROJECT" />
-                  <el-option label="阶段文档" value="STAGE" />
-                  <el-option label="其他" value="OTHER" />
-                </el-select>
-              </div>
-              <div v-if="docUploadTarget === 'STAGE'" class="doc-upload-field">
-                <label title="阶段文档是「完成阶段」的前置校验">所属阶段 <em>*</em></label>
-                <el-select v-model="docUploadBizId" size="small" placeholder="选择阶段">
-                  <el-option
-                    v-for="item in stages"
-                    :key="item.id"
-                    :label="item.stageName"
-                    :value="String(item.id)"
-                  />
-                </el-select>
-                <span v-if="!stages.length" class="ops-hint">请先在「阶段」页签新增阶段</span>
-              </div>
-              <el-upload
-                class="doc-drop"
-                drag
-                action="#"
-                :show-file-list="false"
-                :disabled="uploading"
-                :http-request="doUpload"
-              >
-                <div v-loading="uploading" class="doc-drop-text">
-                  <b>拖拽文件到此处，或点击上传</b>
-                  <span>单文件 ≤ 20MB</span>
-                </div>
-              </el-upload>
-            </div>
-            <p v-else class="doc-readonly">当前账号无文档上传权限，仅可查看与下载</p>
+            <p v-if="!canUploadDoc" class="doc-readonly">当前账号无文档上传权限，仅可查看与下载</p>
 
             <el-table :data="filteredDocs" size="small" style="margin-top: 10px">
               <template #empty>
                 <el-empty
                   :description="
-                    docKeyword || docFilter ? '没有匹配的文档' : '还没有文档，上传后按项目 / 阶段归档'
+                    docKeyword || docFilter || docKindFilter
+                      ? '没有匹配的文档'
+                      : '还没有文档，上传后按项目 / 阶段归档'
                   "
                   :image-size="64"
                 />
@@ -3898,7 +3989,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-table-column label="文件" min-width="260">
                 <template #default="{ row }">
                   <div class="doc-cell">
+                    <span v-if="docThumbs[String(row.fileId)]" class="doc-thumb">
+                      <img :src="docThumbs[String(row.fileId)]" :alt="row.fileName" />
+                    </span>
                     <span
+                      v-else
                       class="doc-ext"
                       :class="`is-${docKind(row.fileName)}`"
                       :title="row.mime || '未知类型'"
@@ -3914,12 +4009,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="归属" width="190">
+              <el-table-column label="归属" width="210">
                 <template #default="{ row }">
-                  <el-tag size="small" effect="plain" :type="docTagType(row.bizType)">
-                    {{ DOC_TYPE_LABEL[row.bizType] || row.bizType }}
+                  <el-tag size="small" effect="plain" :type="docTagType(row)">
+                    {{ docTypeLabel(row) }}
                   </el-tag>
-                  <span v-if="docScopeName(row)" class="doc-scope">{{ docScopeName(row) }}</span>
+                  <el-button
+                    v-if="row.bizType === 'ISSUE' && row.issueNo"
+                    link
+                    type="primary"
+                    class="doc-scope"
+                    @click="openDocIssue(row)"
+                  >
+                    {{ row.issueNo }}
+                  </el-button>
+                  <span v-else-if="docScopeName(row)" class="doc-scope">{{ docScopeName(row) }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="上传人" width="110">
@@ -4369,6 +4473,65 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <template #footer>
         <el-button @click="riskVisible = false">取消</el-button>
         <el-button type="primary" @click="saveRisk">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 上传文档：低频操作收进弹窗，页面上的筛选行不再被上传区占位 -->
+    <el-dialog
+      v-model="docUploadVisible"
+      title="上传文档"
+      width="min(560px, 94vw)"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <div class="doc-upload-form">
+        <div class="doc-upload-form-row">
+          <label>归档到</label>
+          <el-select
+            v-model="docUploadTarget"
+            class="doc-upload-target"
+            @change="docUploadBizId = ''"
+          >
+            <el-option label="项目文档" value="PROJECT" />
+            <el-option label="阶段文档" value="STAGE" />
+            <el-option label="其他" value="OTHER" />
+          </el-select>
+          <template v-if="docUploadTarget === 'STAGE'">
+            <label>所属阶段 <em>*</em></label>
+            <el-select
+              v-model="docUploadBizId"
+              class="doc-upload-stage"
+              placeholder="选择阶段"
+            >
+              <el-option
+                v-for="item in stages"
+                :key="item.id"
+                :label="item.stageName"
+                :value="String(item.id)"
+              />
+            </el-select>
+          </template>
+        </div>
+        <p v-if="docUploadTarget === 'STAGE' && !stages.length" class="ops-hint">
+          请先在「阶段」页签新增阶段
+        </p>
+        <el-upload
+          class="doc-drop is-dialog"
+          drag
+          action="#"
+          multiple
+          :show-file-list="false"
+          :disabled="uploading"
+          :http-request="doUpload"
+        >
+          <div v-loading="uploading" class="doc-drop-text">
+            <b>拖拽文件到此处，或点击选择</b>
+            <span>支持多选，单文件 ≤ 20MB</span>
+          </div>
+        </el-upload>
+      </div>
+      <template #footer>
+        <el-button @click="docUploadVisible = false">关闭</el-button>
       </template>
     </el-dialog>
   </div>
@@ -5912,44 +6075,43 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   width: 200px;
 }
 
-/* 上传区：单行工具条，字段横排，拖拽区只留一条窄带 */
-.doc-upload {
+.doc-toolbar-side :deep(.doc-kind-filter) {
+  width: 130px;
+}
+
+/* 上传弹窗：归档目标一行 + 拖拽区 */
+.doc-upload-form {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.doc-upload-form-row {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--pms-line);
-  border-radius: 10px;
-  background: #fafbfe;
+  gap: 8px 10px;
 }
 
-.doc-upload-field {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 6px;
-}
-
-.doc-upload-field > label {
-  font-size: 12px;
+.doc-upload-form-row > label {
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--pms-label);
   white-space: nowrap;
 }
 
-.doc-upload-field em {
+.doc-upload-form-row em {
   margin-left: 2px;
   font-style: normal;
   color: var(--el-color-danger);
 }
 
-.doc-upload-field :deep(.el-select) {
-  width: 116px;
+.doc-upload-form-row :deep(.doc-upload-target) {
+  width: 132px;
 }
 
-.doc-upload-field.is-stage :deep(.el-select) {
-  width: 148px;
+.doc-upload-form-row :deep(.doc-upload-stage) {
+  width: 160px;
 }
 
 .doc-drop {
@@ -5973,6 +6135,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   padding: 0 12px;
   border-radius: 8px;
   background: #fff;
+}
+
+/* 弹窗里空间充足，拖拽区给足高度，方便一次拖好几个文件 */
+.doc-drop.is-dialog :deep(.el-upload-dragger) {
+  min-height: 132px;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .doc-drop-text {
@@ -6020,6 +6189,24 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+/* 图片缩略图：和格式块同尺寸，列表里一眼能认出是哪张图 */
+.doc-thumb {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #f7f9fd;
+}
+
+.doc-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .doc-ext.is-pdf {
@@ -6195,19 +6382,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     width: auto;
   }
 
-  .doc-upload-field,
-  .doc-upload-field.is-stage {
-    flex: 1 1 auto;
-  }
-
-  .doc-upload-field :deep(.el-select),
-  .doc-upload-field.is-stage :deep(.el-select) {
-    flex: 1 1 auto;
+  .doc-upload-form-row :deep(.doc-upload-target),
+  .doc-upload-form-row :deep(.doc-upload-stage) {
+    flex: 1 1 120px;
     width: auto;
-  }
-
-  .doc-drop {
-    flex: 1 1 100%;
   }
 
   .pager {

@@ -166,9 +166,25 @@ const sizeText = (size: number) => {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
+/**
+ * 粘贴的截图浏览器一律给 image.png，落库前按时间重命名，
+ * 否则项目「文档」页签里会堆满同名图片，分不清哪张是哪张。
+ */
+const uploadName = (file: File) => {
+  const name = String(file.name || '')
+  if (name && !/^image\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) return name
+  const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || 'png').toLowerCase()
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
+    now.getHours()
+  )}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  return `截图-${stamp}.${ext}`
+}
+
 const uploadOne = async (id: string, file: File) => {
   const data = new FormData()
-  data.append('file', file)
+  data.append('file', file, uploadName(file))
   return uploadIssueFile(id, data)
 }
 

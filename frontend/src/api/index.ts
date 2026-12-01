@@ -178,6 +178,10 @@ export const deleteProjectFile = (fileId: string) => del<unknown>(`/files/${file
 export const downloadProjectFile = (fileId: string, fileName: string) =>
   download(`/files/${fileId}/download`, fileName)
 
+/** 项目文档里的图片缩略图：接口要鉴权，先转成 objectURL 再给 img 用。 */
+export const projectFileObjectUrl = (fileId: string) =>
+  fileObjectUrl(`/files/${fileId}/download`)
+
 /** 项目近期动态：变更与风险/问题按最后更新时间倒序合并。 */
 export interface ProjectActivity {
   id: string
