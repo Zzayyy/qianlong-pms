@@ -238,7 +238,7 @@ onUnmounted(() => {
 
     <div class="pms-card">
       <div class="toolbar">
-        <el-radio-group v-model="scope" size="small" @change="onScopeChange">
+        <el-radio-group v-model="scope" class="scope-tabs" @change="onScopeChange">
           <el-radio-button value="ALL">全部</el-radio-button>
           <el-radio-button value="MINE_OWNER">指派给我</el-radio-button>
           <el-radio-button value="MINE_REPORTER">我提的</el-radio-button>
@@ -446,6 +446,13 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 12px;
+}
+
+/* 列表视角切换：比默认 small 尺寸再放大一档，作为主要筛选入口更醒目 */
+.scope-tabs :deep(.el-radio-button__inner) {
+  padding: 9px 20px;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .filter-keyword {

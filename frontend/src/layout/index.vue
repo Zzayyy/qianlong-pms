@@ -84,10 +84,10 @@ const navSections: NavSection[] = [
     label: '项目',
     items: [
       { path: '/projects', label: '项目周期', icon: FolderKanban, permission: 'project:view' },
-      { path: '/changes', label: '变更记录', icon: GitPullRequest, permission: 'change:view' },
-      // Bug 与生产问题共用一套页面，按类型过滤
+      // Bug 与生产问题共用一套页面，按类型过滤；高频在前，变更记录是留痕查询，放最后
       { path: '/bugs', label: 'Bug 列表', icon: ClipboardList, permission: 'issue:view' },
-      { path: '/prod-issues', label: '生产问题', icon: ShieldAlert, permission: 'issue:view' }
+      { path: '/prod-issues', label: '生产问题', icon: ShieldAlert, permission: 'issue:view' },
+      { path: '/changes', label: '变更记录', icon: GitPullRequest, permission: 'change:view' }
     ]
   },
   {
@@ -950,12 +950,13 @@ const markAllNotices = async () => {
 }
 
 /* ---------------- 左侧导航 ---------------- */
+/* 白底 + 1px 分隔线：和正文的浅灰蓝拉开层次，不用加深颜色也能分清边界 */
 .app-side {
   flex: none;
   width: 224px;
   display: flex;
   flex-direction: column;
-  background: var(--pms-bg-soft);
+  background: var(--pms-surface);
   border-right: 1px solid var(--pms-line);
   overflow: hidden;
   transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1066,8 +1067,10 @@ const markAllNotices = async () => {
   border: 0;
   border-radius: var(--pms-radius-sm);
   background: transparent;
-  color: var(--pms-text-2);
+  /* 导航文字取中间的深灰蓝：纯黑在白色侧栏上太重，原来的浅灰又显得发虚 */
+  color: var(--pms-label);
   font-size: 13.5px;
+  font-weight: 500;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -1635,8 +1638,10 @@ const markAllNotices = async () => {
   border: 0;
   border-radius: var(--pms-radius-sm);
   background: transparent;
-  color: var(--pms-text-2);
+  /* 导航文字取中间的深灰蓝：纯黑在白色侧栏上太重，原来的浅灰又显得发虚 */
+  color: var(--pms-label);
   font-size: 13.5px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
   transition:
