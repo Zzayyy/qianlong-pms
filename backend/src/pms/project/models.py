@@ -29,6 +29,8 @@ class PrjProject(Base, CommonMixin):
     contract_amount: Mapped[float] = mapped_column(Numeric(18, 2), default=0)
     budget_man_month: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     actual_man_month: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    #: 项目级预计工时（小时）：立项后在「编辑项目信息」手填，详情卡片按「预计 / 实际」展示
+    plan_hours: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     plan_start: Mapped[str | None] = mapped_column(Date, default=None)
     plan_end: Mapped[str | None] = mapped_column(Date, default=None)
     actual_start: Mapped[str | None] = mapped_column(Date, default=None)

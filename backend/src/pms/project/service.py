@@ -122,6 +122,14 @@ def _money_text(value: object) -> str:
         return _value_text(value)
 
 
+def _hours_text(value: object) -> str:
+    """工时统一成「x.xx h」，同样避免 `8` 与 `8.0` 被误判成变化。"""
+    try:
+        return f"{float(value or 0):.2f} h"
+    except (TypeError, ValueError):
+        return _value_text(value)
+
+
 def _date_text(value: object) -> str:
     """日期统一 `YYYY-MM-DD`。"""
     if not value:
@@ -350,6 +358,7 @@ async def create_project(
     opportunity_id: int | None = None,
     summary: str = "",
     contract_amount: float = 0,
+    plan_hours: float = 0,
     plan_start: str | None = None,
     plan_end: str | None = None,
     remark: str = "",
@@ -373,6 +382,7 @@ async def create_project(
     `start_now=True` 时在立项通过后继续流转到 IN_PROGRESS（审批模式下忽略）。
     部门传 0 时回落到「总公司」。
     `requirement_ids` 为立项时关联的原始需求（可选、可多条）。
+    `plan_hours` 为立项时填的项目级预计工时（小时），可后补。
     """
     project = PrjProject(
         project_code=await next_project_code(session),
@@ -386,6 +396,7 @@ async def create_project(
         customer_id=customer_id,
         opportunity_id=opportunity_id,
         contract_amount=contract_amount,
+        plan_hours=plan_hours,
         plan_start=plan_start,
         plan_end=plan_end,
         status=ProjectStatus.DRAFT,
@@ -438,15 +449,16 @@ async def update_project_basic(
     *,
     dept_id: int | None = None,
     contract_amount: float | None = None,
+    plan_hours: float | None = None,
     plan_start: str | None | _UnsetType = UNSET,
     plan_end: str | None | _UnsetType = UNSET,
     notify_enabled: bool | None = None,
     operator_id: int = 0,
     reason: str = "",
 ) -> PrjProject:
-    """编辑立项后仍可维护的基础信息（所属部门 / 合同金额 / 计划周期 / 自动通知）。
+    """编辑立项后仍可维护的基础信息（所属部门 / 合同金额 / 预计工时 / 计划周期 / 自动通知）。
 
-    约定：`dept_id` / `contract_amount` / `notify_enabled` 传 None 表示不修改；
+    约定：`dept_id` / `contract_amount` / `plan_hours` / `notify_enabled` 传 None 表示不修改；
     `plan_start` / `plan_end` 用 `UNSET` 表示不修改、传 None 表示清空，便于前端把日期
     改回「未排期」。部门传 0 视为「未选择」，回落到总公司；合同金额变化时草稿态同步
     重算审批层级。
@@ -456,6 +468,7 @@ async def update_project_basic(
     project = await _get_project(session, project_id)
     before_dept = await _dept_label(session, project.dept_id)
     before_amount = _money_text(project.contract_amount)
+    before_hours = _hours_text(project.plan_hours)
     before_start = _date_text(project.plan_start)
     before_end = _date_text(project.plan_end)
     before_notify = _notify_text(project.notify_enabled)
@@ -471,6 +484,8 @@ async def update_project_basic(
         project.contract_amount = contract_amount
         if project.status == ProjectStatus.DRAFT:
             project.approval_level = await resolve_approval_level(session, float(contract_amount))
+    if plan_hours is not None:
+        project.plan_hours = plan_hours
     if not isinstance(plan_start, _UnsetType):
         project.plan_start = plan_start or None
     if not isinstance(plan_end, _UnsetType):
@@ -488,6 +503,7 @@ async def update_project_basic(
         pairs=[
             ("所属部门", before_dept, await _dept_label(session, project.dept_id)),
             ("合同金额", before_amount, _money_text(project.contract_amount)),
+            ("预计工时", before_hours, _hours_text(project.plan_hours)),
             ("计划开始", before_start, _date_text(project.plan_start)),
             ("计划结束", before_end, _date_text(project.plan_end)),
             ("自动通知", before_notify, _notify_text(project.notify_enabled)),

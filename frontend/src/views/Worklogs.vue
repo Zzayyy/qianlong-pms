@@ -1121,7 +1121,6 @@ const selectProject = (project: WorklogProject) => {
   })
   void loadProjectTasks(key)
   void loadProjectIssues(key)
-  focusEditor()
 }
 
 /** 选中 Bug / 生产问题：以该问题为对象，所属项目自动带出。 */
@@ -1146,7 +1145,6 @@ const selectIssue = (issue: WorklogMyIssue) => {
   })
   void loadProjectTasks(pid)
   void loadProjectIssues(pid)
-  focusEditor()
 }
 
 /** 选中会议：不绑项目、不填明细，只手工填工时与内容。 */
@@ -1157,7 +1155,6 @@ const selectMeeting = () => {
   }
   form.logType = 'MEETING'
   form.items.splice(0, form.items.length)
-  focusEditor()
 }
 
 /** 左栏点击分发：会议 / 项目 / 问题三选一。 */
@@ -1235,7 +1232,10 @@ const resetForm = () => {
   })
 }
 
-/** 内联表单：切到编辑态或补填日期时滚动到编辑区。 */
+/**
+ * 滚动到编辑区：只在「打开某条日志进入编辑」或「催办跳转补填」时用。
+ * 左栏点选对象不再滚动，否则页面会往上弹、两个卡片标题被顶到视口顶部。
+ */
 const focusEditor = () => {
   nextTick(() => editorRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
@@ -1806,39 +1806,41 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         aria-live="polite"
       >
         <span class="reminder-icon">
-          <Bell :size="16" :stroke-width="1.9" />
+          <Bell :size="17" :stroke-width="1.9" />
         </span>
 
         <div class="reminder-main">
           <div class="reminder-title">
-            <b>{{ openReminderCount }} 条日志催办待补填</b>
+            <b><span class="reminder-count">{{ openReminderCount }}</span> 条日志催办待补填</b>
             <span class="reminder-tag">待处理</span>
-            <span class="reminder-desc" :title="reminderSummary">{{ reminderSummary }}</span>
           </div>
-          <div v-if="reminderDates.length" class="reminder-dates">
-            <button
-              v-for="item in reminderDates"
-              :key="item.date"
-              type="button"
-              class="date-chip"
-              :class="{ 'is-expired': item.expired }"
-              :title="
-                item.expired ? `${item.date} 已超出补填窗口` : `补填 ${item.date} 的工作日志`
-              "
-              @click="openCreateForDate(item.date)"
-            >
-              <CalendarClock :size="12" :stroke-width="1.9" />
-              {{ item.label }}
-              <span v-if="item.count > 1" class="date-chip-count">{{ item.count }}</span>
-            </button>
-            <button
-              v-if="reminderMoreDates"
-              type="button"
-              class="date-chip is-more"
-              @click="openReminders"
-            >
-              +{{ reminderMoreDates }} 天
-            </button>
+          <div class="reminder-sub">
+            <span class="reminder-desc" :title="reminderSummary">{{ reminderSummary }}</span>
+            <span v-if="reminderDates.length" class="reminder-dates">
+              <button
+                v-for="item in reminderDates"
+                :key="item.date"
+                type="button"
+                class="date-chip"
+                :class="{ 'is-expired': item.expired }"
+                :title="
+                  item.expired ? `${item.date} 已超出补填窗口` : `补填 ${item.date} 的工作日志`
+                "
+                @click="openCreateForDate(item.date)"
+              >
+                <CalendarClock :size="12" :stroke-width="1.9" />
+                {{ item.label }}
+                <span v-if="item.count > 1" class="date-chip-count">{{ item.count }}</span>
+              </button>
+              <button
+                v-if="reminderMoreDates"
+                type="button"
+                class="date-chip is-more"
+                @click="openReminders"
+              >
+                +{{ reminderMoreDates }} 天
+              </button>
+            </span>
           </div>
         </div>
 
@@ -1849,7 +1851,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             size="small"
             @click="openCreateForDate(latestReminderDate)"
           >
-            立即补填
+            立即补填 {{ latestReminderDate.slice(5) }}
             <ArrowRight :size="13" :stroke-width="2" />
           </el-button>
           <el-button link type="primary" size="small" @click="openReminders">
@@ -1880,7 +1882,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-input
           v-model="railKeyword"
           class="rail-search"
-          size="small"
           placeholder="搜索项目 / Bug / 生产问题 / 会议"
           clearable
           :prefix-icon="Search"
@@ -2078,19 +2079,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
         </div>
 
-        <div class="editor-foot">
-          <span class="footer-spacer"></span>
-          <el-button v-if="formMode === 'edit'" @click="cancelEdit">取消编辑</el-button>
-          <el-button
-            type="primary"
-            :loading="formSubmitting"
-            :disabled="formSaving"
-            @click="persistForm(true)"
-          >
-            提交
-          </el-button>
-        </div>
-
         <!-- 当日已填清单：填满卡片底部剩余空间，点条目看日志详情 -->
         <div class="editor-day">
           <div class="editor-day-head">
@@ -2118,6 +2106,20 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               {{ form.logDate }} 还没有填日志
             </p>
           </div>
+        </div>
+
+        <!-- 提交区：吸底常驻，表单再长也不用滚到底才找得到提交 -->
+        <div class="editor-foot">
+          <span class="footer-spacer"></span>
+          <el-button v-if="formMode === 'edit'" @click="cancelEdit">取消编辑</el-button>
+          <el-button
+            type="primary"
+            :loading="formSubmitting"
+            :disabled="formSaving"
+            @click="persistForm(true)"
+          >
+            提交
+          </el-button>
         </div>
       </section>
     </div>
@@ -2847,24 +2849,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 <style scoped>
 /* ---------------- 催办提醒条 ---------------- */
+/* 两行紧凑布局：标题行（条数 + 待处理）+ 说明行（说明 + 日期快捷入口），
+   右侧操作与内容垂直居中，避免按钮孤零零飘在右上角 */
 .reminder-strip {
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   margin-bottom: 14px;
-  padding: 12px 14px 12px 16px;
+  padding: 11px 14px 11px 15px;
   border: 1px solid #f2e2c4;
   border-left: 3px solid var(--pms-warn);
   border-radius: var(--pms-radius);
-  background: linear-gradient(120deg, #fff9ee 0%, #fffdf8 60%, #fff 100%);
+  background: linear-gradient(120deg, #fff9ee 0%, #fffdf8 55%, #fff 100%);
 }
 
 .reminder-icon {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   border-radius: 9px;
@@ -2873,24 +2877,37 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .reminder-main {
-  flex: 1 1 320px;
+  flex: 1 1 300px;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .reminder-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .reminder-title b {
-  font-size: 13.5px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--pms-text);
+}
+
+/* 条数单独着色放大：一眼看清还有几条没补 */
+.reminder-count {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--pms-warn);
+  font-variant-numeric: tabular-nums;
 }
 
 .reminder-tag {
@@ -2905,43 +2922,46 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-weight: 600;
 }
 
+/* 说明与日期快捷入口同一行：说明过长先省略，日期入口始终可见 */
+.reminder-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
 .reminder-desc {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--pms-text-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.reminder-desc::before {
-  content: '·';
-  margin-right: 6px;
-  color: #c3ccdb;
-}
-
 .reminder-dates {
-  display: flex;
+  display: inline-flex;
+  flex: none;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 1px;
 }
 
 .date-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 25px;
   padding: 0 8px;
   border: 1px solid #f0dfc0;
   border-radius: 6px;
   background: #fff;
   color: #8a6413;
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   transition:
     border-color 0.16s ease,
@@ -2991,7 +3011,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  padding-top: 1px;
 }
 
 .reminder-actions :deep(.el-button > span) {
@@ -3129,7 +3148,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .rail-head h3 {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--pms-text);
 }
@@ -3139,18 +3158,31 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .editor-title h3::before {
   content: '';
   display: inline-block;
-  width: 3px;
-  height: 13px;
-  margin-right: 7px;
+  width: 4px;
+  height: 15px;
+  margin-right: 8px;
   border-radius: 2px;
   background: var(--pms-brand-grad);
-  vertical-align: -1px;
+  vertical-align: -2px;
 }
 
 .rail-count {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+/* 左栏搜索框：和标题一起放大，默认尺寸（32px / 14px）而不是 small */
+.rail-search :deep(.el-input__wrapper) {
+  padding: 1px 12px;
+}
+
+.rail-search :deep(.el-input__inner) {
+  font-size: 14px;
+}
+
+.rail-search :deep(.el-input__prefix) {
+  font-size: 15px;
 }
 
 /* 行尾类型标签：固定宽度保证「项目 / 会议 / Bug / 生产问题」左右对齐 */
@@ -3341,10 +3373,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   white-space: nowrap;
 }
 
-/* 顶部一行：日期（窄）+ 风险 + 合计工时，避免日期框被拉太长 */
+/* 顶部一行：日期（窄）+ 工时 + 关联对象 + 风险，四个块的标签与控件顶端对齐 */
 .log-meta {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 16px;
@@ -3352,10 +3384,25 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .log-meta-fields {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: 16px;
   min-width: 0;
+}
+
+/* 控件统一 34px 高：日期、工时、关联对象、开关的顶边与底边都在同一条线上 */
+.log-meta :deep(.el-input__wrapper),
+.log-meta :deep(.el-select__wrapper) {
+  min-height: 34px;
+}
+
+.log-meta :deep(.el-input__inner) {
+  font-size: 14px;
+}
+
+/* 开关默认 32px，和输入框差 2px；统一到 34px 让轨道与左侧控件居中对齐 */
+.log-meta :deep(.el-switch) {
+  height: 34px;
 }
 
 .log-meta .meta-date {
@@ -3791,23 +3838,29 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .editor-title h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .editor-title span {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--pms-text-3);
 }
 
+/* 提交区：吸在内容区底部常驻，表单再长也不用滚到底才找得到「提交」；
+   左右通栏（抵消卡片内边距），滚到卡片末尾时自然落回底部 */
 .editor-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 16px;
-  padding-top: 14px;
+  margin: 14px -20px 0;
+  padding: 12px 20px 4px;
   border-top: 1px solid var(--pms-line-soft);
+  background: var(--pms-surface);
 }
 
 /* 当日已填清单：撑满卡片底部，超出时列表内部滚动，不会把卡片越撑越高 */
@@ -4268,13 +4321,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   flex-direction: column;
   grid-column: span 2;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
 .field > label,
 .field-label > label {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--pms-text-2);
 }
@@ -4659,11 +4712,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
   .reminder-strip {
     gap: 10px;
-    padding: 12px;
+    padding: 11px 12px;
   }
 
   .reminder-main {
-    flex: 1 1 calc(100% - 40px);
+    flex: 1 1 calc(100% - 42px);
   }
 
   .reminder-desc {
@@ -4673,7 +4726,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .reminder-actions {
     width: 100%;
     margin-left: 0;
-    padding-left: 40px;
+    padding-left: 42px;
     justify-content: flex-start;
     flex-wrap: wrap;
   }

@@ -165,6 +165,8 @@ def _project_out(
         "opportunityId": project.opportunity_id,
         # 无权限时置空，前端据此不展示合同额
         "contractAmount": float(project.contract_amount) if show_amount else None,
+        # 项目级预计工时（小时），0 表示还没填
+        "planHours": float(project.plan_hours or 0),
         "planStart": project.plan_start,
         "planEnd": project.plan_end,
         "approvalLevel": project.approval_level,
@@ -202,6 +204,8 @@ class ProjectIn(BaseModel):
     #: 简要说明（一句话讲清项目做什么，限 200 字）
     summary: str = Field(default="", max_length=200)
     contractAmount: float = 0
+    #: 项目级预计工时（小时），立项时可填，详情卡片按「预计 / 实际」展示；可后补
+    planHours: float = Field(default=0, ge=0)
     planStart: str | None = None
     planEnd: str | None = None
     remark: str = ""
@@ -228,6 +232,8 @@ class ProjectBasicIn(BaseModel):
 
     deptId: int | None = Field(default=None, ge=0)
     contractAmount: float | None = Field(default=None, ge=0)
+    # 项目级预计工时（小时）：填了就用它，详情卡片按「预计 / 实际」展示
+    planHours: float | None = Field(default=None, ge=0)
     planStart: str | None = None
     planEnd: str | None = None
     # 项目级「自动通知」开关：false 关闭该项目所有业务邮件
@@ -387,6 +393,7 @@ async def create_project(
         opportunity_id=body.opportunityId,
         summary=body.summary,
         contract_amount=body.contractAmount,
+        plan_hours=body.planHours,
         plan_start=body.planStart,
         plan_end=body.planEnd,
         remark=body.remark,
@@ -547,7 +554,10 @@ async def project_detail(
     from pms.worklog import service as worklog_service
 
     tasks = await service.list_tasks(session, project_id)
-    data["planHours"] = round(float(sum(float(task.plan_hours) for task in tasks)), 2)
+    # 预计工时：项目级手填值优先；没填（0）时回落到任务「计划工时」合计，
+    # 这样从任务排期推进的项目不用重复录入
+    task_plan_hours = round(float(sum(float(task.plan_hours) for task in tasks)), 2)
+    data["planHours"] = round(float(project.plan_hours or 0), 2) or task_plan_hours
     data["actualHours"] = round(
         await worklog_service.project_actual_hours(session, project_id), 2
     )
@@ -586,6 +596,7 @@ async def update_project(
         project_id,
         dept_id=body.deptId,
         contract_amount=body.contractAmount,
+        plan_hours=body.planHours,
         plan_start=body.planStart if "planStart" in provided else service.UNSET,
         plan_end=body.planEnd if "planEnd" in provided else service.UNSET,
         notify_enabled=body.notifyEnabled,

@@ -234,6 +234,7 @@ const createForm = ref<any>({
   summary: '',
   requirementIds: [] as string[],
   contractAmount: 0,
+  planHours: 0,
   planStart: '',
   planEnd: '',
   memberIds: [] as string[],
@@ -1369,6 +1370,7 @@ const openCreate = () => {
     summary: '',
     requirementIds: [],
     contractAmount: 0,
+    planHours: 0,
     planStart: '',
     planEnd: '',
     memberIds: store.profile?.id ? [store.profile.id] : [],
@@ -1453,6 +1455,7 @@ const doCreate = async (startNow = false) => {
     summary: String(createForm.value.summary || '').trim(),
     requirementIds: (createForm.value.requirementIds || []).map(String),
     contractAmount: Number(createForm.value.contractAmount || 0),
+    planHours: Number(createForm.value.planHours || 0),
     planStart: createForm.value.planStart || null,
     planEnd: createForm.value.planEnd || null,
     // 立项即带入项目组成员与组内角色（可多选）；项目经理和阶段负责人会自动入组，重复会被忽略
@@ -1643,17 +1646,19 @@ const doChangePm = async (target: string) => {
   await load()
 }
 
-/* 基础信息（所属部门 / 合同金额 / 计划周期）：立项后列表里不可改，详情顶部「编辑信息」维护 */
+/* 基础信息（所属部门 / 合同金额 / 预计工时 / 计划周期）：立项后列表里不可改，详情顶部「编辑信息」维护 */
 const basicVisible = ref(false)
 const basicSaving = ref(false)
 const basicForm = ref<{
   deptId: string | number
   contractAmount: number
+  planHours: number
   planStart: string
   planEnd: string
 }>({
   deptId: '',
   contractAmount: 0,
+  planHours: 0,
   planStart: '',
   planEnd: ''
 })
@@ -1681,13 +1686,14 @@ const openBasic = () => {
   basicForm.value = {
     deptId: String(detail.value.deptId || ''),
     contractAmount: Number(detail.value.contractAmount || 0),
+    planHours: Number(detail.value.planHours || 0),
     planStart: String(detail.value.planStart || ''),
     planEnd: String(detail.value.planEnd || '')
   }
   basicVisible.value = true
 }
 const saveBasic = async () => {
-  const { deptId, contractAmount, planStart, planEnd } = basicForm.value
+  const { deptId, contractAmount, planHours, planStart, planEnd } = basicForm.value
   if (planStart && planEnd && planStart > planEnd) {
     ElMessage.warning('计划开始日期不能晚于计划结束日期')
     return
@@ -1699,6 +1705,7 @@ const saveBasic = async () => {
     await updateProject(detail.value.id, {
       deptId: deptId || 0,
       contractAmount: Number(contractAmount || 0),
+      planHours: Number(planHours || 0),
       // 显式传 null 表示清空计划日期，让项目回到「未排期」
       planStart: planStart || null,
       planEnd: planEnd || null,
@@ -2348,11 +2355,17 @@ const stageOwnerOptions = computed(() => {
   return users.value.filter((user) => ids.has(String(user.id)))
 })
 
+/** 工时数字：保留最多两位小数，整数不带小数点（5 → 5，5.5 → 5.5，0.25 → 0.25）。 */
+const hoursNum = (value: unknown) => {
+  const num = Math.round(Number(value || 0) * 100) / 100
+  return Number.isFinite(num) ? String(num) : '0'
+}
+
 /** 工时文案：实际为 0（还没有工作日志）时只显示计划，避免「8h / 0h」的噪音。 */
 const hoursText = (plan: unknown, actual: unknown) => {
-  const planned = Math.round(Number(plan || 0))
-  const real = Math.round(Number(actual || 0))
-  return real > 0 ? `${planned}h / ${real}h` : `${planned}h`
+  const planned = hoursNum(plan)
+  const real = hoursNum(actual)
+  return Number(actual || 0) > 0 ? `${planned}h / ${real}h` : `${planned}h`
 }
 
 /** 入口参数：`?scope=pm|member` 落到对应视角，`?create=1` 直接打开立项弹窗。 */
@@ -2835,6 +2848,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 unlink-panels
               />
             </div>
+            <div class="field">
+              <label>预计工时（小时）<span class="optional">可后补，详情卡片的「预计」值</span></label>
+              <el-input-number
+                v-model="createForm.planHours"
+                :min="0"
+                :step="0.5"
+                controls-position="right"
+              />
+            </div>
           </div>
           <div class="stage-section">
             <div class="stage-section-head">
@@ -2944,6 +2966,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="field">
           <label>合同金额（元）<span class="optional">影响立项审批层级</span></label>
           <el-input-number v-model="basicForm.contractAmount" :min="0" :step="1000" controls-position="right" />
+        </div>
+        <div class="field">
+          <label>预计工时（小时）<span class="optional">详情卡片的「预计」值</span></label>
+          <el-input-number
+            v-model="basicForm.planHours"
+            :min="0"
+            :step="0.5"
+            controls-position="right"
+          />
         </div>
         <div class="field">
           <label>计划周期<span class="optional">清空即未排期</span></label>
@@ -3304,7 +3335,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <b>{{ Math.round(Number(detail.progress || 0)) }}%</b>
           </div>
           <div class="metric">
-            <span>工时</span>
+            <el-tooltip
+              content="预计工时 / 实际工时；预计工时在「编辑项目信息」里填，未填时取任务计划工时合计"
+              placement="top"
+            >
+              <span>工时</span>
+            </el-tooltip>
             <b>{{ hoursText(detail.planHours, detail.actualHours) }}</b>
           </div>
           <div class="metric">
