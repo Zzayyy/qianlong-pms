@@ -1481,6 +1481,9 @@ async def create_product(
     )
     session.add(product)
     await session.flush()
+    # create_time 是库端的 server_default，flush 后还没取回来；
+    # 不 refresh 的话接口出参一读就会触发隐式查询（async 下会抛 MissingGreenlet → 500）
+    await session.refresh(product)
     return product
 
 
