@@ -637,6 +637,10 @@ const openIssueDetail = (row: any) => {
 const risks = ref<any[]>([])
 /** 台账只有「风险」一种类型（已发生的问题走项目「Bug / 生产问题」页签），这里只留状态筛选 */
 const riskOnlyOpen = ref(false)
+/* 风险台账筛选：关键字 / 等级 / 来源，与「只看未关闭」叠加生效 */
+const riskKeyword = ref('')
+const riskLevel = ref('')
+const riskSourceFilter = ref('')
 const riskVisible = ref(false)
 const riskForm = ref<any>({
   id: '',
@@ -650,9 +654,24 @@ const riskForm = ref<any>({
 })
 /** 风险登记与节点维护同权：project:edit + 本项目管理权。 */
 const canManageRisk = computed(() => canEdit.value && canManage.value)
-/** 按「只看未关闭」收窄后的台账，表格与空状态都看它。 */
-const riskScoped = computed(() =>
-  riskOnlyOpen.value ? risks.value.filter((item) => item.status === 'OPEN') : risks.value
+/** 按「只看未关闭 + 关键字 + 等级 + 来源」收窄后的台账，表格与空状态都看它。 */
+const riskScoped = computed(() => {
+  const keyword = riskKeyword.value.trim().toLowerCase()
+  return risks.value.filter((item) => {
+    if (riskOnlyOpen.value && item.status !== 'OPEN') return false
+    if (riskLevel.value && item.level !== riskLevel.value) return false
+    if (riskSourceFilter.value && item.source !== riskSourceFilter.value) return false
+    if (!keyword) return true
+    const text = [item.title, item.description, item.ownerName]
+      .map((value) => String(value || '').toLowerCase())
+      .join(' ')
+    return text.includes(keyword)
+  })
+})
+
+/** 是否处于筛选态：空状态文案据此区分「没有风险」和「筛选没结果」。 */
+const riskFiltering = computed(
+  () => Boolean(riskKeyword.value || riskLevel.value || riskSourceFilter.value || riskOnlyOpen.value)
 )
 
 /** 标题下的副信息：只放概率（历史「问题」类型条目额外标注一下类型）。 */
@@ -2646,7 +2665,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </el-tag>
           </template>
         </el-table-column>
-        <!-- 当前阶段：按顺序第一个未完成的阶段，全部完成时显示「全部完成」 -->
+        <!-- 当前阶段：进行中 / 已排期的优先，全部完成时显示「全部完成」 -->
         <el-table-column label="当前阶段" min-width="240">
           <template #default="{ row }">
             <el-tag v-if="row.currentStageStatus === 'DONE'" size="small" type="success" effect="plain">
@@ -2656,6 +2675,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <div class="cell-main">{{ row.currentStage }}</div>
               <div class="cell-sub stage-summary" :title="currentStageSummary(row)">
                 {{ currentStageSummary(row) }}
+                <span
+                  v-if="Number(row.currentStageOverdueDays || 0) > 0"
+                  class="stage-overdue"
+                >
+                  超期 {{ row.currentStageOverdueDays }} 天
+                </span>
               </div>
             </div>
             <span v-else class="cell-sub">未排阶段</span>
@@ -3532,13 +3557,22 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     <span class="cell-main">{{ row.stageName }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="时间周期" min-width="210" class-name="pms-mobile-hide">
+                <el-table-column label="时间周期" min-width="260" class-name="pms-mobile-hide">
                   <template #default="{ row }">
                     <template v-if="row.planStart || row.planEnd">
                       <span>{{ row.planStart || '—' }} ~ {{ row.planEnd || '—' }}</span>
                       <span v-if="daySpan(row.planStart, row.planEnd)" class="date-span">
                         {{ daySpan(row.planStart, row.planEnd) }}
                       </span>
+                      <el-tag
+                        v-if="Number(row.overdueDays || 0) > 0"
+                        size="small"
+                        type="danger"
+                        effect="plain"
+                        class="overdue-tag"
+                      >
+                        超期 {{ row.overdueDays }} 天
+                      </el-tag>
                     </template>
                     <span v-else class="cell-muted">未排期</span>
                   </template>
@@ -3783,12 +3817,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
           <el-tab-pane label="风险" name="risks">
             <!-- 系统预警：进度延期、日志问题，确认后才进风险台账 -->
-            <div v-if="alerts.length || alertsLoading" v-loading="alertsLoading" class="alert-panel">
+            <div v-if="alerts.length" class="alert-panel">
               <div class="alert-head">
                 <h4>待处理预警 <i>{{ alerts.length }}</i></h4>
                 <span class="block-tip">进度延期与日志问题自动推导，确认后才计入风险台账</span>
                 <span class="pane-spacer"></span>
-                <el-button link type="primary" size="small" @click="loadAlerts">刷新</el-button>
+                <el-button link type="primary" size="small" :loading="alertsLoading" @click="loadAlerts">
+                  刷新
+                </el-button>
               </div>
               <div v-for="item in alerts" :key="item.key" class="alert-item">
                 <el-tag size="small" effect="plain" :type="alertLevel(item.level).type">
@@ -3822,7 +3858,44 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </p>
             </div>
 
-            <div class="list-head">
+            <div class="list-head risk-head">
+              <div class="risk-filters">
+                <el-input
+                  v-model="riskKeyword"
+                  class="risk-search"
+                  size="small"
+                  clearable
+                  placeholder="搜索标题 / 描述 / 责任人"
+                />
+                <el-select
+                  v-model="riskLevel"
+                  class="risk-select"
+                  size="small"
+                  clearable
+                  placeholder="全部等级"
+                >
+                  <el-option
+                    v-for="(item, code) in RISK_LEVEL"
+                    :key="code"
+                    :label="item.label"
+                    :value="code"
+                  />
+                </el-select>
+                <el-select
+                  v-model="riskSourceFilter"
+                  class="risk-select"
+                  size="small"
+                  clearable
+                  placeholder="全部来源"
+                >
+                  <el-option
+                    v-for="(item, code) in RISK_SOURCE"
+                    :key="code"
+                    :label="item.label"
+                    :value="code"
+                  />
+                </el-select>
+              </div>
               <div class="list-side">
                 <label class="risk-open-filter">
                   <el-switch v-model="riskOnlyOpen" size="small" />
@@ -3839,8 +3912,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <template #empty>
                 <el-empty
                   :description="
-                    riskOnlyOpen
-                      ? '当前没有未关闭的风险'
+                    riskFiltering
+                      ? '当前筛选条件下没有风险'
                       : '还没有风险：登记后会计入看板「开放风险」与健康度判定'
                   "
                   :image-size="64"
@@ -4598,6 +4671,22 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   white-space: nowrap;
 }
 
+/* 风险台账：筛选与状态开关分开，筛选靠左、操作靠右 */
+.risk-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.risk-filters :deep(.risk-search) {
+  width: 220px;
+}
+
+.risk-filters :deep(.risk-select) {
+  width: 120px;
+}
+
 /* 风险台账：状态开关与类型 chip 分开，开关后面带未关闭条数 */
 .risk-open-filter {
   display: inline-flex;
@@ -4690,6 +4779,18 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 当前阶段已超期：副标题里补一句天数，用警示色，扫列表时一眼能看见 */
+.stage-overdue {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--pms-danger);
+}
+
+/* 阶段表里的超期标记 */
+.overdue-tag {
+  margin-left: 8px;
 }
 
 /* 操作列：详情 + 直达下拉 */

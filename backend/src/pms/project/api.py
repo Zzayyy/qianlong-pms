@@ -24,7 +24,7 @@ from pms.org.models import SysDept, SysUser
 from pms.project import alerts as alert_service
 from pms.project import service
 from pms.project.models import PrjProject, PrjStage
-from pms.project.progress import plan_stage_progress, plan_stage_status
+from pms.project.progress import overdue_days, plan_stage_progress, plan_stage_status
 from pms.project.visibility import (
     can_manage_stage_tasks,
     can_view_project,
@@ -57,11 +57,12 @@ async def _user_names(session: AsyncSession, user_ids: set[int]) -> dict[int, st
 async def _current_stage_map(
     session: AsyncSession, project_ids: set[int]
 ) -> dict[int, dict[str, object]]:
-    """批量取各项目「当前阶段」：按顺序第一个未完成且未取消的阶段。
+    """批量取各项目「当前阶段」。
 
-    列表页需要「项目走到哪一步」，逐项目查会 N+1，这里按当前页一次性取回；
-    带上阶段的计划起止与负责人，前端不必再逐项目拉阶段；
-    全部阶段都完成时返回「全部完成」，没有阶段的项目不下发该字段。
+    「当前阶段」按「谁真的在做」挑，而不是只看排在第一位的阶段：
+    进行中的阶段优先；都没有的话取已排期的（未排期阶段多半还没开工）；
+    同档再按阶段顺序取第一个。全部阶段完成时返回「全部完成」，
+    没有阶段的项目不下发该字段。
     """
     if not project_ids:
         return {}
@@ -82,6 +83,8 @@ async def _current_stage_map(
     )
     stages: dict[int, dict[str, object]] = {}
     totals: dict[int, int] = {}
+    # 每个项目先收齐未完成阶段，再按「谁真的在做」挑一个，不能只看排在第一位的
+    pending: dict[int, list[tuple[int, dict[str, object]]]] = {}
     for (
         project_id,
         project_status,
@@ -97,27 +100,51 @@ async def _current_stage_map(
             continue
         key = int(project_id)
         totals[key] = totals.get(key, 0) + 1
-        # 已完成的阶段跳过，第一个未完成的就是「当前阶段」
+        if code == "DONE":
+            continue
         effective = plan_stage_status(
             status=code,
             plan_start=plan_start,
             project_status=str(project_status or ""),
         )
-        if code == "DONE" or key in stages:
-            continue
-        stages[key] = {
-            "currentStage": str(stage_name or ""),
-            "currentStageStatus": effective,
-            "currentStageProgress": round(
-                plan_stage_progress(
-                    status=code, plan_start=plan_start, plan_end=plan_end, actual_end=actual_end
-                ),
-                1,
-            ),
-            "currentStageOwnerId": int(owner_id or 0),
-            "currentStageStart": str(plan_start or ""),
-            "currentStageEnd": str(plan_end or ""),
-        }
+        # 优先级：进行中 > 已排期 > 未排期；同档按阶段顺序取第一个
+        if effective == "IN_PROGRESS" or code == "IN_PROGRESS":
+            rank = 0
+        elif plan_start or plan_end:
+            rank = 1
+        else:
+            rank = 2
+        pending.setdefault(key, []).append(
+            (
+                rank,
+                {
+                    "currentStage": str(stage_name or ""),
+                    "currentStageStatus": effective,
+                    "currentStageProgress": round(
+                        plan_stage_progress(
+                            status=code,
+                            plan_start=plan_start,
+                            plan_end=plan_end,
+                            actual_end=actual_end,
+                        ),
+                        1,
+                    ),
+                    "currentStageOwnerId": int(owner_id or 0),
+                    "currentStageStart": str(plan_start or ""),
+                    "currentStageEnd": str(plan_end or ""),
+                    # 当前阶段是否已经超期，列表上直接提示天数
+                    "currentStageOverdueDays": overdue_days(
+                        status=code,
+                        plan_end=plan_end,
+                        project_status=str(project_status or ""),
+                    ),
+                },
+            )
+        )
+    for key, items in pending.items():
+        # 稳定排序：rank 小的优先，同 rank 保持阶段顺序（上面已按 seq 取回）
+        items.sort(key=lambda item: item[0])
+        stages[key] = items[0][1]
     for key, total in totals.items():
         if key not in stages and total > 0:
             stages[key] = {
@@ -127,6 +154,7 @@ async def _current_stage_map(
                 "currentStageOwnerId": 0,
                 "currentStageStart": "",
                 "currentStageEnd": "",
+                "currentStageOverdueDays": 0,
             }
     return stages
 
@@ -707,6 +735,12 @@ async def stages(
                 "status": plan_stage_status(
                     status=item.status,
                     plan_start=item.plan_start,
+                    project_status=project.status,
+                ),
+                # 超期天数：未完成且已过计划结束日时 > 0，前端标红提示
+                "overdueDays": overdue_days(
+                    status=item.status,
+                    plan_end=item.plan_end,
                     project_status=project.status,
                 ),
                 "canEditTasks": manager

@@ -95,6 +95,28 @@ def plan_stage_status(
     return status
 
 
+def overdue_days(
+    *,
+    status: str,
+    plan_end: object = None,
+    project_status: str = "",
+    today: date | None = None,
+) -> int:
+    """未完成且已过计划结束日时返回超期天数，否则返回 0。
+
+    已完成 / 已取消的阶段不算超期；没有计划结束日（未排期）也无从判断；
+    项目还没启动（草稿、审批中、已结束等）时同样不算，避免刚建的项目一上来就飘红。
+    """
+    if str(status or "").upper() in {"DONE", "CANCELLED"}:
+        return 0
+    if project_status and project_status not in _STARTED_PROJECT_STATUSES:
+        return 0
+    end = _as_date(plan_end)
+    if end is None:
+        return 0
+    return max(((today or date.today()) - end).days, 0)
+
+
 def plan_stage_progress(
     *,
     status: str,
