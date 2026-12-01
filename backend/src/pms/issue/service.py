@@ -183,12 +183,51 @@ async def get_issue(session: AsyncSession, issue_id: int) -> IssIssue:
 def _ensure_can_edit(
     issue: IssIssue, context: AuthContext, can_manage: bool
 ) -> None:
-    """编辑口径：提报人 / 负责人 / 具备问题维护权限。"""
+    """可碰这条问题的范围：提报人 / 负责人 / 具备问题维护权限。"""
     if can_manage:
         return
     if context.user_id in {int(issue.reporter_id or 0), int(issue.owner_id or 0)}:
         return
     raise DataForbiddenError("仅提报人、负责人或问题管理员可修改")
+
+
+def _is_reporter_or_manager(
+    issue: IssIssue, context: AuthContext, can_manage: bool
+) -> bool:
+    """能改「提报内容」的角色：提报人 / 问题管理员（负责人不算）。"""
+    return can_manage or context.user_id == int(issue.reporter_id or 0)
+
+
+def _ensure_no_report_fields_changed(
+    issue: IssIssue,
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    project_id: int | None = None,
+    product_id: int | None = None,
+    severity: str | None = None,
+    found_date: str | None = None,
+) -> None:
+    """负责人提交时校验：只允许改处理相关字段，提报内容有变化就拒绝。
+
+    前端编辑页会把全部字段一起回传，所以这里逐个和当前值比较，
+    值没变（只是随表单带回来）不算修改。
+    """
+    blocked: list[str] = []
+    if title is not None and title.strip() != issue.title:
+        blocked.append("标题")
+    if description is not None and description != (issue.description or ""):
+        blocked.append("描述")
+    if project_id is not None and max(int(project_id), 0) != int(issue.project_id or 0):
+        blocked.append("所属项目")
+    if product_id is not None and max(int(product_id), 0) != int(issue.product_id or 0):
+        blocked.append("关联产品")
+    if severity is not None and severity.upper() != str(issue.severity or "").upper():
+        blocked.append("严重程度")
+    if found_date is not None and _date_text(found_date) != _date_text(issue.found_date):
+        blocked.append("发现日期")
+    if blocked:
+        raise DataForbiddenError(f"仅提报人或问题管理员可修改{'、'.join(blocked)}")
 
 
 async def update_issue(
@@ -207,9 +246,24 @@ async def update_issue(
     project_id: int | None = None,
     product_id: int | None = None,
 ) -> IssIssue:
-    """编辑问题内容与指派（项目 / 产品归属可改，类型不可改）。"""
+    """编辑问题内容与指派（项目 / 产品归属可改，类型不可改）。
+
+    权限分层：提报人 / 问题管理员可改全部字段；负责人只能改处理相关字段
+    （负责人、优先级、备注、状态），标题 / 描述 / 归属 / 严重程度 / 发现日期
+    属于提报内容，避免处理人把原始问题改得对不上号。
+    """
     issue = await get_issue(session, issue_id)
     _ensure_can_edit(issue, context, can_manage)
+    if not _is_reporter_or_manager(issue, context, can_manage):
+        _ensure_no_report_fields_changed(
+            issue,
+            title=title,
+            description=description,
+            project_id=project_id,
+            product_id=product_id,
+            severity=severity,
+            found_date=found_date,
+        )
     changes: list[tuple[str, object, object]] = []
     if title is not None:
         text = title.strip()
@@ -302,9 +356,10 @@ async def delete_issue(
     *,
     can_manage: bool = False,
 ) -> None:
-    """软删除问题（仅提报人 / 负责人 / 问题管理员）。"""
+    """软删除问题（仅提报人 / 问题管理员；负责人不能删除）。"""
     issue = await get_issue(session, issue_id)
-    _ensure_can_edit(issue, context, can_manage)
+    if not _is_reporter_or_manager(issue, context, can_manage):
+        raise DataForbiddenError("仅提报人或问题管理员可删除")
     issue.deleted = 1
     issue.update_by = context.user_id
     _add_log(session, issue.id, context.user_id, "DELETE", new_value=issue.issue_no)

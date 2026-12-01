@@ -2,8 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, CloudUpload, Download, Paperclip, Trash2 } from 'lucide-vue-next'
-import IssueFormDialog from '@/components/IssueFormDialog.vue'
+import { ArrowLeft, CloudUpload, Download, Trash2 } from 'lucide-vue-next'
 import {
   changeIssueStatus,
   deleteIssue,
@@ -14,6 +13,7 @@ import {
   uploadIssueFile,
   type IssueDetailData
 } from '@/api'
+import { applyImageUrls, inlineImageIds, plainToHtml } from '@/utils/richText'
 import { setPageTitle } from '@/utils/pageTitle'
 import { useUserStore } from '@/stores/user'
 
@@ -60,38 +60,33 @@ const VALUE_LABEL: Record<string, Record<string, string>> = {
 const issueId = computed(() => String(route.params.id || ''))
 const detail = ref<IssueDetailData | null>(null)
 const loading = ref(false)
-const editVisible = ref(false)
 
-/* 图片与附件分开：图片走缩略图墙 + 大图预览，附件走表格 */
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
-/** mime 缺失时按扩展名兜底，避免截图被归到附件。 */
-const isImageAttachment = (item: { mime?: string; fileName?: string }) =>
-  String(item.mime || '').startsWith('image/') || IMAGE_EXT.test(String(item.fileName || ''))
+/* 附件列表：描述里已经内嵌的图片不再重复列一遍（历史图片附件仍在这里可下载） */
+const inlineIds = computed(() => new Set(inlineImageIds(detail.value?.description || '')))
 
-const imageAttachments = computed(() =>
-  (detail.value?.attachments || []).filter((item) => isImageAttachment(item))
-)
-const docAttachments = computed(() =>
-  (detail.value?.attachments || []).filter((item) => !isImageAttachment(item))
+const attachments = computed(() =>
+  (detail.value?.attachments || []).filter(
+    (item) => !inlineIds.value.has(String(item.fileId))
+  )
 )
 
 const imageUrls = ref<Record<string, string>>({})
-const previewUrls = computed(() =>
-  imageAttachments.value
-    .map((item) => imageUrls.value[String(item.fileId)])
-    .filter((url): url is string => Boolean(url))
-)
 
 const revokeImageUrls = () => {
   Object.values(imageUrls.value).forEach((url) => URL.revokeObjectURL(url))
   imageUrls.value = {}
 }
 
-/** 图片接口需要鉴权，先转 blob URL 再交给 el-image 预览。 */
+/** 描述（富文本）：内嵌图片按附件 ID 换成 blob 地址后渲染，历史纯文本自动转段落。 */
+const descriptionHtml = computed(() =>
+  applyImageUrls(plainToHtml(detail.value?.description || ''), imageUrls.value)
+)
+
+/** 图片接口需要鉴权，先转 blob URL：只处理描述里内嵌的图片。 */
 const loadImageUrls = async () => {
-  for (const item of imageAttachments.value) {
-    const key = String(item.fileId)
-    if (imageUrls.value[key]) continue
+  const ids = new Set<string>(inlineImageIds(detail.value?.description || ''))
+  for (const key of ids) {
+    if (!key || imageUrls.value[key]) continue
     try {
       imageUrls.value[key] = await issueAttachmentUrl(issueId.value, key)
     } catch {
@@ -100,11 +95,23 @@ const loadImageUrls = async () => {
   }
 }
 
-const previewIndexOf = (row: any) =>
-  Math.max(
-    0,
-    imageAttachments.value.findIndex((item) => String(item.fileId) === String(row.fileId))
-  )
+/** 描述内嵌图按出现顺序收集：点击正文里的图片时用它打开大图查看器 */
+const inlineImageUrls = computed(() =>
+  inlineImageIds(detail.value?.description || '')
+    .map((id) => imageUrls.value[id])
+    .filter((url): url is string => Boolean(url))
+)
+const viewerVisible = ref(false)
+const viewerIndex = ref(0)
+
+const openInlineImage = (event: MouseEvent) => {
+  const target = event.target as HTMLElement | null
+  if (!target || target.tagName !== 'IMG') return
+  const index = inlineImageUrls.value.indexOf((target as HTMLImageElement).src)
+  if (index < 0) return
+  viewerIndex.value = index
+  viewerVisible.value = true
+}
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
 const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
@@ -144,6 +151,8 @@ const load = async () => {
 }
 
 const backToList = () => router.push(listPath.value)
+/** 编辑走独立页面：描述要能放大贴图标注 */
+const goEdit = () => router.push(`${listPath.value}/${issueId.value}/edit`)
 
 const timeText = (value: string) => {
   const text = String(value || '').replace('T', ' ')
@@ -201,13 +210,8 @@ const remove = async () => {
   }
 }
 
-const onSaved = async () => {
-  await load()
-}
-
-/* 图片与附件：上传后刷新列表，下载走统一鉴权下载 */
+/* 附件上传：上传后刷新列表，下载走统一鉴权下载 */
 const uploading = ref(false)
-const imageUploadRef = ref<any>()
 
 const uploadRequest = async (options: any, label = '附件') => {
   if (!detail.value) return
@@ -226,16 +230,10 @@ const uploadRequest = async (options: any, label = '附件') => {
   }
 }
 
-const imageUploadRequest = async (options: any) => {
-  await uploadRequest(options, '图片')
-  imageUploadRef.value?.clearFiles()
-}
-
-/** 拖拽上传：图片与文档共用一个入口，按 mime 自动分流（后端存完刷新即归位）。 */
+/** 拖拽上传：文件统一进附件列表（图片请在描述里粘贴，直接内嵌到正文） */
 const dropRef = ref<any>()
 const dropUploadRequest = async (options: any) => {
-  const isImage = String(options.file?.type || '').startsWith('image/')
-  await uploadRequest(options, isImage ? '图片' : '附件')
+  await uploadRequest(options, '附件')
   dropRef.value?.clearFiles()
 }
 
@@ -293,7 +291,7 @@ onBeforeUnmount(revokeImageUrls)
           {{ statusMeta(detail?.status || '').label }}
         </el-tag>
         <template v-if="canEdit">
-          <el-button size="small" @click="editVisible = true">编辑</el-button>
+          <el-button size="small" @click="goEdit">编辑</el-button>
           <el-button
             v-if="detail?.status === 'OPEN'"
             type="primary"
@@ -328,52 +326,26 @@ onBeforeUnmount(revokeImageUrls)
           <div class="block-head">
             <h4>问题描述</h4>
             <div class="head-tools">
-              <el-upload
-                v-if="detail?.canUpload"
-                ref="imageUploadRef"
-                :show-file-list="false"
-                :http-request="imageUploadRequest"
-                accept="image/*"
-                multiple
-                :limit="9"
-                :on-exceed="() => ElMessage.warning('一次最多上传 9 张图片')"
-                :disabled="uploading"
-              >
-                <el-button size="small" :icon="Paperclip" :loading="uploading">上传图片</el-button>
-              </el-upload>
-              <el-button v-if="canEdit" link type="primary" @click="editVisible = true">
+              <el-button v-if="canEdit" link type="primary" @click="goEdit">
                 编辑
               </el-button>
             </div>
           </div>
-          <p class="text">{{ detail?.description || '暂无描述' }}</p>
-          <!-- 图文混排：描述下方直接铺图片，点击看大图，hover 可删 -->
-          <div v-if="imageAttachments.length" class="image-wall">
-            <div
-              v-for="item in imageAttachments"
-              :key="String(item.fileId)"
-              class="image-card is-manageable"
-            >
-              <el-image
-                :src="imageUrls[String(item.fileId)]"
-                :preview-src-list="previewUrls"
-                :initial-index="previewIndexOf(item)"
-                fit="cover"
-                preview-teleported
-                class="image-thumb"
-              />
-              <button
-                v-if="canEdit"
-                type="button"
-                class="image-del"
-                title="删除图片"
-                @click="removeAttachment(item)"
-              >
-                ×
-              </button>
-              <span class="image-name">{{ item.fileName }}</span>
-            </div>
-          </div>
+          <div
+            v-if="descriptionHtml"
+            class="text rich-desc"
+            v-html="descriptionHtml"
+            @click="openInlineImage"
+          ></div>
+          <p v-else class="text">暂无描述</p>
+          <!-- 点正文图片看大图：图片墙去掉后，预览能力保留在这里 -->
+          <el-image-viewer
+            v-if="viewerVisible"
+            :url-list="inlineImageUrls"
+            :initial-index="viewerIndex"
+            teleported
+            @close="viewerVisible = false"
+          />
           <template v-if="detail?.remark">
             <div class="block-head is-sub">
               <h4>备注</h4>
@@ -384,11 +356,11 @@ onBeforeUnmount(revokeImageUrls)
           <!-- 附件一般很少：压缩成描述卡底部的一条，没有附件时只占一行 -->
           <div class="attach-block">
             <div class="block-head">
-              <h4>附件<span class="block-count">{{ docAttachments.length }}</span></h4>
+              <h4>附件<span class="block-count">{{ attachments.length }}</span></h4>
               <span v-if="uploading" class="uploading-tip">上传中…</span>
             </div>
-            <ul v-if="docAttachments.length" class="attach-list">
-              <li v-for="item in docAttachments" :key="String(item.fileId)">
+            <ul v-if="attachments.length" class="attach-list">
+              <li v-for="item in attachments" :key="String(item.fileId)">
                 <span class="attach-name" :title="item.fileName">{{ item.fileName }}</span>
                 <span class="attach-meta">
                   {{ sizeText(item.size) }} · {{ item.uploader || '—' }} ·
@@ -422,7 +394,7 @@ onBeforeUnmount(revokeImageUrls)
             >
               <div class="drop-inner">
                 <CloudUpload :size="18" :stroke-width="1.8" />
-                <span>拖拽图片或文件到这里，或 <em>点击选择</em></span>
+                <span>拖拽附件到这里，或 <em>点击选择</em></span>
               </div>
             </el-upload>
           </div>
@@ -502,21 +474,14 @@ onBeforeUnmount(revokeImageUrls)
               <dd>{{ detail?.actualHours ? `${detail.actualHours} h` : '—' }}</dd>
             </div>
             <div>
-              <dt>图片 / 附件</dt>
-              <dd>{{ imageAttachments.length }} / {{ docAttachments.length }}</dd>
+              <dt>附件</dt>
+              <dd>{{ attachments.length }}</dd>
             </div>
           </dl>
         </div>
 
       </aside>
     </div>
-
-    <IssueFormDialog
-      v-model="editVisible"
-      :issue-type="issueType"
-      :issue="detail"
-      @saved="onSaved"
-    />
   </div>
 </template>
 
@@ -625,6 +590,41 @@ onBeforeUnmount(revokeImageUrls)
   word-break: break-word;
 }
 
+/* 描述正文（富文本）：段落不再吃预格式化空白，图片限宽并保留块间距 */
+.rich-desc {
+  white-space: normal;
+}
+
+.rich-desc :deep(p) {
+  margin: 0 0 8px;
+}
+
+.rich-desc :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.rich-desc :deep(ul),
+.rich-desc :deep(ol) {
+  margin: 0 0 8px;
+  padding-left: 22px;
+}
+
+.rich-desc :deep(blockquote) {
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  border-left: 3px solid var(--pms-line);
+  color: var(--pms-text-2);
+}
+
+.rich-desc :deep(img) {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
 /* 信息栏：属性名固定宽度，值自动换行 */
 .info-list {
   display: grid;
@@ -685,61 +685,6 @@ onBeforeUnmount(revokeImageUrls)
 .log-line b {
   color: var(--pms-text);
   font-weight: 600;
-}
-
-/* 图片墙 */
-.image-wall {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.image-card {
-  position: relative;
-  width: 112px;
-  overflow: hidden;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #f7f9fd;
-}
-
-.image-thumb {
-  display: block;
-  width: 112px;
-  height: 96px;
-  cursor: zoom-in;
-}
-
-.image-name {
-  display: block;
-  overflow: hidden;
-  padding: 4px 6px;
-  font-size: 11.5px;
-  color: var(--pms-text-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.image-del {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.image-card:hover .image-del {
-  opacity: 1;
 }
 
 /* 附件：描述卡底部的紧凑列表，没有附件时只占一行 */

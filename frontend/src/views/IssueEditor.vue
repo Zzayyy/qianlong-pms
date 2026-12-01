@@ -1,0 +1,786 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { ArrowLeft, CloudUpload } from 'lucide-vue-next'
+import RichTextEditor from '@/components/RichTextEditor.vue'
+import {
+  createIssue,
+  deleteIssueFile,
+  issueAttachmentUrl,
+  issueDetail,
+  issueOptions,
+  listMembers,
+  updateIssue,
+  uploadIssueFile,
+  type IssueAttachment,
+  type IssueFormOptions
+} from '@/api'
+import {
+  applyImageUrls,
+  buildSaveHtml,
+  fillPendingImages,
+  inlineImageIds,
+  plainToHtml
+} from '@/utils/richText'
+import { useUserStore } from '@/stores/user'
+
+defineOptions({ name: 'IssueEditor' })
+
+const route = useRoute()
+const router = useRouter()
+const store = useUserStore()
+
+const issueType = computed(() => String(route.meta.issueType || 'BUG'))
+const isProd = computed(() => issueType.value === 'PROD')
+const issueId = computed(() => String(route.params.id || ''))
+const isEdit = computed(() => Boolean(issueId.value))
+const listPath = computed(() => (isProd.value ? '/prod-issues' : '/bugs'))
+const kindLabel = computed(() => (isProd.value ? '生产问题' : 'Bug'))
+const detailPath = (id: string) => `${listPath.value}/${id}`
+
+const SEVERITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' }
+const PRIORITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
+const CLOSED_STATUSES = new Set(['CLOSED', 'TERMINATED'])
+
+const editorRef = ref<InstanceType<typeof RichTextEditor>>()
+const loading = ref(false)
+const saving = ref(false)
+const uploading = ref(false)
+
+const options = ref<IssueFormOptions>({
+  projects: [],
+  products: [],
+  users: [],
+  types: [],
+  statuses: [],
+  severities: [],
+  priorities: [],
+  canManage: false
+})
+
+const form = reactive({
+  projectId: '',
+  productId: '',
+  title: '',
+  description: '',
+  severity: 'MEDIUM',
+  priority: 'MEDIUM',
+  ownerId: '',
+  foundDate: new Date().toISOString().slice(0, 10),
+  remark: '',
+  notifyOwner: true
+})
+
+/* 负责人下拉：项目成员优先，其余人员放第二组 */
+const projectMembers = ref<{ id: string; name: string }[]>([])
+const loadProjectMembers = async (projectId: string) => {
+  if (!projectId) {
+    projectMembers.value = []
+    return
+  }
+  try {
+    const rows = (await listMembers(projectId)) as unknown as Record<string, unknown>[]
+    projectMembers.value = (Array.isArray(rows) ? rows : [])
+      .filter((row) => row.userId && !row.userMissing)
+      .map((row) => ({
+        id: String(row.userId),
+        name: String(row.realName || row.username || row.userId)
+      }))
+  } catch {
+    projectMembers.value = []
+  }
+}
+const memberIds = computed(() => new Set(projectMembers.value.map((item) => item.id)))
+const otherUsers = computed(() =>
+  options.value.users.filter((item) => !memberIds.value.has(String(item.id)))
+)
+
+const selectedProject = computed(
+  () => options.value.projects.find((item) => String(item.id) === String(form.projectId)) || null
+)
+/** 选中的项目是否已结项：结项后问题归属要转到产品 */
+const projectClosed = computed(
+  () =>
+    Boolean(selectedProject.value) &&
+    CLOSED_STATUSES.has(String(selectedProject.value?.status || ''))
+)
+/** 生产问题的「关联产品」何时必填：没选项目，或项目已结束 */
+const productRequired = computed(() => isProd.value && (!form.projectId || projectClosed.value))
+
+/**
+ * 能否修改提报内容（标题 / 描述 / 归属 / 严重程度 / 发现日期）。
+ * 与后端一致：提报人和问题管理员可以，负责人只能改负责人、优先级和备注。
+ */
+const reporterId = ref('')
+const canEditContent = computed(
+  () =>
+    !isEdit.value ||
+    options.value.canManage ||
+    (Boolean(reporterId.value) && reporterId.value === String(store.profile?.id || ''))
+)
+const projectLabel = (item: { projectName: string; projectCode: string; status?: string }) =>
+  `${item.projectName}（${item.projectCode}）${
+    CLOSED_STATUSES.has(String(item.status || '')) ? ' · 已结束' : ''
+  }`
+
+const isClosedProject = (item: { status?: string }) =>
+  CLOSED_STATUSES.has(String(item.status || ''))
+const openProjects = computed(() => options.value.projects.filter((item) => !isClosedProject(item)))
+const closedProjects = computed(() => options.value.projects.filter((item) => isClosedProject(item)))
+
+/**
+ * Bug 只能挂未结束的项目（后台规则：项目已结束必须同时关联产品，而 Bug 没有产品字段），
+ * 所以这里直接不给已结束的项目，避免选完保存才报错。
+ * 编辑历史 Bug 时项目可能已经结束，仍然要把当前值补回来，否则下拉会显示成裸 ID。
+ */
+const bugProjectChoices = computed(() => {
+  const current = options.value.projects.find(
+    (item) => String(item.id) === String(form.projectId) && isClosedProject(item)
+  )
+  return current ? [current, ...openProjects.value] : openProjects.value
+})
+
+/* ------------------------------ 图片与附件 ------------------------------ */
+
+/** 新建态还没有问题 ID：内嵌图先本地预览，占位序号对应这个待上传队列 */
+interface PendingImage {
+  file: File
+  url: string
+  index: number
+}
+const pendingImages = ref<PendingImage[]>([])
+const pendingDocs = ref<{ file: File; name: string; size: number }[]>([])
+const existingAttachments = ref<IssueAttachment[]>([])
+const canUpload = ref(true)
+const docUploadRef = ref<any>()
+
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
+const looksLikeImage = (file: File) =>
+  String(file.type || '').startsWith('image/') || IMAGE_EXT.test(file.name || '')
+
+const sizeText = (size: number) => {
+  if (!size) return '—'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+const uploadOne = async (id: string, file: File) => {
+  const data = new FormData()
+  data.append('file', file)
+  return uploadIssueFile(id, data)
+}
+
+/** 编辑器里粘/拖/选了图片 */
+const onEditorImage = async (file: File) => {
+  if (!canUpload.value) {
+    ElMessage.warning('仅项目成员、提报人或负责人可上传附件')
+    return
+  }
+  if (isEdit.value) {
+    uploading.value = true
+    try {
+      const saved = await uploadOne(issueId.value, file)
+      const url = URL.createObjectURL(file)
+      editorRef.value?.insertImage({ url, fileId: String(saved.fileId) })
+      await refreshAttachments()
+    } catch {
+      /* 错误提示由请求拦截器统一弹出 */
+    } finally {
+      uploading.value = false
+    }
+    return
+  }
+  const index = pendingImages.value.length
+  pendingImages.value.push({ file, url: URL.createObjectURL(file), index })
+  editorRef.value?.insertImage({ url: pendingImages.value[index].url, pending: index })
+}
+
+/** 附件（文档类）上传：编辑态立即上传，新建态暂存到保存时 */
+const onDocPick = () => docUploadRef.value?.click()
+const onDocsPicked = async (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || []).filter((file) => !looksLikeImage(file))
+  input.value = ''
+  if (!files.length) return
+  if (!canUpload.value) {
+    ElMessage.warning('仅项目成员、提报人或负责人可上传附件')
+    return
+  }
+  if (isEdit.value) {
+    uploading.value = true
+    try {
+      for (const file of files) await uploadOne(issueId.value, file)
+      await refreshAttachments()
+    } catch {
+      /* 错误提示由请求拦截器统一弹出 */
+    } finally {
+      uploading.value = false
+    }
+    return
+  }
+  files.forEach((file) => pendingDocs.value.push({ file, name: file.name, size: file.size }))
+}
+
+const removePendingDoc = (index: number) => pendingDocs.value.splice(index, 1)
+
+const refreshAttachments = async () => {
+  if (!isEdit.value) return
+  try {
+    const data = await issueDetail(issueId.value)
+    existingAttachments.value = (data.attachments || []).filter(
+      (item) => !IMAGE_EXT.test(String(item.fileName || ''))
+    )
+  } catch {
+    /* 刷新失败保留原列表 */
+  }
+}
+
+const removeAttachment = async (item: IssueAttachment) => {
+  try {
+    await deleteIssueFile(issueId.value, String(item.fileId))
+    await refreshAttachments()
+    ElMessage.success('附件已删除')
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  }
+}
+
+/* ------------------------------ 载入与保存 ------------------------------ */
+
+/** 编辑回显：内嵌图先把附件 ID 换成 blob 地址，编辑器才能显示出来 */
+const loadDetail = async () => {
+  const data = await issueDetail(issueId.value)
+  form.projectId = data.projectId ? String(data.projectId) : ''
+  form.productId = data.productId ? String(data.productId) : ''
+  reporterId.value = data.reporterId ? String(data.reporterId) : ''
+  form.title = data.title || ''
+  form.severity = data.severity || 'MEDIUM'
+  form.priority = data.priority || 'MEDIUM'
+  form.ownerId = data.ownerId ? String(data.ownerId) : ''
+  form.foundDate = data.foundDate || form.foundDate
+  form.remark = data.remark || ''
+  canUpload.value = data.canUpload !== false
+  existingAttachments.value = (data.attachments || []).filter(
+    (item) => !IMAGE_EXT.test(String(item.fileName || ''))
+  )
+  await loadProjectMembers(form.projectId)
+
+  const html = plainToHtml(data.description || '')
+  const ids = inlineImageIds(html)
+  const urls: Record<string, string> = {}
+  for (const id of ids) {
+    try {
+      urls[id] = await issueAttachmentUrl(issueId.value, id)
+    } catch {
+      /* 单张失败不影响其他图片 */
+    }
+  }
+  form.description = applyImageUrls(html, urls)
+}
+
+const load = async () => {
+  loading.value = true
+  try {
+    options.value = await issueOptions()
+    if (isEdit.value) {
+      await loadDetail()
+    } else {
+      const preset = String(route.query.projectId || '')
+      if (preset) {
+        form.projectId = preset
+        await loadProjectMembers(preset)
+      }
+      form.description = ''
+    }
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => form.projectId,
+  (value) => {
+    if (!loading.value) void loadProjectMembers(String(value || ''))
+  }
+)
+
+const goBack = () => {
+  if (isEdit.value) router.replace(detailPath(issueId.value))
+  else router.push(listPath.value)
+}
+
+const save = async () => {
+  if (saving.value) return
+  if (!form.title.trim()) {
+    ElMessage.warning('请填写问题标题')
+    return
+  }
+  // Bug 必须挂项目；生产问题项目与产品二选一，项目已结束时产品也要选
+  if (isProd.value) {
+    if (!form.projectId && !form.productId) {
+      ElMessage.warning('请选择关联项目或产品')
+      return
+    }
+    if (projectClosed.value && !form.productId) {
+      ElMessage.warning('项目已结束，请同时关联产品')
+      return
+    }
+  } else if (!form.projectId) {
+    ElMessage.warning('请选择所属项目')
+    return
+  }
+  saving.value = true
+  try {
+    const description = buildSaveHtml(form.description)
+    const payload: Record<string, unknown> = {
+      projectId: form.projectId ? String(form.projectId) : 0,
+      productId: form.productId ? String(form.productId) : 0,
+      title: form.title.trim(),
+      description,
+      severity: form.severity,
+      priority: form.priority,
+      ownerId: form.ownerId ? String(form.ownerId) : 0,
+      foundDate: form.foundDate || null,
+      remark: form.remark || ''
+    }
+
+    let targetId = issueId.value
+    let mailCount = 0
+    if (isEdit.value) {
+      // 负责人只能改处理相关字段：只回传这三项，提报内容保持不动
+      const patch = canEditContent.value
+        ? payload
+        : { ownerId: payload.ownerId, priority: payload.priority, remark: payload.remark }
+      await updateIssue(targetId, patch)
+      for (const item of pendingDocs.value) await uploadOne(targetId, item.file)
+      pendingDocs.value = []
+    } else {
+      const created = await createIssue({
+        ...payload,
+        issueType: issueType.value,
+        notifyOwner: form.notifyOwner && Boolean(form.ownerId)
+      })
+      targetId = String(created.id)
+      mailCount = Number(created.mailCount || 0)
+
+      for (const item of pendingDocs.value) await uploadOne(targetId, item.file)
+      pendingDocs.value = []
+
+      // 内嵌图：问题建好后才拿到 ID，逐张上传并把占位替换成真实附件 ID
+      if (pendingImages.value.length) {
+        const fileIds: string[] = []
+        for (const item of pendingImages.value) {
+          const saved = await uploadOne(targetId, item.file)
+          fileIds[item.index] = String(saved.fileId)
+        }
+        const finalHtml = fillPendingImages(description, fileIds)
+        if (finalHtml !== description) {
+          await updateIssue(targetId, { description: finalHtml })
+        }
+      }
+    }
+
+    ElMessage.success(
+      isEdit.value
+        ? `${kindLabel.value}已更新`
+        : mailCount > 0
+          ? '已提交，稍后会邮件通知负责人'
+          : '已提交'
+    )
+    router.replace(detailPath(targetId))
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    saving.value = false
+  }
+}
+
+const revokePendingUrls = () => {
+  pendingImages.value.forEach((item) => URL.revokeObjectURL(item.url))
+  pendingImages.value = []
+}
+
+onMounted(load)
+
+onBeforeUnmount(revokePendingUrls)
+</script>
+
+<template>
+  <div v-loading="loading" class="pms-page issue-editor">
+    <div class="pms-card editor-head">
+      <el-button link :icon="ArrowLeft" @click="goBack">返回</el-button>
+      <div class="head-main">
+        <h2>{{ isEdit ? `编辑${kindLabel}` : `提交${kindLabel}` }}</h2>
+        <p>描述里可直接粘贴或拖入截图，图片会插在光标位置</p>
+      </div>
+    </div>
+
+    <div class="pms-card editor-card">
+      <p v-if="isEdit && !canEditContent" class="edit-scope-tip">
+        负责人可调整负责人、优先级和备注；标题、描述、归属与严重程度由提报人维护
+      </p>
+      <div class="form-grid">
+        <div class="field span-2">
+          <label>标题 <em>*</em></label>
+          <el-input
+            v-model="form.title"
+            maxlength="200"
+            show-word-limit
+            :disabled="!canEditContent"
+            placeholder="一句话说清问题，如：订单列表导出 500"
+          />
+        </div>
+        <div class="field">
+          <label>所属项目 <em v-if="!isProd">*</em></label>
+          <!-- Bug 只列未结束的项目；生产问题分「进行中 / 已结束」两组，已结束的沉到下面 -->
+          <el-select
+            v-model="form.projectId"
+            clearable
+            filterable
+            :disabled="!canEditContent"
+            popper-class="issue-select-popper"
+            :placeholder="isProd ? '项目未结束时必选；已结束可留空' : '选择项目'"
+          >
+            <template v-if="isProd">
+              <el-option-group v-if="openProjects.length" label="进行中">
+                <el-option
+                  v-for="item in openProjects"
+                  :key="item.id"
+                  :label="projectLabel(item)"
+                  :value="String(item.id)"
+                />
+              </el-option-group>
+              <el-option-group v-if="closedProjects.length" label="已结束">
+                <el-option
+                  v-for="item in closedProjects"
+                  :key="item.id"
+                  :label="projectLabel(item)"
+                  :value="String(item.id)"
+                />
+              </el-option-group>
+            </template>
+            <template v-else>
+              <el-option
+                v-for="item in bugProjectChoices"
+                :key="item.id"
+                :label="projectLabel(item)"
+                :value="String(item.id)"
+              />
+            </template>
+          </el-select>
+          <span v-if="isProd && projectClosed" class="field-tip is-warn">
+            该项目已结束，请同时关联产品（问题会按产品继续跟踪）
+          </span>
+        </div>
+        <div v-if="isProd" class="field">
+          <label>关联产品 <em v-if="productRequired">*</em></label>
+          <!-- 含全部历史产品（项目结项后仍可提交生产问题），输入名称或编号都能搜到 -->
+          <el-select
+            v-model="form.productId"
+            clearable
+            filterable
+            :disabled="!canEditContent"
+            popper-class="issue-select-popper"
+            placeholder="选择产品，可输入名称 / 编号搜索"
+          >
+            <el-option
+              v-for="item in options.products"
+              :key="item.id"
+              :label="`${item.productName}（${item.productCode}）`"
+              :value="String(item.id)"
+            />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>严重程度</label>
+          <el-select v-model="form.severity" :disabled="!canEditContent">
+            <el-option
+              v-for="(label, value) in SEVERITY"
+              :key="value"
+              :label="label"
+              :value="value"
+            />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>优先级</label>
+          <el-select v-model="form.priority">
+            <el-option
+              v-for="(label, value) in PRIORITY"
+              :key="value"
+              :label="label"
+              :value="value"
+            />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>负责人</label>
+          <el-select v-model="form.ownerId" clearable filterable placeholder="未指派">
+            <el-option-group v-if="projectMembers.length" label="项目成员">
+              <el-option
+                v-for="item in projectMembers"
+                :key="item.id"
+                :label="item.name"
+                :value="item.id"
+              />
+            </el-option-group>
+            <el-option-group v-if="otherUsers.length" label="其他人员">
+              <el-option
+                v-for="item in otherUsers"
+                :key="String(item.id)"
+                :label="item.name"
+                :value="String(item.id)"
+              />
+            </el-option-group>
+          </el-select>
+        </div>
+        <div class="field">
+          <label>发现日期</label>
+          <el-date-picker
+            v-model="form.foundDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled="!canEditContent"
+            placeholder="选择日期"
+          />
+        </div>
+
+        <div class="field span-2">
+          <label>描述 <em>*</em></label>
+          <RichTextEditor
+            ref="editorRef"
+            v-model="form.description"
+            :min-height="380"
+            :disabled="!canEditContent"
+            placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可以直接把截图拖进来，或 Ctrl+V 粘贴到要说明的位置"
+            @image="onEditorImage"
+          />
+          <span v-if="uploading" class="field-tip">图片上传中…</span>
+        </div>
+
+        <div class="field span-2">
+          <label>附件<span class="optional">文档类，图片请直接贴到描述里</span></label>
+          <div class="doc-row">
+            <el-button :icon="CloudUpload" :loading="uploading" @click="onDocPick">
+              上传附件
+            </el-button>
+            <span class="field-tip">
+              {{ canUpload ? '支持多选' : '仅项目成员、提报人或负责人可上传' }}
+            </span>
+          </div>
+          <input ref="docUploadRef" type="file" multiple class="hidden-input" @change="onDocsPicked" />
+          <ul v-if="pendingDocs.length" class="doc-list">
+            <li v-for="(item, index) in pendingDocs" :key="`${item.name}-${index}`">
+              <span class="doc-name">{{ item.name }}</span>
+              <span class="doc-size">{{ sizeText(item.size) }}</span>
+              <el-button link type="danger" size="small" @click="removePendingDoc(index)">
+                移除
+              </el-button>
+            </li>
+          </ul>
+          <ul v-if="existingAttachments.length" class="doc-list">
+            <li v-for="item in existingAttachments" :key="String(item.fileId)">
+              <span class="doc-name">{{ item.fileName }}</span>
+              <span class="doc-size">{{ sizeText(Number(item.size || 0)) }}</span>
+              <el-button link type="danger" size="small" @click="removeAttachment(item)">
+                删除
+              </el-button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="field span-2">
+          <label>备注</label>
+          <el-input v-model="form.remark" maxlength="500" show-word-limit placeholder="补充信息（可选）" />
+        </div>
+
+        <div v-if="!isEdit" class="field span-2">
+          <label>邮件通知</label>
+          <div class="notify-row">
+            <el-checkbox v-model="form.notifyOwner" :disabled="!form.ownerId">
+              登记后邮件通知负责人
+            </el-checkbox>
+            <span class="field-tip">
+              {{ form.ownerId ? '邮件由后台邮件服务异步发送' : '未选择负责人，不会发送邮件' }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="action-bar">
+      <el-button @click="goBack">取消</el-button>
+      <el-button type="primary" :loading="saving" @click="save">
+        {{ isEdit ? '保存修改' : '提交' }}
+      </el-button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.issue-editor {
+  padding-bottom: 84px;
+}
+
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.head-main h2 {
+  margin: 0 0 2px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.head-main p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--pms-text-3);
+}
+
+.editor-card {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 负责人编辑时说明可改范围，避免以为是页面卡住 */
+.edit-scope-tip {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--pms-text-3);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field.span-2 {
+  grid-column: span 2;
+}
+
+.field > label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-label);
+}
+
+.field em {
+  margin-left: 2px;
+  font-style: normal;
+  color: var(--el-color-danger);
+}
+
+.optional {
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--pms-text-3);
+}
+
+.field-tip {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+/* 项目已结束却只挂了项目时提醒：这类问题要同时关联产品 */
+.field-tip.is-warn {
+  color: var(--pms-warn);
+}
+
+.field :deep(.el-select),
+.field :deep(.el-date-editor) {
+  width: 100%;
+}
+
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.doc-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.doc-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 6px;
+  background: var(--pms-bg-soft);
+  font-size: 12.5px;
+}
+
+.doc-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pms-text);
+}
+
+.doc-size {
+  flex: none;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.notify-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hidden-input {
+  display: none;
+}
+
+.action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--pms-line-soft);
+  background: var(--pms-surface);
+}
+
+@media (max-width: 900px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field.span-2 {
+    grid-column: auto;
+  }
+}
+</style>

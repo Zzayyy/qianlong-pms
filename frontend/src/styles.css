@@ -277,6 +277,11 @@ body,
   font-weight: 500;
 }
 
+/* 问题表单的项目/产品下拉：默认只露 6 条，项目一多翻起来费劲，适当加高 */
+.issue-select-popper .el-select-dropdown__wrap {
+  max-height: 340px;
+}
+
 /* 浅色标签：统一为「浅底 + 同色系深文字」，保证 12px 下仍清晰可读。
    深色 / 朴素两种 effect 不受影响。 */
 .el-tag--primary:not(.el-tag--dark):not(.el-tag--plain) {

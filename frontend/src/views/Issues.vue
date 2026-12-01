@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, RefreshCw } from 'lucide-vue-next'
-import IssueFormDialog from '@/components/IssueFormDialog.vue'
 import {
   changeIssueStatus,
   deleteIssue,
@@ -12,6 +11,7 @@ import {
   type IssueFormOptions,
   type IssueItem
 } from '@/api'
+import { htmlToText } from '@/utils/richText'
 import { useUserStore } from '@/stores/user'
 
 defineOptions({ name: 'IssuesPage' })
@@ -143,22 +143,13 @@ const onSizeChange = () => {
   load()
 }
 
-/* 新建 / 编辑弹窗（详情页也有独立页面） */
-const formVisible = ref(false)
-const editRow = ref<Record<string, any> | null>(null)
-
+/* 新建 / 编辑：改为独立页面，描述里要能放大贴图标注 */
 const openCreate = () => {
-  editRow.value = null
-  formVisible.value = true
+  router.push(`${listPath.value}/new`)
 }
 
 const openEdit = (row: any) => {
-  editRow.value = row
-  formVisible.value = true
-}
-
-const onSaved = async () => {
-  await load()
+  router.push(`${listPath.value}/${row.id}/edit`)
 }
 
 /** 查看详情：独立页面，可刷新、可分享。 */
@@ -337,7 +328,9 @@ onUnmounted(() => {
             <el-button link type="primary" class="cell-title" @click="viewDetail(row)">
               {{ row.title }}
             </el-button>
-            <div v-if="row.description" class="cell-sub">{{ row.description }}</div>
+            <div v-if="htmlToText(row.description)" class="cell-sub">
+              {{ htmlToText(row.description) }}
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="项目" min-width="160" show-overflow-tooltip>
@@ -403,13 +396,6 @@ onUnmounted(() => {
         @size-change="onSizeChange"
       />
     </div>
-
-    <IssueFormDialog
-      v-model="formVisible"
-      :issue-type="issueType"
-      :issue="editRow"
-      @saved="onSaved"
-    />
   </div>
 </template>
 

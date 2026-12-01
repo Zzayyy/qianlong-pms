@@ -31,6 +31,31 @@ const routes: RouteRecordRaw[] = [
       // Bug 与生产问题共用一个页面，靠 meta.issueType 区分
       { path: 'bugs', name: 'bugs', component: () => import('@/views/Issues.vue'), meta: { title: 'Bug 列表', permission: 'issue:view', issueType: 'BUG' } },
       { path: 'prod-issues', name: 'prod-issues', component: () => import('@/views/Issues.vue'), meta: { title: '生产问题', permission: 'issue:view', issueType: 'PROD' } },
+      // 新建/编辑独立成页：描述要能放大贴图标注，弹窗放不下
+      {
+        path: 'bugs/new',
+        name: 'bug-create',
+        component: () => import('@/views/IssueEditor.vue'),
+        meta: { title: '提交 Bug', permission: 'issue:view', issueType: 'BUG', parentPath: '/bugs', skipLanding: true }
+      },
+      {
+        path: 'bugs/:id/edit',
+        name: 'bug-edit',
+        component: () => import('@/views/IssueEditor.vue'),
+        meta: { title: '编辑 Bug', permission: 'issue:view', issueType: 'BUG', parentPath: '/bugs', skipLanding: true }
+      },
+      {
+        path: 'prod-issues/new',
+        name: 'prod-issue-create',
+        component: () => import('@/views/IssueEditor.vue'),
+        meta: { title: '提交生产问题', permission: 'issue:view', issueType: 'PROD', parentPath: '/prod-issues', skipLanding: true }
+      },
+      {
+        path: 'prod-issues/:id/edit',
+        name: 'prod-issue-edit',
+        component: () => import('@/views/IssueEditor.vue'),
+        meta: { title: '编辑生产问题', permission: 'issue:view', issueType: 'PROD', parentPath: '/prod-issues', skipLanding: true }
+      },
       // 问题详情独立成页：可刷新、可分享，面包屑回挂到对应列表
       {
         path: 'bugs/:id',
@@ -72,8 +97,9 @@ const layoutRoute = routes.find((route) => route.path === '/')
 /** 按权限点找到第一个可访问的页面（登录落地页 / 403 兜底）。 */
 export const firstAccessiblePath = (has: (code: string) => boolean): string => {
   for (const child of layoutRoute?.children ?? []) {
-    // 兼容旧地址的重定向路由、带参数的详情路由不作为落地页候选
+    // 兼容旧地址的重定向路由、带参数的详情路由、新建/编辑页不作为落地页候选
     if ('redirect' in child || String(child.path).includes(':')) continue
+    if (child.meta?.skipLanding) continue
     const permission = child.meta?.permission as string | undefined
     if (!permission || has(permission)) {
       return `/${String(child.path)}`
