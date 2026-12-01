@@ -1921,10 +1921,22 @@ const loadTeamLogs = async () => {
   }
 }
 
+/** 团队日志范围：胶囊筛选，与「文档」页签的分类胶囊同一套样式 */
+const LOG_SCOPE_TABS: { key: 'WEEK' | 'ALL'; label: string }[] = [
+  { key: 'WEEK', label: '本周' },
+  { key: 'ALL', label: '整个项目周期' }
+]
+
 /** 切换范围 / 关键字后从第一页重新取数 */
 const searchTeamLogs = () => {
   teamLogPage.value.pageNum = 1
   loadTeamLogs()
+}
+
+const switchTeamLogScope = (key: 'WEEK' | 'ALL') => {
+  if (teamLogScope.value === key) return
+  teamLogScope.value = key
+  searchTeamLogs()
 }
 
 /* ------------------------------ 团队日志（项目主页签） ------------------------------ */
@@ -1968,6 +1980,12 @@ const loadProjectLogs = async () => {
 const searchProjectLogs = () => {
   projectLogsPage.value.pageNum = 1
   void loadProjectLogs()
+}
+
+const switchProjectLogScope = (key: 'WEEK' | 'ALL') => {
+  if (projectLogsScope.value === key) return
+  projectLogsScope.value = key
+  searchProjectLogs()
 }
 
 const openWeeklyReport = async (row: any) => {
@@ -3094,15 +3112,24 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </el-tab-pane>
           <el-tab-pane :label="`团队日志（${teamLogTotal}）`" name="logs">
             <div class="pane-ops">
-              <el-radio-group v-model="teamLogScope" size="small" @change="searchTeamLogs">
-                <el-radio-button value="WEEK">本周</el-radio-button>
-                <el-radio-button value="ALL">整个项目周期</el-radio-button>
-              </el-radio-group>
+              <div class="chip-tabs">
+                <button
+                  v-for="item in LOG_SCOPE_TABS"
+                  :key="item.key"
+                  type="button"
+                  class="chip"
+                  :class="{ 'is-active': teamLogScope === item.key }"
+                  :aria-pressed="teamLogScope === item.key"
+                  @click="switchTeamLogScope(item.key)"
+                >
+                  {{ item.label }}
+                </button>
+              </div>
               <el-input
                 v-model="teamLogKeyword"
+                class="ops-search"
                 size="small"
                 clearable
-                style="width: 200px"
                 placeholder="搜索内容 / 问题 / 计划"
                 @keyup.enter="searchTeamLogs"
                 @clear="searchTeamLogs"
@@ -3114,13 +3141,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 {{ teamLogSummary?.totalHours ?? 0 }} h
               </span>
             </div>
-            <el-alert
-              type="info"
-              :closable="false"
-              show-icon
-              class="team-log-tip"
-              title="日志为实时数据；周报正文里的统计是生成时的快照，补填日志后两者可能不一致"
-            />
             <el-table
               v-loading="weeklyLogsLoading"
               :data="weeklyLogs"
@@ -3492,6 +3512,172 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </el-empty>
           </el-tab-pane>
 
+          <el-tab-pane
+            :label="`Bug / 生产问题（${issueStats.bugTotal + issueStats.prodTotal}）`"
+            name="issues"
+          >
+            <div v-loading="issueLoading" class="issue-summary">
+              <div class="issue-kpi">
+                <span>Bug</span>
+                <b>{{ issueStats.bugTotal }}</b>
+                <em>未关闭 {{ issueStats.bugOpen }}</em>
+              </div>
+              <div class="issue-kpi">
+                <span>生产问题</span>
+                <b>{{ issueStats.prodTotal }}</b>
+                <em>未关闭 {{ issueStats.prodOpen }}</em>
+              </div>
+              <div class="issue-kpi">
+                <span>未关闭合计</span>
+                <b>{{ issueStats.openTotal }}</b>
+                <em>全部 {{ issueStats.bugTotal + issueStats.prodTotal }} 条</em>
+              </div>
+              <div class="issue-kpi">
+                <span>问题工时 / 项目工时</span>
+                <b>{{ issueStats.issueHours }}h / {{ issueStats.projectHours }}h</b>
+                <em>占比 {{ issueStats.hoursRatio }}%</em>
+              </div>
+            </div>
+
+            <el-table
+              v-if="issueStats.list.length"
+              :data="issueStats.list"
+              size="small"
+              class="issue-table"
+            >
+              <el-table-column label="编号" width="110">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openIssueDetail(row)">
+                    {{ row.issueNo }}
+                  </el-button>
+                </template>
+              </el-table-column>
+              <el-table-column label="类型" width="100">
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    effect="plain"
+                    :type="row.issueType === 'PROD' ? 'warning' : 'primary'"
+                  >
+                    {{ issueTypeLabel(row.issueType) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="标题" min-width="220" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.title }}</template>
+              </el-table-column>
+              <el-table-column label="严重程度" width="92">
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    effect="plain"
+                    :type="issueSeverityMeta(row.severity).type"
+                  >
+                    {{ issueSeverityMeta(row.severity).label }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="92">
+                <template #default="{ row }">
+                  <el-tag size="small" effect="plain" :type="issueStatusMeta(row.status).type">
+                    {{ issueStatusMeta(row.status).label }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="负责人" width="110" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
+              </el-table-column>
+              <el-table-column label="发现日期" width="112">
+                <template #default="{ row }">{{ row.foundDate || '—' }}</template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="该项目暂无 Bug / 生产问题" :image-size="64" />
+
+            <p class="issue-tip">
+              工时占比 = 问题工时 / 项目实际工时；问题工时需在日志中关联问题后统计（下一步接入）。
+            </p>
+          </el-tab-pane>
+
+          <el-tab-pane v-if="canViewTeamLogs" label="团队日志" name="logs" lazy>
+            <div class="pane-ops">
+              <div class="chip-tabs">
+                <button
+                  v-for="item in LOG_SCOPE_TABS"
+                  :key="item.key"
+                  type="button"
+                  class="chip"
+                  :class="{ 'is-active': projectLogsScope === item.key }"
+                  :aria-pressed="projectLogsScope === item.key"
+                  @click="switchProjectLogScope(item.key)"
+                >
+                  {{ item.label }}
+                </button>
+              </div>
+              <el-input
+                v-model="projectLogsKeyword"
+                class="ops-search"
+                size="small"
+                clearable
+                placeholder="搜索内容 / 问题 / 计划"
+                @keyup.enter="searchProjectLogs"
+                @clear="searchProjectLogs"
+              />
+              <el-button size="small" :loading="projectLogsLoading" @click="loadProjectLogs">
+                刷新
+              </el-button>
+              <span class="pane-spacer"></span>
+              <span class="block-tip">
+                实时数据 · {{ projectLogsSummary?.memberCount ?? 0 }} 人参与 /
+                {{ projectLogsSummary?.totalHours ?? 0 }} h
+              </span>
+            </div>
+            <el-table
+              v-loading="projectLogsLoading"
+              :data="projectLogs"
+              size="small"
+              max-height="460"
+              empty-text="当前范围内没有已生效的团队日志"
+            >
+              <el-table-column label="日期" width="146">
+                <template #default="{ row }">
+                  <span :title="row.submitAt ? `提交于 ${row.submitAt}` : ''">
+                    {{ row.logDate }}
+                    <span v-if="logClockText(row)" class="cell-time">{{ logClockText(row) }}</span>
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column label="填报人" width="100">
+                <template #default="{ row }">{{ row.realName || row.userName || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="工时" width="80" align="right">
+                <template #default="{ row }">{{ Number(row.totalHours || 0) }} h</template>
+              </el-table-column>
+              <el-table-column label="内容" min-width="240" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.content || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="问题 / 风险" min-width="170" show-overflow-tooltip>
+                <template #default="{ row }">
+                  {{ row.riskFlag ? row.problem || '已标记风险' : row.problem || '—' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag size="small" effect="plain">
+                    {{ LOG_STATUS_LABEL[row.status] || row.status }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-pagination
+              v-model:current-page="projectLogsPage.pageNum"
+              :page-size="projectLogsPage.pageSize"
+              :total="projectLogsTotal"
+              layout="total, prev, pager, next"
+              class="weekly-pager"
+              @current-change="loadProjectLogs"
+            />
+          </el-tab-pane>
+
           <el-tab-pane label="风险" name="risks">
             <!-- 系统预警：进度延期、日志问题，确认后才进风险台账 -->
             <div v-if="alerts.length || alertsLoading" v-loading="alertsLoading" class="alert-panel">
@@ -3631,169 +3817,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             />
           </el-tab-pane>
 
-          <el-tab-pane
-            :label="`Bug / 生产问题（${issueStats.bugTotal + issueStats.prodTotal}）`"
-            name="issues"
-          >
-            <div v-loading="issueLoading" class="issue-summary">
-              <div class="issue-kpi">
-                <span>Bug</span>
-                <b>{{ issueStats.bugTotal }}</b>
-                <em>未关闭 {{ issueStats.bugOpen }}</em>
-              </div>
-              <div class="issue-kpi">
-                <span>生产问题</span>
-                <b>{{ issueStats.prodTotal }}</b>
-                <em>未关闭 {{ issueStats.prodOpen }}</em>
-              </div>
-              <div class="issue-kpi">
-                <span>未关闭合计</span>
-                <b>{{ issueStats.openTotal }}</b>
-                <em>全部 {{ issueStats.bugTotal + issueStats.prodTotal }} 条</em>
-              </div>
-              <div class="issue-kpi">
-                <span>问题工时 / 项目工时</span>
-                <b>{{ issueStats.issueHours }}h / {{ issueStats.projectHours }}h</b>
-                <em>占比 {{ issueStats.hoursRatio }}%</em>
-              </div>
-            </div>
-
-            <el-table
-              v-if="issueStats.list.length"
-              :data="issueStats.list"
-              size="small"
-              class="issue-table"
-            >
-              <el-table-column label="编号" width="110">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="openIssueDetail(row)">
-                    {{ row.issueNo }}
-                  </el-button>
-                </template>
-              </el-table-column>
-              <el-table-column label="类型" width="100">
-                <template #default="{ row }">
-                  <el-tag
-                    size="small"
-                    effect="plain"
-                    :type="row.issueType === 'PROD' ? 'warning' : 'primary'"
-                  >
-                    {{ issueTypeLabel(row.issueType) }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="标题" min-width="220" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.title }}</template>
-              </el-table-column>
-              <el-table-column label="严重程度" width="92">
-                <template #default="{ row }">
-                  <el-tag
-                    size="small"
-                    effect="plain"
-                    :type="issueSeverityMeta(row.severity).type"
-                  >
-                    {{ issueSeverityMeta(row.severity).label }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="92">
-                <template #default="{ row }">
-                  <el-tag size="small" effect="plain" :type="issueStatusMeta(row.status).type">
-                    {{ issueStatusMeta(row.status).label }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="负责人" width="110" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
-              </el-table-column>
-              <el-table-column label="发现日期" width="112">
-                <template #default="{ row }">{{ row.foundDate || '—' }}</template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-else description="该项目暂无 Bug / 生产问题" :image-size="64" />
-
-            <p class="issue-tip">
-              工时占比 = 问题工时 / 项目实际工时；问题工时需在日志中关联问题后统计（下一步接入）。
-            </p>
-          </el-tab-pane>
-
-          <el-tab-pane v-if="canViewTeamLogs" label="团队日志" name="logs" lazy>
-            <div class="pane-ops">
-              <el-radio-group v-model="projectLogsScope" size="small" @change="searchProjectLogs">
-                <el-radio-button value="WEEK">本周</el-radio-button>
-                <el-radio-button value="ALL">整个项目周期</el-radio-button>
-              </el-radio-group>
-              <el-input
-                v-model="projectLogsKeyword"
-                size="small"
-                clearable
-                style="width: 200px"
-                placeholder="搜索内容 / 问题 / 计划"
-                @keyup.enter="searchProjectLogs"
-                @clear="searchProjectLogs"
-              />
-              <el-button size="small" :loading="projectLogsLoading" @click="loadProjectLogs">
-                刷新
-              </el-button>
-              <span class="pane-spacer"></span>
-              <span class="block-tip">
-                实时数据 · {{ projectLogsSummary?.memberCount ?? 0 }} 人参与 /
-                {{ projectLogsSummary?.totalHours ?? 0 }} h
-              </span>
-            </div>
-            <el-alert
-              type="info"
-              :closable="false"
-              show-icon
-              class="team-log-tip"
-              title="日志为实时数据；周报正文里的统计是生成时的快照，补填日志后两者可能不一致"
-            />
-            <el-table
-              v-loading="projectLogsLoading"
-              :data="projectLogs"
-              size="small"
-              max-height="460"
-              empty-text="当前范围内没有已生效的团队日志"
-            >
-              <el-table-column label="日期" width="146">
-                <template #default="{ row }">
-                  <span :title="row.submitAt ? `提交于 ${row.submitAt}` : ''">
-                    {{ row.logDate }}
-                    <span v-if="logClockText(row)" class="cell-time">{{ logClockText(row) }}</span>
-                  </span>
-                </template>
-              </el-table-column>
-              <el-table-column label="填报人" width="100">
-                <template #default="{ row }">{{ row.realName || row.userName || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="工时" width="80" align="right">
-                <template #default="{ row }">{{ Number(row.totalHours || 0) }} h</template>
-              </el-table-column>
-              <el-table-column label="内容" min-width="240" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.content || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="问题 / 风险" min-width="170" show-overflow-tooltip>
-                <template #default="{ row }">
-                  {{ row.riskFlag ? row.problem || '已标记风险' : row.problem || '—' }}
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="100">
-                <template #default="{ row }">
-                  <el-tag size="small" effect="plain">
-                    {{ LOG_STATUS_LABEL[row.status] || row.status }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-pagination
-              v-model:current-page="projectLogsPage.pageNum"
-              :page-size="projectLogsPage.pageSize"
-              :total="projectLogsTotal"
-              layout="total, prev, pager, next"
-              class="weekly-pager"
-              @current-change="loadProjectLogs"
-            />
-          </el-tab-pane>
 
           <el-tab-pane label="文档" name="docs">
             <div class="doc-toolbar">
@@ -5607,6 +5630,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .ops-select {
+  width: 200px;
+}
+
+/* 页签工具栏里的搜索框：与下拉同宽，统一用类名控制，不再写行内 style */
+.ops-search {
   width: 200px;
 }
 
