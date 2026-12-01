@@ -2732,6 +2732,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="plan">阶段</el-dropdown-item>
+                    <el-dropdown-item command="issues">Bug / 生产问题</el-dropdown-item>
+                    <el-dropdown-item v-if="canViewTeamLogs" command="logs">团队日志</el-dropdown-item>
                     <el-dropdown-item command="risks">风险</el-dropdown-item>
                     <el-dropdown-item v-if="store.has('change:view')" command="changes">
                       变更记录

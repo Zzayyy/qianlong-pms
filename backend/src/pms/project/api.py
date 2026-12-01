@@ -32,6 +32,7 @@ from pms.project.visibility import (
     ensure_project_visible,
     ensure_stage_task_manager,
     is_project_manager,
+    project_visibility_filter,
 )
 from pms.system.config_service import ConfigService
 
@@ -459,6 +460,8 @@ async def list_projects(
     current_user = context.user_id
     effective_pm = pmId or (current_user if scope == "pm" else 0)
     member_id = current_user if scope == "member" else 0
+    # 可见性下推到 SQL：先分页再逐条过滤会把后面的可见项目挤掉、总数也跟着缩水
+    visibility = await project_visibility_filter(session, context)
     total = await service.count_projects(
         session,
         keyword,
@@ -467,6 +470,7 @@ async def list_projects(
         pm_id=effective_pm or 0,
         health=health,
         member_id=member_id,
+        visibility=visibility,
     )
     items = await service.list_projects(
         session,
@@ -478,6 +482,7 @@ async def list_projects(
         pm_id=effective_pm or 0,
         health=health,
         member_id=member_id,
+        visibility=visibility,
     )
     visible_items = [item for item in items if await _can_view(session, context, item)]
     names = await _user_names(session, {item.pm_id for item in visible_items})
@@ -511,7 +516,7 @@ async def list_projects(
             }
             for item in visible_items
         ],
-        len(visible_items) if len(visible_items) != len(items) else total,
+        total,
         pagination.page_num,
         pagination.page_size,
     )

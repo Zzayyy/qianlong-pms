@@ -3271,10 +3271,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   margin-bottom: 0;
 }
 
-.editor-project {
+.editor-title .editor-project {
   overflow: hidden;
   max-width: 100%;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--pms-primary-deep);
   text-overflow: ellipsis;
   white-space: nowrap;

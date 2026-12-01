@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import DataForbiddenError, ForbiddenError
@@ -38,6 +38,35 @@ async def ensure_project_visible(
     """不可见时抛数据越权（40302）。"""
     if not await can_view_project(session, context, project):
         raise DataForbiddenError("无该项目访问权限")
+
+
+async def project_visibility_filter(
+    session: AsyncSession, context: AuthContext
+) -> object | None:
+    """与 `can_view_project` 同口径的列表查询条件（分页前先在库里过滤）。
+
+    列表接口若先按库分页、再逐条丢不可见项目，会把后面的可见项目挤掉，
+    分页总数也随之缩水，翻页永远翻不到，故可见性必须下推到 SQL。
+    返回 `None` 表示全部可见，不需要附加条件。
+    """
+    if context.is_all_scope:
+        return None
+    config = ConfigService(session)
+    dept_visible = await config.get_bool("project.dept.visible")
+    public_visible = await config.get_bool("project.public.visible")
+    member_projects = select(PrjMember.project_id).where(
+        PrjMember.user_id == context.user_id,
+        PrjMember.deleted == 0,
+    )
+    clauses: list[object] = [
+        PrjProject.pm_id == context.user_id,
+        PrjProject.id.in_(member_projects),
+    ]
+    if dept_visible and context.visible_dept_ids:
+        clauses.append(PrjProject.dept_id.in_(context.visible_dept_ids))
+    if public_visible:
+        clauses.append(PrjProject.secret_level == "PUBLIC")
+    return or_(*clauses)
 
 
 async def is_project_manager(

@@ -1885,9 +1885,12 @@ def _project_filters(
     pm_id: int = 0,
     health: str = "",
     member_id: int = 0,
+    visibility: object | None = None,
 ) -> list[object]:
-    """项目列表查询条件（列表与计数共用）。"""
+    """项目列表查询条件（列表与计数共用）。`visibility` 为可见性条件，None 表示不过滤。"""
     clauses: list[object] = []
+    if visibility is not None:
+        clauses.append(visibility)
     if keyword:
         like = f"%{keyword}%"
         clauses.append(PrjProject.project_name.like(like) | PrjProject.project_code.like(like))
@@ -1922,12 +1925,19 @@ async def count_projects(
     pm_id: int = 0,
     health: str = "",
     member_id: int = 0,
+    visibility: object | None = None,
 ) -> int:
-    """项目总数（`member_id` 用于「我参与」视角）。"""
+    """项目总数（`member_id` 用于「我参与」视角，`visibility` 为可见性条件）。"""
     stmt = select(func.count(PrjProject.id)).where(
         PrjProject.deleted == 0,
         *_project_filters(
-            keyword, status, dept_id, pm_id, health, member_id=member_id
+            keyword,
+            status,
+            dept_id,
+            pm_id,
+            health,
+            member_id=member_id,
+            visibility=visibility,
         ),
     )
     result = await session.execute(stmt)
@@ -1945,12 +1955,19 @@ async def list_projects(
     pm_id: int = 0,
     health: str = "",
     member_id: int = 0,
+    visibility: object | None = None,
 ) -> list[PrjProject]:
-    """项目分页列表（可见性过滤在 API 层用 `project_visible` 完成）。"""
+    """项目分页列表；`visibility` 由 API 层按当前用户算出，分页前就在库里过滤。"""
     stmt = select(PrjProject).where(
         PrjProject.deleted == 0,
         *_project_filters(
-            keyword, status, dept_id, pm_id, health, member_id=member_id
+            keyword,
+            status,
+            dept_id,
+            pm_id,
+            health,
+            member_id=member_id,
+            visibility=visibility,
         ),
     )
     stmt = stmt.order_by(PrjProject.id.desc()).offset(offset).limit(limit)
