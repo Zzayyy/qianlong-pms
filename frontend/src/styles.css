@@ -224,6 +224,20 @@ body,
   transition: box-shadow 0.18s ease;
 }
 
+/* Element Plus 把输入背景固定在组件内部，这里显式覆盖成淡蓝底 + 略深描边 */
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  background-color: #f8faff;
+  box-shadow: 0 0 0 1px #d5e0f0 inset;
+}
+
+.el-input__wrapper:hover,
+.el-textarea__inner:hover,
+.el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px #b9cdf3 inset;
+}
+
 /* 输入类控件聚焦：品牌色描边 + 淡蓝光晕 */
 .el-input__wrapper.is-focus,
 .el-select__wrapper.is-focused {

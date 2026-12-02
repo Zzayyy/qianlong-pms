@@ -779,10 +779,25 @@ const switchTab = (key: TabKey) => {
   loadLogs()
 }
 
-const editable = (row: any) =>
-  tab.value !== 'team' &&
-  String(row.userId) === currentUserId.value &&
-  ['DRAFT', 'REJECTED'].includes(String(row.status))
+const isMine = (row: any) => String(row.userId) === currentUserId.value
+/** 当天提交的已确认日志也允许本人修正；更早的已确认日志仍需 PM 撤销确认。 */
+const canEditConfirmed = (row: any) => {
+  if (String(row.status) !== 'CONFIRMED') return false
+  const today = localToday()
+  return (
+    String(row.logDate || '').slice(0, 10) === today ||
+    String(row.submitTime || '').slice(0, 10) === today
+  )
+}
+const canEditOwn = (row: any) =>
+  isMine(row) &&
+  (['DRAFT', 'REJECTED', 'SUBMITTED', 'PENDING_APPROVE'].includes(String(row.status)) ||
+    canEditConfirmed(row))
+const canModifyRow = (row: any) => tab.value !== 'team' && canEditOwn(row)
+/** 已提交的日志不再显示「提交/删除」，重新编辑并提交即可覆盖。 */
+const canSubmitRow = (row: any) =>
+  isMine(row) && tab.value !== 'team' && ['DRAFT', 'REJECTED'].includes(String(row.status))
+const canDeleteRow = canSubmitRow
 
 const authorLabel = (row: any) =>
   row.realName || row.userName || (String(row.userId) === currentUserId.value ? '我' : `用户 ${row.userId}`)
@@ -993,6 +1008,9 @@ const dayRows = computed(() =>
     const isIssue = String(item.issueId || '0') !== '0'
     return {
       id: String(item.worklogId),
+      status: item.status,
+      logDate: form.logDate,
+      submitTime: item.submitTime || '',
       target: isMeeting
         ? logTypeLabel(item.logType)
         : isIssue
@@ -1007,7 +1025,9 @@ const dayRows = computed(() =>
 )
 
 const openDayLog = (row: any) => {
-  void openDetail({ id: row.id })
+  // 可改的直接把原内容载入编辑区；已确认/他人日志仍走详情
+  if (canEditOwn(row)) void openEdit(row)
+  else void openDetail({ id: row.id })
 }
 
 /** 新增时工时默认 0，由填写人按实际投入录入，不再预填一整天。 */
@@ -1100,6 +1120,8 @@ const selectMeeting = () => {
   }
   form.logType = 'MEETING'
   form.items.splice(0, form.items.length)
+  // 会议不写明日计划，切过去时清掉之前项目日志的残留
+  form.plan = ''
 }
 
 /** 日期列时刻：同一天提交时补上 HH:mm 分辨先后；补填日志提交日不同，完整时间放悬浮提示。 */
@@ -1141,6 +1163,9 @@ const LOG_TYPE_LABELS: Record<string, string> = {
 const logTypeLabel = (value: string | undefined) =>
   LOG_TYPE_LABELS[String(value || 'PROJECT').toUpperCase()] || '项目'
 const isProjectType = (value: string | undefined) => !value || value === 'PROJECT'
+/** 会议类日志：不绑项目、不写明日计划，但可以标记风险。 */
+const isMeetingType = (value: string | undefined) =>
+  String(value || '').toUpperCase().startsWith('MEETING')
 
 const editorRef = ref<HTMLElement>()
 const formMode = ref<'create' | 'edit'>('create')
@@ -1314,7 +1339,7 @@ const validateForm = () => {
     ElMessage.warning('请填写工作内容')
     return false
   }
-  if (!form.plan.trim()) {
+  if (!isMeetingType(form.logType) && !form.plan.trim()) {
     ElMessage.warning('请填写明日计划')
     return false
   }
@@ -1325,7 +1350,12 @@ const persistForm = async (submitAfter: boolean) => {
   if (!canCreate.value || formSaving.value || formSubmitting.value) return
   if (!validateForm()) return
   // 勾了风险却没写「问题与阻塞」：项目风险台账里只会落一条没有正文的条目，提交前拦一下
-  if (submitAfter && isProjectType(form.logType) && form.riskFlag && !form.problem.trim()) {
+  if (
+    submitAfter &&
+    (isProjectType(form.logType) || isMeetingType(form.logType)) &&
+    form.riskFlag &&
+    !form.problem.trim()
+  ) {
     problemOpen.value = true
     ElMessage.warning('勾选了风险，请在「问题与阻塞」里写一句风险说明')
     return
@@ -1333,7 +1363,7 @@ const persistForm = async (submitAfter: boolean) => {
   if (submitAfter) {
     try {
       await ElMessageBox.confirm(
-        '提交后日志进入确认流程，将不能再修改或删除，确认提交？',
+        '提交后当天内仍可再修改，跨天或归档后不可改，确认提交？',
         '提交日志',
         { type: 'warning', confirmButtonText: '提交' }
       )
@@ -1345,6 +1375,7 @@ const persistForm = async (submitAfter: boolean) => {
   else formSaving.value = true
   try {
     const isProject = isProjectType(form.logType)
+    const riskAllowed = isProject || isMeetingType(form.logType)
     // 一条日志只对应一个项目/问题，内容整段写入该明细，周报按项目取用
     const items = isProject
       ? form.items.map((item) => ({
@@ -1369,7 +1400,7 @@ const persistForm = async (submitAfter: boolean) => {
       content: form.content.trim(),
       problem: form.problem,
       plan: form.plan,
-      riskFlag: isProject ? form.riskFlag : false,
+      riskFlag: riskAllowed ? form.riskFlag : false,
       progressAfter: 0,
       items
     }
@@ -1417,13 +1448,22 @@ const detailWorklog = computed(() => detail.value?.worklog || null)
 const isOwner = computed(
   () => String(detailWorklog.value?.userId || '') === currentUserId.value
 )
-const canEditDetail = computed(
-  () => isOwner.value && ['DRAFT', 'REJECTED'].includes(String(detailWorklog.value?.status))
-)
+const canEditDetail = computed(() => {
+  const row = detailWorklog.value
+  if (!isOwner.value || !row) return false
+  return (
+    ['DRAFT', 'REJECTED', 'SUBMITTED', 'PENDING_APPROVE'].includes(String(row.status)) ||
+    canEditConfirmed(row)
+  )
+})
 const canSubmitDetail = computed(
   () => isOwner.value && ['DRAFT', 'REJECTED'].includes(String(detailWorklog.value?.status))
 )
-const canDeleteDetail = computed(() => canEditDetail.value)
+const canDeleteDetail = computed(() => canSubmitDetail.value)
+/** 只读详情不显示底部操作条：抽屉本身点遮罩即可关闭 */
+const hasDetailActions = computed(
+  () => canDeleteDetail.value || canEditDetail.value || canSubmitDetail.value
+)
 
 const openDetail = async (row: any) => {
   detailVisible.value = true
@@ -1665,7 +1705,7 @@ const exportLogs = async () => {
 const submitRow = async (row: any) => {
   try {
     await ElMessageBox.confirm(
-      '提交后日志进入确认流程，将不能再修改或删除，确认提交？',
+      '提交后当天内仍可再修改，跨天或归档后不可改，确认提交？',
       '提交日志',
       { type: 'warning', confirmButtonText: '提交' }
     )
@@ -1942,7 +1982,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 controls-position="right"
               />
             </div>
-            <div v-if="isProjectType(form.logType)" class="field meta-risk">
+            <div v-if="isProjectType(form.logType) || isMeetingType(form.logType)" class="field meta-risk">
               <label>风险</label>
               <el-switch v-model="form.riskFlag" @change="onRiskToggle" />
             </div>
@@ -1950,7 +1990,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
 
         <div class="form-grid">
-          <div class="field span-3">
+          <div class="field" :class="isMeetingType(form.logType) ? 'span-full' : 'span-3'">
             <label>工作内容 <em>*</em></label>
             <el-input
               v-model="form.content"
@@ -1961,7 +2001,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               placeholder="今天完成了什么？写清产出与结果"
             />
           </div>
-          <div class="field span-3">
+          <div v-if="!isMeetingType(form.logType)" class="field span-3">
             <label>明日计划 <em>*</em></label>
             <el-input
               v-model="form.plan"
@@ -2221,11 +2261,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-table-column label="操作" width="190">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-            <template v-if="editable(row)">
-              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="primary" @click="submitRow(row)">提交</el-button>
-              <el-button link type="danger" @click="deleteRow(row)">删除</el-button>
-            </template>
+            <el-button v-if="canModifyRow(row)" link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="canSubmitRow(row)" link type="primary" @click="submitRow(row)">提交</el-button>
+            <el-button v-if="canDeleteRow(row)" link type="danger" @click="deleteRow(row)">删除</el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -2361,7 +2399,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
     </div>
 
-    <el-drawer v-model="detailVisible" title="日志详情" size="min(680px, 94vw)">
+    <el-drawer
+      v-model="detailVisible"
+      title="日志详情"
+      size="min(680px, 94vw)"
+      :class="{ 'is-readonly': !hasDetailActions }"
+    >
       <div v-loading="detailLoading" class="detail">
         <template v-if="detail">
           <div class="detail-head">
@@ -2414,7 +2457,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                       issueTitle: detail.worklog.issueTitle,
                       issueType: detail.worklog.issueType
                     })
-                  : '未关联')
+                  : '无')
               }}</b>
             </div>
             <div class="metric" :class="detail.worklog.lateDays > 0 ? 'is-late' : 'is-submit'">
@@ -2452,13 +2495,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <p class="detail-text">{{ displayText(detail.worklog.problem) }}</p>
           </section>
 
-          <section v-if="detail.items.length" class="detail-section">
-            <h4>任务 / 问题明细</h4>
+          <!-- 单条明细的项目/对象/工时已在顶部指标里，只有一条时不再重复整张表 -->
+          <section v-if="detail.items.length > 1" class="detail-section">
+            <h4>关联明细</h4>
             <el-table :data="detail.items" size="small">
               <el-table-column prop="projectName" label="项目" min-width="150">
                 <template #default="{ row }">{{ row.projectName || '非项目' }}</template>
               </el-table-column>
-              <el-table-column prop="taskName" label="任务 / 问题" min-width="150">
+              <el-table-column prop="taskName" label="关联对象" min-width="150">
                 <template #default="{ row }">
                   {{
                     row.taskName ||
@@ -2468,7 +2512,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                           issueTitle: row.issueTitle,
                           issueType: row.issueType
                         })
-                      : '未关联')
+                      : '无')
                   }}
                 </template>
               </el-table-column>
@@ -2478,83 +2522,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </el-table>
           </section>
 
-          <section class="detail-section">
-            <h4>沟通记录</h4>
-            <div v-if="commentTree.length" class="comment-list">
-              <div v-for="item in commentTree" :key="item.id" class="comment-thread">
-                <div class="comment">
-                  <span class="avatar">{{ commentInitial(item) }}</span>
-                  <div class="comment-main">
-                    <div class="comment-head">
-                      <b>{{ commentAuthor(item) }}</b>
-                      <span>{{ timeText(item.createTime) }}</span>
-                    </div>
-                    <p>{{ item.content }}</p>
-                    <div class="comment-ops">
-                      <el-button link type="primary" @click="startReply(item)">回复</el-button>
-                      <el-button
-                        v-if="canDeleteComment(item)"
-                        link
-                        type="danger"
-                        @click="removeComment(item)"
-                      >
-                        删除
-                      </el-button>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-if="item.replies.length" class="comment-replies">
-                  <div v-for="reply in item.replies" :key="reply.id" class="comment is-reply">
-                    <span class="avatar">{{ commentInitial(reply) }}</span>
-                    <div class="comment-main">
-                      <div class="comment-head">
-                        <b>{{ commentAuthor(reply) }}</b>
-                        <span class="reply-to">回复 {{ reply.replyToName || commentAuthor(item) }}</span>
-                        <span>{{ timeText(reply.createTime) }}</span>
-                      </div>
-                      <p>{{ reply.content }}</p>
-                      <div class="comment-ops">
-                        <el-button link type="primary" @click="startReply(reply)">回复</el-button>
-                        <el-button
-                          v-if="canDeleteComment(reply)"
-                          link
-                          type="danger"
-                          @click="removeComment(reply)"
-                        >
-                          删除
-                        </el-button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <el-empty v-else description="暂无沟通记录" :image-size="64" />
-            <div v-if="replyTo" class="reply-tip">
-              <span>回复 {{ commentAuthor(replyTo) }}</span>
-              <el-button link @click="cancelReply">取消</el-button>
-            </div>
-            <div class="comment-editor">
-              <el-input
-                ref="commentInput"
-                v-model="commentText"
-                type="textarea"
-                :rows="2"
-                maxlength="1000"
-                show-word-limit
-                :placeholder="commentPlaceholder"
-              />
-              <el-button
-                type="primary"
-                :loading="commentSaving"
-                :disabled="!commentText.trim()"
-                @click="addComment"
-              >
-                {{ replyTo ? '回复' : '发送' }}
-              </el-button>
-            </div>
-          </section>
         </template>
       </div>
       <template #footer>
@@ -2563,8 +2530,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             删除日志
           </el-button>
           <span class="footer-spacer"></span>
-          <el-button @click="detailVisible = false">关闭</el-button>
-          <el-button v-if="canEditDetail && detail" @click="openEdit(detail.worklog)">编辑</el-button>
+          <el-button
+            v-if="canEditDetail && detail"
+            type="primary"
+            plain
+            @click="openEdit(detail.worklog)"
+          >
+            编辑
+          </el-button>
           <el-button v-if="canSubmitDetail" type="primary" @click="runDetailAction('submit')">
             提交
           </el-button>
@@ -3803,19 +3776,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   gap: 8px;
   width: 100%;
   padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: #fafbfe;
+  border: 1px solid #d5e0f0;
+  border-radius: 8px;
+  background: #f8faff;
   text-align: left;
   cursor: pointer;
   transition:
     border-color 0.16s ease,
-    background-color 0.16s ease;
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
 .editor-day-item:hover {
   border-color: var(--pms-primary);
   background: #f4f8ff;
+}
+
+.editor-day-item:focus-visible {
+  border-color: var(--pms-primary);
+  box-shadow: 0 0 0 2px rgba(53, 109, 243, 0.12);
+  outline: none;
 }
 
 .editor-day-name {
@@ -4303,6 +4283,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   flex: 1;
 }
 
+/* 只读详情：底部没有操作时不显示整条 footer，点遮罩关闭即可 */
+.is-readonly :deep(.el-drawer__footer) {
+  display: none;
+}
+
 /* ---------------- 详情抽屉 ---------------- */
 .detail {
   padding: 4px 20px 24px;
@@ -4336,7 +4321,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 关联列给更宽的空间，问题标题较长时换行显示而不是省略 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.7fr) minmax(0, 1fr);
   gap: 10px;
   margin: 16px 0 14px;
 }
@@ -4396,6 +4382,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   white-space: nowrap;
 }
 
+/* 关联对象可能是较长的问题标题：允许换行完整展示 */
+.metric.is-linked b {
+  overflow: visible;
+  line-height: 1.45;
+  text-overflow: clip;
+  white-space: normal;
+  word-break: break-word;
+}
+
 .detail-section {
   margin-top: 14px;
 }
@@ -4407,13 +4402,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text);
 }
 
-/* 问题与阻塞：淡琥珀底 + 左侧细条，提示这是需要额外关注的一段内容 */
+/* 问题与阻塞：只保留一块淡琥珀文本框，不再在 section 上再套一层边框 */
 .detail-section.is-problem {
-  padding: 10px 12px;
-  border: 1px solid var(--pms-warn-line);
-  border-left: 3px solid var(--pms-orange);
-  border-radius: 8px;
-  background: #fff9f0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .detail-section.is-problem h4 {

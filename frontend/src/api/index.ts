@@ -405,6 +405,8 @@ export interface WorklogDayTarget {
   issueNo: string
   issueTitle: string
   issueType: string
+  /** 提交日期，用于判断当天提交的已确认日志是否还能再改 */
+  submitTime?: string
 }
 
 export const worklogDetail = (id: string) => get<Record<string, unknown>>(`/worklogs/${id}`)

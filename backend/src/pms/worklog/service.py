@@ -66,8 +66,30 @@ _MEMBER_ROLE_ALIASES: Final[dict[str, str]] = {
 #: 项目内可见全部团队日志的组内角色（负责人 / 总监）
 _TEAM_MANAGER_ROLES: Final[frozenset[str]] = frozenset({"PM", "DIRECTOR"})
 _STATUS_EDITABLE: Final[frozenset[str]] = frozenset(
+    {
+        WorklogStatus.DRAFT,
+        WorklogStatus.REJECTED,
+        # 提交后、确认前仍允许本人修正内容，避免写错只能找 PM 撤销
+        WorklogStatus.SUBMITTED,
+        WorklogStatus.PENDING_APPROVE,
+    }
+)
+#: 只有草稿/被驳回可删除，已提交的日志要删除需先由 PM 驳回
+_STATUS_DELETABLE: Final[frozenset[str]] = frozenset(
     {WorklogStatus.DRAFT, WorklogStatus.REJECTED}
 )
+
+
+def _can_author_edit(worklog: WlWorklog, today: date | None = None) -> bool:
+    """本人可编辑状态：草稿/驳回/待确认/待审批；当天提交的已确认日志也允许修正。"""
+    if worklog.status in _STATUS_EDITABLE:
+        return True
+    if worklog.status != WorklogStatus.CONFIRMED:
+        return False
+    base = today or date.today()
+    submitted = worklog.submit_time.isoformat() if isinstance(worklog.submit_time, date) else ""
+    log_date = worklog.log_date.isoformat() if isinstance(worklog.log_date, date) else ""
+    return submitted == base.isoformat() or log_date == base.isoformat()
 
 
 @dataclass(frozen=True)
@@ -161,16 +183,16 @@ async def save_draft(
         worklog = await _get(session, worklog_id)
         if worklog.user_id != context.user_id:
             raise DataForbiddenError("只能修改自己的日志")
-        if worklog.status not in _STATUS_EDITABLE:
+        if not _can_author_edit(worklog):
             raise ConflictError(f"该日志状态为 {worklog.status}，不允许修改")
 
     if not meta.requires_project:
-        # 个人/学习/外出/会议日志不绑定项目、任务，不参与项目工时与风险
+        # 个人/学习/外出日志不绑定项目、任务；会议允许标记风险（只落在日志上）
         project_id = 0
         task_id = 0
         issue_id = 0
         progress_after = 0
-        risk_flag = False
+        risk_flag = bool(risk_flag) if log_type.startswith("MEETING") else False
         items = None
 
     # 项目日志支持一条日志记多个项目：每个明细带自己的工时，主表取第一条项目做兼容
@@ -249,6 +271,11 @@ async def save_draft(
         await session.flush()
     else:
         worklog.log_date = day
+        # 已确认日志先回滚工时/进度/自动风险，再按草稿重算，避免当天改日志后数据翻倍
+        if worklog.status == WorklogStatus.CONFIRMED:
+            await _rollback_effort(session, worklog, context.user_id)
+            worklog.confirm_by = 0
+            worklog.confirm_time = None
         worklog.status = WorklogStatus.DRAFT
 
     worklog.log_type = log_type
@@ -286,8 +313,11 @@ async def submit(session: AsyncSession, worklog_id: int, user_id: int = 0) -> Wl
         else float(worklog.total_hours)
     )
     errors.extend(validate_hours(float(worklog.total_hours), item_hours, limits))
-    # 工作内容与明日计划必填：前端已拦截，这里兜底防止绕过草稿提交空日志
-    errors.extend(validate_required_text(worklog.content, worklog.plan))
+    # 工作内容必填；明日计划除会议类日志外也必填（前端已拦截，这里兜底防绕过草稿提交空日志）
+    plan_required = not str(worklog.log_type or "").upper().startswith("MEETING")
+    errors.extend(
+        validate_required_text(worklog.content, worklog.plan, require_plan=plan_required)
+    )
     if errors:
         raise BizRuleError("；".join(errors))
 
@@ -343,7 +373,7 @@ async def delete_worklog(
     worklog = await _get(session, worklog_id)
     if worklog.user_id != user_id:
         raise DataForbiddenError("只能删除自己的日志")
-    if worklog.status not in _STATUS_EDITABLE:
+    if worklog.status not in _STATUS_DELETABLE:
         raise ConflictError(f"该日志状态为 {worklog.status}，不允许删除")
     worklog.deleted = 1
     worklog.update_by = user_id
@@ -1698,6 +1728,7 @@ async def day_targets(
             "logType": str(row.log_type or "PROJECT"),
             "status": str(row.status or ""),
             "content": str(row.content or ""),
+            "submitTime": row.submit_time.isoformat() if isinstance(row.submit_time, date) else "",
         }
         if not log_type_meta(row.log_type).requires_project or not entries:
             out.append(

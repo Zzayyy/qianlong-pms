@@ -113,12 +113,12 @@ def validate_hours(
     return errors
 
 
-def validate_required_text(content: str, plan: str) -> list[str]:
-    """提交校验：工作内容与明日计划必填（返回错误清单，空表示通过）。"""
+def validate_required_text(content: str, plan: str, *, require_plan: bool = True) -> list[str]:
+    """提交校验：工作内容必填，明日计划按日志类型决定是否必填。"""
     errors: list[str] = []
     if not str(content or "").strip():
         errors.append("请填写工作内容")
-    if not str(plan or "").strip():
+    if require_plan and not str(plan or "").strip():
         errors.append("请填写明日计划")
     return errors
 

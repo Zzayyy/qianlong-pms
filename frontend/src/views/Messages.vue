@@ -29,12 +29,12 @@ const TYPE_LABEL: Record<string, string> = {
 const typeLabel = (type: string) => TYPE_LABEL[type] || type || '系统'
 
 /** 类型筛选直接做成可点的胶囊，按「需要处理 + 出现频率」排序：
-    日志催办最高频、每天要处理；指派低频但优先级高；评论回复是互动；系统多为周报等通知。 */
+    日志催办最高频、每天要处理；指派低频但优先级高；系统多为周报等通知。
+    沟通记录已暂时下线，不再提供「评论回复」入口。 */
 const TYPE_TABS = [
   { value: '', label: '全部' },
   { value: 'REMINDER', label: '日志催办' },
   { value: 'ASSIGN', label: '指派' },
-  { value: 'COMMENT', label: '评论回复' },
   { value: 'SYSTEM', label: '系统' }
 ]
 
