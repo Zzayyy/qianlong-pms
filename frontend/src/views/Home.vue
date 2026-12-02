@@ -58,7 +58,6 @@ const activityScope = ref<'mine' | 'company'>(
 const companyActivities = ref<WorkbenchActivity[]>([])
 const companyLoaded = ref(false)
 const feedLoading = ref(false)
-const canCompanyFeed = computed(() => store.has('report:company:view'))
 const mineActivities = computed(() => data.value?.activities ?? [])
 const activities = computed(() =>
   (activityScope.value === 'company' ? companyActivities.value : mineActivities.value).slice(0, 8)
@@ -743,14 +742,14 @@ const go = (target: string) => {
           </button>
         </section>
 
-        <!-- 最新动态：默认我参与项目的进展，有公司权限可切全公司 -->
+        <!-- 最新动态：所有人都能在「与我相关 / 全公司」之间切换 -->
         <section class="pms-card">
           <div class="pms-card-head">
             <span class="title">
               <Zap :size="15" :stroke-width="1.9" />
               最新动态
             </span>
-            <div v-if="canCompanyFeed" class="feed-scope">
+            <div class="feed-scope">
               <button
                 type="button"
                 :class="{ 'is-active': activityScope === 'mine' }"
@@ -766,7 +765,6 @@ const go = (target: string) => {
                 全公司
               </button>
             </div>
-            <span v-else class="pms-note">与我相关</span>
           </div>
 
           <div v-loading="feedLoading" class="feed-box">

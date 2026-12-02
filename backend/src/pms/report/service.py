@@ -8,7 +8,6 @@ from typing import Final
 from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from pms.common.exceptions import ForbiddenError
 from pms.core.context import AuthContext
 from pms.org.models import SysDept, SysUser
 from pms.project import service as project_service
@@ -551,9 +550,11 @@ async def issue_activities(
     company: bool = False,
     limit: int = 12,
 ) -> list[dict[str, object]]:
-    """最新动态：默认与我相关；`company=True` 需要公司看板数据权限。"""
-    if company and not context.has_permission("report:company:view"):
-        raise ForbiddenError("无全公司动态查看权限")
+    """最新动态：`company=True` 看全公司问题事件。
+
+    问题单本身已对全部登录用户可见（`issue:view`），动态只做事件聚合，
+    不再额外限制公司范围；接口层仍统一要求 `report:view`。
+    """
     return await _issue_activities(session, context, company=company, limit=limit)
 
 

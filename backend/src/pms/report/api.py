@@ -177,7 +177,7 @@ async def activities(
     scope: Annotated[str, Query(pattern="^(mine|company)$")] = "mine",
     limit: Annotated[int, Query(ge=1, le=30)] = 12,
 ) -> object:
-    """问题操作动态：`mine` 与我相关（默认），`company` 全公司（需公司看板权限）。"""
+    """问题操作动态：`mine` 与我相关（默认），`company` 全公司（登录即可看）。"""
     return ok(
         await service.issue_activities(
             session, context, company=(scope == "company"), limit=limit
