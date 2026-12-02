@@ -188,6 +188,38 @@ async def test_worklog_confirm_and_visibility(worklog_confirm_required: None) ->
             )
             await session.commit()
 
+            # 4.1 会议日志：独立可见性（本人 / 直属上级 / 同部门），不受部门互看开关影响
+            meeting = await worklog_service.save_draft(
+                session,
+                member_ctx,
+                log_date=_TODAY,
+                log_type="MEETING",
+                total_hours=1,
+                content="项目周会",
+            )
+            created[WlWorklog].append(meeting.id)
+            meeting = await worklog_service.submit(session, meeting.id, member.id)
+            await session.commit()
+            assert meeting.status == WorklogStatus.CONFIRMED
+            assert await worklog_service.can_view(session, member_ctx, meeting) is True
+            assert await worklog_service.can_view(session, mate_ctx, meeting) is True
+            outside_ctx = _context(mate, dept.id + 999, {dept.id + 999})
+            assert await worklog_service.can_view(session, outside_ctx, meeting) is False
+
+            # 公司会议全员可见（跨部门也不拦）
+            company = await worklog_service.save_draft(
+                session,
+                member_ctx,
+                log_date=_TODAY,
+                log_type="MEETING_COMPANY",
+                total_hours=1,
+                content="全员大会",
+            )
+            created[WlWorklog].append(company.id)
+            company = await worklog_service.submit(session, company.id, member.id)
+            await session.commit()
+            assert await worklog_service.can_view(session, outside_ctx, company) is True
+
             # 5. 可见性：同项目组成员可见；同部门非同项目不可见
             assert await worklog_service.can_view(session, member_ctx, worklog) is True
             assert await worklog_service.can_view(session, mate_ctx, worklog) is False

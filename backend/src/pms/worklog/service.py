@@ -992,7 +992,12 @@ def _worklog_filters(
     if user_ids:
         conditions.append(WlWorklog.user_id.in_(user_ids))
     if log_type:
-        conditions.append(WlWorklog.log_type == log_type)
+        # 支持逗号分隔的多类型（会议类日志含历史 MEETING_COMPANY/DEPT/PROJECT）
+        values = [item.strip().upper() for item in log_type.split(",") if item.strip()]
+        if len(values) == 1:
+            conditions.append(WlWorklog.log_type == values[0])
+        elif values:
+            conditions.append(WlWorklog.log_type.in_(values))
     if exclude_user_id:
         conditions.append(WlWorklog.user_id != exclude_user_id)
     if project_id:
@@ -1185,9 +1190,12 @@ def _display_name(pair: tuple[str, str], user_id: int) -> str:
 async def can_view(
     session: AsyncSession, context: AuthContext, worklog: WlWorklog
 ) -> bool:
-    """日志可见性：个人日志仅本人；其他日志按本人/下级/部门/项目组规则。"""
-    if log_type_meta(worklog.log_type).personal_only:
+    """日志可见性：个人日志仅本人；会议日志独立口径；其他按本人/下级/部门/项目组规则。"""
+    log_type = str(worklog.log_type or "").upper()
+    if log_type_meta(log_type).personal_only:
         return worklog.user_id == context.user_id
+    if log_type.startswith("MEETING"):
+        return await _meeting_visible(session, context, worklog)
     config = ConfigService(session)
     items = await list_items(session, worklog.id)
     project_ids = {item.project_id for item in items if item.project_id}
@@ -1256,6 +1264,26 @@ async def can_view(
     ):
         return False
     return True
+
+
+async def _meeting_visible(
+    session: AsyncSession, context: AuthContext, worklog: WlWorklog
+) -> bool:
+    """会议日志可见性（独立于项目/部门日志口径）。
+
+    - 本人始终可见；
+    - 参数 `worklog.meeting.visible` 关闭时仅本人可见；
+    - 开启时：直属上级、同部门成员可见；公司会议全员只读可见。
+    """
+    if worklog.user_id == context.user_id:
+        return True
+    if not await ConfigService(session).get_bool("worklog.meeting.visible"):
+        return False
+    if str(worklog.log_type or "").upper() == "MEETING_COMPANY":
+        return True
+    if await _is_subordinate(session, context, worklog.user_id):
+        return True
+    return context.can_see_dept(worklog.dept_id)
 
 
 async def _same_project_role(

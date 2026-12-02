@@ -370,6 +370,7 @@ async def list_worklogs(
 
     - `scope=mine`：只返回本人日志（SQL 分页，数据按用户隔离）
     - `scope=visible`：返回当前用户可见范围（本人/下级/部门/项目组），逐条校验后分页
+    - `logType`：支持逗号分隔的多类型，如会议记录合并四类会议日志
     """
     if scope == "mine":
         target_ids: list[int] = [context.user_id]

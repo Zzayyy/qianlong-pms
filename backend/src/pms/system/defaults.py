@@ -27,6 +27,8 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     "worklog.hours.step": "0.5",
     "worklog.project.visible": "true",
     "worklog.dept.visible": "false",
+    # 会议日志独立可见性：本人 / 直属上级 / 同部门 + 公司会议全员只读
+    "worklog.meeting.visible": "true",
     # 团队日志按组内角色隔离：普通成员只看同角色，负责人/领导看全部
     "worklog.team.roleScope": "true",
     "worklog.confirm.required": "false",
@@ -107,6 +109,10 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "worklog.hours.step": "工时填报的最小粒度（小时），如 0.5 表示半小时",
     "worklog.project.visible": "同项目组成员是否可互相查看工作日志；true=可见",
     "worklog.dept.visible": "同部门但不同项目的成员是否可互看日志；false=默认不可见",
+    "worklog.meeting.visible": (
+        "会议日志可见性开关；true=本人、直属上级、同部门成员可看，公司会议全员可看；"
+        "false=仅本人可见"
+    ),
     "worklog.team.roleScope": (
         "项目团队日志是否按组内角色隔离；true=普通成员只看到同角色成员的日志，"
         "项目经理/项目总监/部门领导/PMO/公司领导可看全部"

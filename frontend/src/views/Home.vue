@@ -382,7 +382,7 @@ const statCards = computed<StatCard[]>(() => {
       sub: `本周 ${s?.weekMeetings ?? 0} 次`,
       icon: Users,
       tone: 'purple',
-      to: '/worklogs'
+      to: '/worklogs?tab=meeting'
     }
   ]
 })

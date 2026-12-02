@@ -202,7 +202,7 @@ interface WorklogSummary {
 }
 
 type TagType = 'success' | 'warning' | 'info' | 'danger'
-type TabKey = 'mine' | 'team'
+type TabKey = 'mine' | 'team' | 'meeting'
 
 const store = useUserStore()
 const route = useRoute()
@@ -691,6 +691,14 @@ const defaultRange = () => {
   return [isoOf(start), isoOf(end)]
 }
 
+/** 最近 30 天（含今天）：会议日志较少，会议页签默认看这一段。 */
+const last30Range = () => {
+  const end = new Date()
+  const start = new Date()
+  start.setDate(start.getDate() - 29)
+  return [isoOf(start), isoOf(end)]
+}
+
 const filters = reactive({
   dateRange: thisWeekRange(),
   projectId: '',
@@ -729,22 +737,32 @@ const onRangePicked = () => {
   searchLogs()
 }
 
+/** 会议日志四类（含历史类型）合并查询；列表只回已生效状态。 */
+const MEETING_LOG_TYPES = 'MEETING,MEETING_COMPANY,MEETING_DEPT,MEETING_PROJECT'
+const EFFECTIVE_STATUS = 'SUBMITTED,PENDING_APPROVE,CONFIRMED'
+
 const loadLogs = async () => {
   listLoading.value = true
   try {
     const [dateFrom, dateTo] = listDates()
     const params: Record<string, unknown> = {
-      scope: tab.value === 'team' ? 'visible' : 'mine',
+      scope: tab.value === 'mine' ? 'mine' : 'visible',
       pageNum: page.pageNum,
       pageSize: page.pageSize,
-      projectId: filters.projectId || undefined,
       keyword: filters.keyword.trim() || undefined,
       dateFrom,
       dateTo
     }
+    if (tab.value === 'meeting') {
+      // 会议不绑项目：不带项目筛选，类型合并四类，仅看已生效
+      params.status = EFFECTIVE_STATUS
+      params.logType = MEETING_LOG_TYPES
+    } else {
+      params.projectId = filters.projectId || undefined
+    }
     if (tab.value === 'team') {
       // 团队日志只看已生效的日志，草稿仍仅作者可见
-      params.status = 'SUBMITTED,PENDING_APPROVE,CONFIRMED'
+      params.status = EFFECTIVE_STATUS
       params.excludeUserId = currentUserId.value || undefined
     }
     const data = await listWorklogs(params)
@@ -763,18 +781,55 @@ const searchLogs = () => {
   loadLogs()
 }
 
+/** 列表空状态：会议与团队日志的口径不同，提示分开写。 */
+const emptyText = computed(() => {
+  if (tab.value === 'mine') return '最近两周还没有日志，在上方直接填写即可'
+  if (tab.value === 'meeting') return '当前范围内没有会议日志，可放宽日期范围查看'
+  return '当前没有可查看的团队日志'
+})
+
 const resetFilters = () => {
-  datePreset.value = 'week'
-  filters.dateRange = thisWeekRange()
+  const isMeeting = tab.value === 'meeting'
+  datePreset.value = isMeeting ? '' : 'week'
+  filters.dateRange = isMeeting ? last30Range() : thisWeekRange()
   filters.projectId = ''
   filters.keyword = ''
   dayDate.value = localToday()
   searchLogs()
 }
 
+/** 进入会议页签前的筛选：离开时恢复，避免把「我的 / 团队」的默认本周和项目筛选改掉。 */
+let filtersBeforeMeeting: {
+  preset: DatePreset | ''
+  range: string[]
+  day: string
+  projectId: string
+} | null = null
+
+/** 会议页签默认近 30 天，并清掉不适用于会议的项目筛选。 */
+const applyMeetingRange = () => {
+  filtersBeforeMeeting = {
+    preset: datePreset.value,
+    range: [...filters.dateRange],
+    day: dayDate.value,
+    projectId: filters.projectId
+  }
+  datePreset.value = ''
+  filters.dateRange = last30Range()
+  filters.projectId = ''
+}
+
 const switchTab = (key: TabKey) => {
   if (tab.value === key) return
+  if (tab.value === 'meeting' && filtersBeforeMeeting) {
+    datePreset.value = filtersBeforeMeeting.preset
+    filters.dateRange = filtersBeforeMeeting.range
+    dayDate.value = filtersBeforeMeeting.day
+    filters.projectId = filtersBeforeMeeting.projectId
+    filtersBeforeMeeting = null
+  }
   tab.value = key
+  if (key === 'meeting') applyMeetingRange()
   page.pageNum = 1
   loadLogs()
 }
@@ -1485,7 +1540,7 @@ const openDetail = async (row: any) => {
   }
 }
 
-const TAB_KEYS: TabKey[] = ['mine', 'team']
+const TAB_KEYS: TabKey[] = ['mine', 'team', 'meeting']
 
 /** 读取 URL 上的页签参数（如 `/worklogs?tab=team`）。 */
 const readTabQuery = (): TabKey | '' => {
@@ -1683,15 +1738,20 @@ const exportLogs = async () => {
   try {
     const [dateFrom, dateTo] = listDates()
     const params: Record<string, unknown> = {
-      scope: tab.value === 'team' ? 'visible' : 'mine',
-      projectId: filters.projectId || undefined,
+      scope: tab.value === 'mine' ? 'mine' : 'visible',
       keyword: filters.keyword.trim() || undefined,
       dateFrom,
       dateTo,
       excludeUserId: tab.value === 'team' ? currentUserId.value || undefined : undefined
     }
+    if (tab.value === 'meeting') {
+      params.status = EFFECTIVE_STATUS
+      params.logType = MEETING_LOG_TYPES
+    } else {
+      params.projectId = filters.projectId || undefined
+    }
     if (tab.value === 'team') {
-      params.status = 'SUBMITTED,PENDING_APPROVE,CONFIRMED'
+      params.status = EFFECTIVE_STATUS
     }
     await exportWorklogs(params)
     ElMessage.success('导出已开始')
@@ -1788,7 +1848,11 @@ onMounted(() => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
   const initialTab = readTabQuery()
-  if (initialTab) tab.value = initialTab
+  if (initialTab) {
+    // 直接带 ?tab=meeting 进入时也按近 30 天展示
+    if (initialTab === 'meeting') applyMeetingRange()
+    tab.value = initialTab
+  }
   Promise.all([
     loadOptions(),
     loadLogs(),
@@ -2092,6 +2156,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           >
             团队日志
           </button>
+          <button
+            type="button"
+            :class="{ 'is-active': tab === 'meeting' }"
+            @click="switchTab('meeting')"
+          >
+            会议记录
+          </button>
         </div>
         <div class="list-ops">
           <span class="list-total">
@@ -2101,6 +2172,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 placement="top"
               >
                 <span style="border-bottom: 1px dashed currentColor; cursor: help">按角色可见</span>
+              </el-tooltip>
+              · 仅展示已生效日志 ·
+            </template>
+            <template v-else-if="tab === 'meeting'">
+              <el-tooltip
+                content="本人、直属上级、同部门成员可查看；公司会议全员可查看；仅展示已生效日志"
+                placement="top"
+              >
+                <span style="border-bottom: 1px dashed currentColor; cursor: help">会议可见范围</span>
               </el-tooltip>
               · 仅展示已生效日志 ·
             </template>
@@ -2190,7 +2270,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           value-format="YYYY-MM-DD"
           @change="onRangePicked"
         />
-        <el-select v-model="filters.projectId" class="f-project" placeholder="全部项目" clearable filterable>
+        <el-select
+          v-if="tab !== 'meeting'"
+          v-model="filters.projectId"
+          class="f-project"
+          placeholder="全部项目"
+          clearable
+          filterable
+        >
           <el-option
             v-for="item in options.projects"
             :key="String(item.id)"
@@ -2220,7 +2307,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="项目 / 类型" min-width="170">
+        <el-table-column :label="tab === 'meeting' ? '会议类型' : '项目 / 类型'" min-width="170">
           <template #default="{ row }">
             <span class="type-mark" :class="logTypeTone(row.logType)" aria-hidden="true"></span>
             <span
@@ -2255,7 +2342,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </span>
           </template>
         </el-table-column>
-        <el-table-column v-if="tab === 'team'" label="提交人" width="120">
+        <el-table-column v-if="tab !== 'mine'" label="提交人" width="120">
           <template #default="{ row }">{{ authorLabel(row) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="190">
@@ -2267,14 +2354,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty
-            :description="
-              tab === 'mine'
-                ? '最近两周还没有日志，在上方直接填写即可'
-                : '当前没有可查看的团队日志'
-            "
-            :image-size="76"
-          />
+          <el-empty :description="emptyText" :image-size="76" />
         </template>
       </el-table>
 
@@ -2482,10 +2562,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           />
 
           <section class="detail-section">
-            <h4>工作内容</h4>
+            <h4>{{ isMeetingType(detail.worklog.logType) ? '会议内容' : '工作内容' }}</h4>
             <p class="detail-text">{{ displayText(detail.worklog.content) || '—' }}</p>
           </section>
-          <section class="detail-section">
+          <section v-if="!isMeetingType(detail.worklog.logType)" class="detail-section">
             <h4>明日计划</h4>
             <p class="detail-text">{{ displayText(detail.worklog.plan) || '—' }}</p>
           </section>
