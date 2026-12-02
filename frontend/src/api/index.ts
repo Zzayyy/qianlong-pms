@@ -626,14 +626,36 @@ export const listNotices = (params: Record<string, unknown>) =>
 
 export const noticeUnreadCount = () => get<{ count: number }>('/notices/unread-count')
 
+/** 通知读/删后广播，顶部铃铛据此立即刷新未读数。 */
+const notifyNoticeChanged = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('pms-notice-change'))
+  }
+}
+
 export const readNotice = (id: string) =>
-  post<{ id: string; readStatus: number }>(`/notices/${id}/read`)
+  post<{ id: string; readStatus: number }>(`/notices/${id}/read`).then((res) => {
+    notifyNoticeChanged()
+    return res
+  })
 
-export const readAllNotices = () => post<{ count: number }>('/notices/read-all')
+export const readAllNotices = () =>
+  post<{ count: number }>('/notices/read-all').then((res) => {
+    notifyNoticeChanged()
+    return res
+  })
 
-export const readNotices = (ids: string[]) => post<{ count: number }>('/notices/read', { ids })
+export const readNotices = (ids: string[]) =>
+  post<{ count: number }>('/notices/read', { ids }).then((res) => {
+    notifyNoticeChanged()
+    return res
+  })
 
-export const deleteNotice = (id: string) => del<{ id: string }>(`/notices/${id}`)
+export const deleteNotice = (id: string) =>
+  del<{ id: string }>(`/notices/${id}`).then((res) => {
+    notifyNoticeChanged()
+    return res
+  })
 
 /* ------------------------------ 邮件通知 ------------------------------ */
 
@@ -825,6 +847,8 @@ export interface WorkbenchProject {
   prodOpen: number
   /** 计划结束日已过的天数，0 表示未延期 */
   overdueDays: number
+  /** 未读指派通知 ID，非空时展示「新」，点开条目后标记已读 */
+  noticeId: string
 }
 
 /** 我负责的问题（Bug / 生产问题共用）。 */
@@ -837,6 +861,8 @@ export interface WorkbenchIssue {
   priority: string
   projectName: string
   updateTime: string
+  /** 未读指派通知 ID，非空时展示「新」 */
+  noticeId: string
 }
 
 /** 本人待处理日志催办。 */

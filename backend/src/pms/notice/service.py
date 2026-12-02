@@ -39,6 +39,45 @@ async def create_notice(
     return notice
 
 
+async def create_assignment_notice(
+    session: AsyncSession,
+    *,
+    receiver_id: int,
+    title: str,
+    content: str,
+    biz_type: str,
+    biz_id: int,
+    operator_id: int = 0,
+) -> SysNotice | None:
+    """指派类站内通知：跳过自我指派，同一业务对象只保留一条未读。"""
+    if not receiver_id or receiver_id == operator_id:
+        return None
+    existing = (
+        await session.execute(
+            select(SysNotice.id)
+            .where(
+                SysNotice.receiver_id == receiver_id,
+                SysNotice.biz_type == biz_type,
+                SysNotice.biz_id == biz_id,
+                SysNotice.read_status == 0,
+                SysNotice.deleted == 0,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return None
+    return await create_notice(
+        session,
+        receiver_id=receiver_id,
+        title=title,
+        content=content,
+        notice_type="ASSIGN",
+        biz_type=biz_type,
+        biz_id=biz_id,
+    )
+
+
 def _notice_conditions(
     user_id: int, *, unread_only: bool = False, keyword: str = "", notice_type: str = ""
 ) -> list[object]:

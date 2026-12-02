@@ -19,6 +19,7 @@ import {
 import {
   myTodo,
   readAllWorklogReminders,
+  readNotice,
   readWorklogReminder,
   workbench,
   workbenchActivities,
@@ -414,6 +415,27 @@ const issueRows = computed(() => (issueTab.value === 'BUG' ? bugs.value : prodIs
 const issueBasePath = computed(() => (issueTab.value === 'BUG' ? '/bugs' : '/prod-issues'))
 const issuePath = (issue: WorkbenchIssue) => `${issueBasePath.value}/${issue.id}`
 
+/** 打开条目即视为看过指派通知，顺手标记已读，铃铛未读数由全局事件刷新。 */
+const openProject = (project: WorkbenchProject) => {
+  if (project.noticeId) {
+    void readNotice(project.noticeId).catch(() => {
+      /* 已读失败不阻断跳转 */
+    })
+    project.noticeId = ''
+  }
+  go(`/projects/${project.id}`)
+}
+
+const openIssue = (issue: WorkbenchIssue) => {
+  if (issue.noticeId) {
+    void readNotice(issue.noticeId).catch(() => {
+      /* 已读失败不阻断跳转 */
+    })
+    issue.noticeId = ''
+  }
+  go(issuePath(issue))
+}
+
 const issueStatusLabel: Record<string, string> = {
   OPEN: '待处理',
   IN_PROGRESS: '处理中',
@@ -562,7 +584,7 @@ const go = (target: string) => {
               :key="project.id"
               type="button"
               class="project-row"
-              @click="go(`/projects/${project.id}`)"
+              @click="openProject(project)"
             >
               <span
                 class="project-health"
@@ -572,6 +594,7 @@ const go = (target: string) => {
               <span class="project-copy">
                 <span class="project-title">
                   <b>{{ project.name }}</b>
+                  <span v-if="project.noticeId" class="new-chip">新</span>
                   <span v-if="project.overdueDays" class="delay-chip">
                     延期 {{ project.overdueDays }} 天
                   </span>
@@ -658,11 +681,14 @@ const go = (target: string) => {
               :key="issue.id"
               type="button"
               class="issue-row"
-              @click="go(issuePath(issue))"
+              @click="openIssue(issue)"
             >
               <span class="sev-dot" :class="`is-${issue.severity.toLowerCase()}`"></span>
               <span class="issue-copy">
-                <b>{{ issue.issueNo }} · {{ issue.title }}</b>
+                <b>
+                  <span v-if="issue.noticeId" class="new-chip">新</span>
+                  {{ issue.issueNo }} · {{ issue.title }}
+                </b>
                 <span>
                   {{ issue.projectName || '未关联项目' }}
                   <template v-if="issue.updateTime"> · 更新 {{ shortTime(issue.updateTime) }}</template>
@@ -1129,6 +1155,22 @@ const go = (target: string) => {
   color: var(--pms-text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 未读指派：轻量「新」标记，点开条目后消失 */
+.new-chip {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.issue-copy .new-chip {
+  margin-right: 4px;
 }
 
 /* 延期是项目行最需要第一眼看到的信息，用红色胶囊跟在项目名后 */

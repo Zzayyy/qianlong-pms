@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { CheckCheck } from 'lucide-vue-next'
 import {
   deleteNotice,
   listNotices,
@@ -14,17 +15,36 @@ const router = useRouter()
 
 const rows = ref<NoticeItem[]>([])
 const loading = ref(false)
+const markingAll = ref(false)
 const total = ref(0)
 const page = reactive({ pageNum: 1, pageSize: 10 })
 const filters = reactive({ unreadOnly: false, noticeType: '', keyword: '' })
-const selected = ref<NoticeItem[]>([])
 
 const TYPE_LABEL: Record<string, string> = {
   SYSTEM: '系统',
   REMINDER: '日志催办',
-  COMMENT: '评论回复'
+  COMMENT: '评论回复',
+  ASSIGN: '指派'
 }
 const typeLabel = (type: string) => TYPE_LABEL[type] || type || '系统'
+
+/** 类型筛选直接做成可点的胶囊，按「需要处理 + 出现频率」排序：
+    日志催办最高频、每天要处理；指派低频但优先级高；评论回复是互动；系统多为周报等通知。 */
+const TYPE_TABS = [
+  { value: '', label: '全部' },
+  { value: 'REMINDER', label: '日志催办' },
+  { value: 'ASSIGN', label: '指派' },
+  { value: 'COMMENT', label: '评论回复' },
+  { value: 'SYSTEM', label: '系统' }
+]
+
+const selectType = (value: string) => {
+  if (filters.noticeType === value) return
+  filters.noticeType = value
+  search()
+}
+
+const formatTime = (value: string) => (value ? value.replace('T', ' ').slice(0, 16) : '—')
 
 const load = async () => {
   loading.value = true
@@ -58,23 +78,21 @@ const openNotice = async (row: any) => {
   const bizType = String(row.bizType || '')
   if (bizType === 'WORKLOG' || bizType === 'WORKLOG_REMINDER') router.push('/worklogs')
   else if (bizType === 'CHANGE') router.push('/changes')
-  else if (bizType === 'PROJECT') router.push('/projects')
-}
-
-const markSelected = async () => {
-  if (!selected.value.length) {
-    ElMessage.warning('请先选择消息')
-    return
-  }
-  const result = await readNotices(selected.value.map((item) => String(item.id)))
-  ElMessage.success(`已标记 ${result.count ?? selected.value.length} 条已读`)
-  await load()
+  else if (bizType === 'PROJECT' && row.bizId) router.push(`/projects/${row.bizId}`)
+  else if (bizType === 'ISSUE_BUG' && row.bizId) router.push(`/bugs/${row.bizId}`)
+  else if (bizType === 'ISSUE_PROD' && row.bizId) router.push(`/prod-issues/${row.bizId}`)
 }
 
 const markAll = async () => {
-  const result = await readAllNotices()
-  ElMessage.success(`已标记 ${result.count} 条已读`)
-  await load()
+  if (markingAll.value) return
+  markingAll.value = true
+  try {
+    const result = await readAllNotices()
+    ElMessage.success(`已标记 ${result.count} 条已读`)
+    await load()
+  } finally {
+    markingAll.value = false
+  }
 }
 
 const remove = async (row: any) => {
@@ -98,39 +116,41 @@ onMounted(load)
 <template>
   <div class="pms-page message-page">
     <div class="pms-card">
+      <div class="type-tabs">
+        <button
+          v-for="item in TYPE_TABS"
+          :key="item.value || 'ALL'"
+          type="button"
+          :class="{ 'is-active': filters.noticeType === item.value }"
+          @click="selectType(item.value)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
       <div class="toolbar">
         <el-switch v-model="filters.unreadOnly" active-text="只看未读" @change="search" />
-        <el-select
-          v-model="filters.noticeType"
-          placeholder="全部类型"
-          clearable
-          style="width: 140px"
-          @change="search"
-        >
-          <el-option label="系统" value="SYSTEM" />
-          <el-option label="日志催办" value="REMINDER" />
-          <el-option label="评论回复" value="COMMENT" />
-        </el-select>
         <el-input
           v-model="filters.keyword"
+          class="search-input"
           placeholder="搜索标题 / 内容"
           clearable
-          style="width: 220px"
           @keyup.enter="search"
         />
         <el-button type="primary" @click="search">查询</el-button>
         <span class="spacer"></span>
-        <el-button link type="primary" @click="markSelected">标记已读</el-button>
-        <el-button link type="primary" @click="markAll">全部已读</el-button>
+        <el-button
+          type="primary"
+          plain
+          :icon="CheckCheck"
+          :loading="markingAll"
+          @click="markAll"
+        >
+          全部已读
+        </el-button>
       </div>
 
-      <el-table
-        v-loading="loading"
-        :data="rows"
-        size="small"
-        @selection-change="(list: any[]) => (selected = list)"
-      >
-        <el-table-column type="selection" width="42" />
+      <el-table v-loading="loading" :data="rows" size="small">
         <el-table-column label="标题" min-width="240">
           <template #default="{ row }">
             <span class="notice-title" :class="{ 'is-unread': !row.readStatus }" @click="openNotice(row)">
@@ -146,7 +166,9 @@ onMounted(load)
             <el-tag size="small" effect="plain">{{ typeLabel(row.noticeType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createTime" label="时间" width="160" />
+        <el-table-column label="时间" width="150">
+          <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="130">
           <template #default="{ row }">
             <el-button v-if="!row.readStatus" link type="primary" @click="markRead(row)">标为已读</el-button>
@@ -173,12 +195,54 @@ onMounted(load)
 </template>
 
 <style scoped>
+/* 类型筛选：胶囊按钮，一屏点选，不再用下拉 */
+.type-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--pms-line-soft);
+}
+
+.type-tabs button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pms-text-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.type-tabs button:hover {
+  background: #f3f6fb;
+  color: var(--pms-text);
+}
+
+.type-tabs button.is-active {
+  border-color: var(--pms-brand-line);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
 .toolbar {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
+}
+
+.search-input {
+  width: 240px;
 }
 
 .spacer {

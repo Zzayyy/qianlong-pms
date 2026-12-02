@@ -160,11 +160,13 @@ const onResize = () => {
 }
 onMounted(() => {
   window.addEventListener('resize', onResize)
+  window.addEventListener('pms-notice-change', loadUnread)
   loadUnread()
   noticeTimer = window.setInterval(loadUnread, 60000)
 })
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
+  window.removeEventListener('pms-notice-change', loadUnread)
   if (noticeTimer) window.clearInterval(noticeTimer)
 })
 
@@ -544,6 +546,12 @@ const openNotice = async (item: NoticeItem) => {
     await router.push({ path: '/worklogs', query: { worklogId: String(item.bizId) } })
   } else if (item.bizType === 'WORKLOG_REMINDER') {
     await router.push({ path: '/worklogs', query: { reminders: '1' } })
+  } else if (item.bizType === 'PROJECT' && item.bizId) {
+    await router.push(`/projects/${item.bizId}`)
+  } else if (item.bizType === 'ISSUE_BUG' && item.bizId) {
+    await router.push(`/bugs/${item.bizId}`)
+  } else if (item.bizType === 'ISSUE_PROD' && item.bizId) {
+    await router.push(`/prod-issues/${item.bizId}`)
   }
 }
 

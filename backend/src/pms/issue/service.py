@@ -12,6 +12,7 @@ from pms.common.exceptions import BizRuleError, DataForbiddenError, NotFoundErro
 from pms.core.context import AuthContext
 from pms.issue.models import IssIssue, IssLog
 from pms.issue.state import ISSUE_STATUSES, ISSUE_TYPES, IssueStatus
+from pms.notice import service as notice_service
 from pms.project.models import PrjProject
 
 #: 编号前缀：Bug 用 BUG，生产问题用 PRD
@@ -119,6 +120,24 @@ def _add_log(
     )
 
 
+async def _notify_assignment(
+    session: AsyncSession, issue: IssIssue, owner_id: int, operator_id: int
+) -> None:
+    """问题被指派给某人时发站内通知；自己指派给自己不打扰。"""
+    if not owner_id:
+        return
+    type_label = "生产问题" if issue.issue_type == "PROD" else "Bug"
+    await notice_service.create_assignment_notice(
+        session,
+        receiver_id=int(owner_id),
+        title=f"你被指派了 {type_label} {issue.issue_no}",
+        content=issue.title,
+        biz_type="ISSUE_PROD" if issue.issue_type == "PROD" else "ISSUE_BUG",
+        biz_id=int(issue.id),
+        operator_id=operator_id,
+    )
+
+
 async def create_issue(
     session: AsyncSession,
     context: AuthContext,
@@ -169,6 +188,7 @@ async def create_issue(
         new_value=f"{issue.issue_no} {issue.title}",
     )
     await session.flush()
+    await _notify_assignment(session, issue, owner_id, context.user_id)
     return issue
 
 
@@ -294,7 +314,8 @@ async def update_issue(
     if priority is not None and priority.upper() != issue.priority:
         changes.append(("priority", issue.priority, priority.upper()))
         issue.priority = priority.upper()
-    if owner_id is not None and owner_id != int(issue.owner_id or 0):
+    previous_owner = int(issue.owner_id or 0)
+    if owner_id is not None and owner_id != previous_owner:
         old_name = await _display_name(session, int(issue.owner_id or 0))
         new_name = await _display_name(session, owner_id)
         changes.append(("ownerId", old_name, new_name))
@@ -322,6 +343,8 @@ async def update_issue(
             )
         issue.update_by = context.user_id
     await session.flush()
+    if owner_id is not None and owner_id != previous_owner:
+        await _notify_assignment(session, issue, owner_id, context.user_id)
     return issue
 
 

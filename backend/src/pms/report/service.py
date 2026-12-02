@@ -256,12 +256,28 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
     from pms.issue.models import IssIssue
     from pms.issue.state import IssueStatus
     from pms.project.models import PrjDirector, PrjMember
+    from pms.system.models import SysNotice
     from pms.worklog.models import WlReminder
 
     me = context.user_id
     today = date.today()
     week_start = today - timedelta(days=today.weekday())
     month_start = today.replace(day=1)
+
+    # 未读指派通知：工作台项目/问题行显示「新」，点开条目后前端按 noticeId 标记已读
+    assignment_notices: dict[tuple[str, int], str] = {}
+    notice_rows = await session.execute(
+        select(SysNotice.biz_type, SysNotice.biz_id, SysNotice.id).where(
+            SysNotice.receiver_id == me,
+            SysNotice.deleted == 0,
+            SysNotice.read_status == 0,
+            SysNotice.notice_type == "ASSIGN",
+        )
+    )
+    for biz_type, biz_id, notice_id in notice_rows.all():
+        # 问题通知细分为 ISSUE_BUG / ISSUE_PROD 便于点击跳转，工作台统一按 ISSUE 聚合
+        key_type = "ISSUE" if str(biz_type).startswith("ISSUE") else str(biz_type)
+        assignment_notices[(key_type, int(biz_id))] = str(notice_id)
 
     # ① 我参与的项目：项目负责人、在职成员、项目总监
     member_project_ids = select(PrjMember.project_id).where(
@@ -452,6 +468,7 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
                 if isinstance(issue.update_time, datetime)
                 else ""
             ),
+            "noticeId": assignment_notices.get(("ISSUE", int(issue.id)), ""),
         }
 
     # ③ 本月 / 本周日志与会议：量不大，拉回日期与类型后在内存里分桶
@@ -540,6 +557,7 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
                 "bugOpen": project_issue_counts[int(project.id)]["BUG"],
                 "prodOpen": project_issue_counts[int(project.id)]["PROD"],
                 "overdueDays": overdue_days(project),
+                "noticeId": assignment_notices.get(("PROJECT", int(project.id)), ""),
             }
             for project in shown_projects
         ],

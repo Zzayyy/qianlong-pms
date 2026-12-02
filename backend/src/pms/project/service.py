@@ -20,6 +20,7 @@ from pms.common.logging import get_logger
 from pms.common.snowflake import next_id
 from pms.core.context import AuthContext
 from pms.notice import mail as mail_service
+from pms.notice import service as notice_service
 from pms.project.models import (
     PrjAttachment,
     PrjBaseline,
@@ -414,8 +415,17 @@ async def create_project(
         await replace_requirements(session, project.id, requirement_ids)
     if pm_id:
         await ensure_member(session, project.id, pm_id, 0, role_in_project="PM")
+        await notice_service.create_assignment_notice(
+            session,
+            receiver_id=pm_id,
+            title=f"你被指派为项目经理：{project.project_name}",
+            content="新项目已建立，请关注项目计划与成员安排",
+            biz_type="PROJECT",
+            biz_id=project.id,
+            operator_id=context.user_id,
+        )
     if members:
-        await add_members(session, project.id, members)
+        await add_members(session, project.id, members, operator_id=context.user_id)
     if stages:
         await create_initial_stages(session, project.id, stages)
     if director_ids:
@@ -593,10 +603,20 @@ async def _user_dept_id(session: AsyncSession, user_id: int) -> int:
 
 
 async def add_members(
-    session: AsyncSession, project_id: int, members: list[dict[str, object]]
+    session: AsyncSession,
+    project_id: int,
+    members: list[dict[str, object]],
+    operator_id: int = 0,
 ) -> list[PrjMember]:
-    """批量添加项目成员（重复成员跳过，用户不存在抛 `NotFoundError`）。"""
+    """批量添加项目成员（重复成员跳过，用户不存在抛 `NotFoundError`）。
+
+    `operator_id` 用于项目创建时给被添加成员发站内通知，不写编辑留痕。
+    """
     added: list[PrjMember] = []
+    project_name = ""
+    if operator_id:
+        project = await session.get(PrjProject, project_id)
+        project_name = project.project_name if project is not None else ""
     for item in members:
         user_id = int(item.get("userId") or 0)  # type: ignore[arg-type]
         if not user_id:
@@ -607,16 +627,25 @@ async def add_members(
         raw_roles = item.get("roleInProjects")
         if raw_roles is None:
             raw_roles = item.get("roleInProject") or "MEMBER"
-        added.append(
-            await add_member(
-                session,
-                project_id,
-                user_id,
-                dept_id,
-                role_in_project=join_member_roles(raw_roles) or "MEMBER",
-                allocation=float(item.get("allocation") or 100),  # type: ignore[arg-type]
-            )
+        member = await add_member(
+            session,
+            project_id,
+            user_id,
+            dept_id,
+            role_in_project=join_member_roles(raw_roles) or "MEMBER",
+            allocation=float(item.get("allocation") or 100),  # type: ignore[arg-type]
         )
+        added.append(member)
+        if operator_id:
+            await notice_service.create_assignment_notice(
+                session,
+                receiver_id=user_id,
+                title=f"你加入了项目 {project_name}".strip(),
+                content=f"角色：{_member_role_text(member.role_in_project) or '成员'}",
+                biz_type="PROJECT",
+                biz_id=project_id,
+                operator_id=operator_id,
+            )
     return added
 
 
@@ -668,6 +697,16 @@ async def change_project_pm(
         change_type="RESOURCE",
         pairs=[("项目经理", before_pm, await _user_label(session, pm_id))],
     )
+    if pm_id:
+        await notice_service.create_assignment_notice(
+            session,
+            receiver_id=pm_id,
+            title=f"你被指派为项目经理：{project.project_name}",
+            content="项目负责人变更，请关注项目计划与成员安排",
+            biz_type="PROJECT",
+            biz_id=project_id,
+            operator_id=operator_id,
+        )
     return project
 
 
@@ -1024,6 +1063,16 @@ async def add_member(
             operator_id=operator_id,
             change_type="RESOURCE",
             pairs=[("组内角色", "", role_text)],
+        )
+        project = await session.get(PrjProject, project_id)
+        await notice_service.create_assignment_notice(
+            session,
+            receiver_id=user_id,
+            title=f"你加入了项目 {project.project_name if project is not None else ''}".strip(),
+            content=f"角色：{role_text or '成员'}",
+            biz_type="PROJECT",
+            biz_id=project_id,
+            operator_id=operator_id,
         )
     return member
 
@@ -1789,6 +1838,7 @@ async def set_directors(
 
     existing = await list_directors(session, project_id)
     existing_by_user = {row.user_id: row for row in existing}
+    added_directors: list[int] = []
     removed: list[int] = []
     for user_id, row in existing_by_user.items():
         if user_id not in targets:
@@ -1806,6 +1856,7 @@ async def set_directors(
                 create_by=operator_id,
             )
         )
+        added_directors.append(user_id)
         member = await ensure_member(
             session, project_id, user_id, 0, role_in_project="DIRECTOR"
         )
@@ -1822,6 +1873,16 @@ async def set_directors(
     for user_id in removed:
         await _detach_director_member(session, project, user_id, operator_id)
     await session.flush()
+    for user_id in added_directors:
+        await notice_service.create_assignment_notice(
+            session,
+            receiver_id=user_id,
+            title=f"你被指派为项目总监：{project.project_name}",
+            content="可在项目详情查看项目计划、变更与审批事项",
+            biz_type="PROJECT",
+            biz_id=project_id,
+            operator_id=operator_id,
+        )
     return await list_directors(session, project_id)
 
 
