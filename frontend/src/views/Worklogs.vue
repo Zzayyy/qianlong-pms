@@ -1971,6 +1971,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 {{ problemOpen ? '−' : '+' }}
               </span>
               问题与阻塞
+              <span class="problem-hint">可选</span>
             </button>
             <el-input
               v-if="problemOpen"
@@ -1979,7 +1980,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               :rows="3"
               maxlength="500"
               show-word-limit
-              placeholder="遇到的技术/协作/资源问题（可选）"
+              placeholder="遇到的技术/协作/资源问题"
             />
           </div>
         </div>
@@ -3668,7 +3669,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   margin-left: auto;
 }
 
-/* 问题与阻塞：默认收起的折叠入口 */
+/* 问题与阻塞：默认收起的折叠入口；标题常驻红色，提醒这里才是风险正文 */
 .problem-toggle {
   display: inline-flex;
   align-items: center;
@@ -3677,15 +3678,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--pms-label);
+  color: var(--pms-danger);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.problem-toggle:hover {
-  color: var(--pms-primary-deep);
 }
 
 .problem-sign {
@@ -3694,18 +3691,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   justify-content: center;
   width: 14px;
   height: 14px;
-  border: 1px solid var(--pms-line);
+  border: 1px solid var(--pms-danger-line);
   border-radius: 4px;
   background: #fff;
+  color: var(--pms-danger);
   font-size: 11px;
   line-height: 1;
 }
 
 /* 已填写时只换个颜色提示，不再多写一行说明文字 */
 .problem-sign.is-filled {
-  border-color: var(--pms-primary);
-  background: var(--pms-primary-weak);
-  color: var(--pms-primary-deep);
+  border-color: var(--pms-danger);
+  background: var(--pms-danger);
+  color: #fff;
+}
+
+/* 右侧「可选」小字：说明这是选填项，不跟标题抢注意力 */
+.problem-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--pms-text-3);
 }
 
 .editor-title {
