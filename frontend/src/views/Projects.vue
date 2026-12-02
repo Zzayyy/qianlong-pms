@@ -2548,6 +2548,17 @@ watch(
   }
 )
 
+/** 页面被缓存后，从工作台再次点「我的项目」时路径不变，靠 scope 变化切换视角。 */
+watch(
+  () => route.query.scope,
+  (value) => {
+    const scope = Array.isArray(value) ? value[0] : value
+    if (scope !== 'pm' && scope !== 'member') return
+    scopeFilter.value = scope
+    search()
+  }
+)
+
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)

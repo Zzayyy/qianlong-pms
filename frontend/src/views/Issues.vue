@@ -73,6 +73,16 @@ const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('ALL')
 /** 由我解决 = 负责人是我且已关闭，状态筛选固定为已关闭。 */
 const statusLocked = computed(() => scope.value === 'MINE_CLOSED')
 
+/** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 直接落到「指派给我」的待处理。 */
+const rawScope = String(route.query.scope || '')
+if (['MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScope)) {
+  scope.value = rawScope as typeof scope.value
+}
+const rawStatus = String(route.query.status || '').toUpperCase()
+if (['OPEN', 'IN_PROGRESS', 'CLOSED'].includes(rawStatus)) {
+  filterStatus.value = rawStatus
+}
+
 const canManage = computed(() => Boolean(options.value.canManage))
 const me = computed(() => String(store.profile?.id || ''))
 /** 提报人、负责人、问题管理员可编辑/流转/删除。 */

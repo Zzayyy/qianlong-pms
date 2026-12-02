@@ -204,6 +204,11 @@ def _member_role_text(value: object) -> str:
     return " / ".join(_MEMBER_ROLE_TEXT.get(code, code) for code in roles)
 
 
+def member_role_text(value: object) -> str:
+    """组内角色中文名（对外复用：工作台等只读展示）。"""
+    return _member_role_text(value)
+
+
 def _notify_text(value: object) -> str:
     """自动通知开关文本；老数据（None）按开启处理。"""
     return "是" if value is None or int(value) == 1 else "否"

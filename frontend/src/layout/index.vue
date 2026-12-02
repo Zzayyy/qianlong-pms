@@ -75,6 +75,8 @@ const navSections: NavSection[] = [
     key: 'overview',
     label: '概览',
     items: [
+      // 工作台是登录后的默认落地页，不设权限点
+      { path: '/home', label: '工作台', icon: House },
       { path: '/dashboard', label: '公司看板', icon: LayoutDashboard, permission: 'report:company:view' },
       { path: '/dept-board', label: '部门看板', icon: BarChart3, permission: 'report:dept:view' }
     ]
@@ -193,7 +195,9 @@ const crumbNav = computed(() => {
 })
 
 const crumbs = computed(() => {
-  const items: { label: string; path?: string }[] = [{ label: '首页', path: '/dashboard' }]
+  // 工作台就是首页本身，不再显示「首页 > 工作台」这一层冗余
+  if (route.path === '/home') return [{ label: '工作台' }]
+  const items: { label: string; path?: string }[] = [{ label: '首页', path: '/home' }]
   const hit = crumbNav.value
   if (hit && hit.item.total > 1) {
     const first = visibleSections.value.find((entry) => entry.label === hit.item.section)?.items[0]
@@ -248,9 +252,8 @@ const iconOf = (path: string) => {
   )
 }
 
-if (store.has('report:company:view')) {
-  tabs.value.push({ path: '/dashboard', label: '公司看板', icon: LayoutDashboard })
-}
+// 工作台常驻第一个标签页：关掉其他页也有地方可回
+tabs.value.push({ path: '/home', label: '工作台', icon: House })
 syncCachedViews()
 
 const scrollActiveTab = () => {
@@ -290,7 +293,7 @@ const closeTab = (tab: TabItem) => {
   syncCachedViews()
   if (isActive) {
     const next = tabs.value[index] ?? tabs.value[index - 1]
-    go(next ? next.path : '/dashboard')
+    go(next ? next.path : '/home')
   }
 }
 

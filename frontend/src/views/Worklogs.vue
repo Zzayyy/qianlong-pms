@@ -1474,11 +1474,19 @@ const handleNoticeQuery = async () => {
   if (reminders === '1') {
     openReminders()
     await router.replace({ path: route.path, query: {} })
+    return
+  }
+  // 工作台「写今日日志」：直接进入今天的填报态，省掉再选一次对象
+  const rawCreate = route.query.create
+  const create = Array.isArray(rawCreate) ? rawCreate[0] : rawCreate
+  if (create === '1') {
+    openCreateForDate(localToday())
+    await router.replace({ path: route.path, query: {} })
   }
 }
 
 watch(
-  () => [route.query.worklogId, route.query.reminders, route.query.tab],
+  () => [route.query.worklogId, route.query.reminders, route.query.tab, route.query.create],
   () => handleNoticeQuery()
 )
 

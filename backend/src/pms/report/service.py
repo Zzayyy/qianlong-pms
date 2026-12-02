@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from pms.common.exceptions import ForbiddenError
 from pms.core.context import AuthContext
 from pms.org.models import SysDept, SysUser
 from pms.project import service as project_service
 from pms.project.models import PrjProject, PrjRisk, PrjTask
 from pms.project.progress import HealthThresholds, evaluate_health
+from pms.project.state import ProjectStatus
 from pms.report.metrics import (
     ProjectMetric,
     cost_index,
@@ -37,6 +39,14 @@ _MEETING_LOG_TYPES: Final[tuple[str, ...]] = (
     "MEETING_DEPT",
     "MEETING_PROJECT",
 )
+
+#: 工作台「我参与的项目」只展示还在推进的状态，草稿/已交付/终止不占版面
+_ACTIVE_PROJECT_RANK: Final[dict[str, int]] = {
+    "IN_PROGRESS": 0,
+    "SUSPENDED": 1,
+    "APPROVED": 2,
+    "APPROVING": 3,
+}
 
 #: 只有进行中的项目才判定健康度；已交付/关闭的项目不再因为延期与日志率被标红
 _HEALTH_ACTIVE: Final[frozenset[str]] = frozenset(
@@ -227,6 +237,458 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
             )
 
     return items
+
+
+async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, object]:
+    """工作台首页聚合：统计、我参与的项目、我负责的问题、催办与相关动态。
+
+    口径固定在「与我相关」：项目取成员 / 负责人 / 总监关系，问题取负责人，
+    动态取我参与项目下我负责、我提报或我操作的事件。聚合本身不做全公司汇总，
+    全公司动态走 `/reports/activities?scope=company` 按权限单独提供。
+    """
+    from pms.issue.models import IssIssue
+    from pms.issue.state import IssueStatus
+    from pms.project.models import PrjDirector, PrjMember
+    from pms.worklog.models import WlReminder
+
+    me = context.user_id
+    today = date.today()
+    week_start = today - timedelta(days=today.weekday())
+    month_start = today.replace(day=1)
+
+    # ① 我参与的项目：项目负责人、在职成员、项目总监
+    member_project_ids = select(PrjMember.project_id).where(
+        PrjMember.user_id == me,
+        PrjMember.deleted == 0,
+        PrjMember.status == "ACTIVE",
+    )
+    director_project_ids = select(PrjDirector.project_id).where(
+        PrjDirector.user_id == me, PrjDirector.deleted == 0
+    )
+    projects = list(
+        (
+            await session.execute(
+                select(PrjProject)
+                .where(
+                    PrjProject.deleted == 0,
+                    or_(
+                        PrjProject.pm_id == me,
+                        PrjProject.id.in_(member_project_ids),
+                        PrjProject.id.in_(director_project_ids),
+                    ),
+                )
+                .order_by(PrjProject.update_time.desc(), PrjProject.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    project_ids = [int(project.id) for project in projects]
+
+    # 我的组内角色（一人多角色按逗号拆分），项目行上展示
+    member_roles: dict[int, list[str]] = {}
+    if project_ids:
+        role_rows = await session.execute(
+            select(PrjMember.project_id, PrjMember.role_in_project).where(
+                PrjMember.user_id == me,
+                PrjMember.deleted == 0,
+                PrjMember.status == "ACTIVE",
+            )
+        )
+        for project_id, role_text in role_rows.all():
+            member_roles.setdefault(int(project_id), []).extend(
+                project_service.split_member_roles(role_text)
+            )
+    director_ids = set(
+        int(item)
+        for item in (
+            await session.execute(
+                select(PrjDirector.project_id).where(
+                    PrjDirector.user_id == me, PrjDirector.deleted == 0
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    active_projects = [
+        project for project in projects if str(project.status) in _ACTIVE_PROJECT_RANK
+    ]
+    active_projects.sort(
+        key=lambda project: (
+            _ACTIVE_PROJECT_RANK[str(project.status)],
+            project.plan_end or date.max,
+            -int(project.id),
+        )
+    )
+    shown_projects = active_projects[:6]
+
+    pm_names: dict[int, str] = {}
+    pm_ids = {int(project.pm_id) for project in shown_projects if project.pm_id}
+    if pm_ids:
+        pm_rows = await session.execute(
+            select(SysUser.id, SysUser.real_name, SysUser.username).where(
+                SysUser.id.in_(pm_ids)
+            )
+        )
+        pm_names = {
+            int(user_id): str(real_name or username)
+            for user_id, real_name, username in pm_rows.all()
+        }
+
+    def role_text(project: PrjProject) -> str:
+        """我的项目角色：负责人优先，其次是组内角色 + 项目总监。"""
+        if int(project.pm_id or 0) == me:
+            return "项目经理"
+        text = project_service.member_role_text(
+            ",".join(member_roles.get(int(project.id), []))
+        )
+        if int(project.id) in director_ids and "总监" not in text:
+            text = f"{text} / 项目总监" if text else "项目总监"
+        return text or "成员"
+
+    # 项目行上的「待处理 Bug / 生产问题」角标：只统计未关闭，按类型分组一次取回
+    shown_project_ids = [int(project.id) for project in shown_projects]
+    project_issue_counts: dict[int, dict[str, int]] = {
+        project_id: {"BUG": 0, "PROD": 0} for project_id in shown_project_ids
+    }
+    if shown_project_ids:
+        project_issue_rows = await session.execute(
+            select(IssIssue.project_id, IssIssue.issue_type, func.count(IssIssue.id))
+            .where(
+                IssIssue.deleted == 0,
+                IssIssue.project_id.in_(shown_project_ids),
+                IssIssue.status != IssueStatus.CLOSED,
+            )
+            .group_by(IssIssue.project_id, IssIssue.issue_type)
+        )
+        for project_id, issue_type, count in project_issue_rows.all():
+            bucket = project_issue_counts.get(int(project_id))
+            if bucket is not None:
+                bucket[str(issue_type or "BUG")] = int(count or 0)
+
+    def overdue_days(project: PrjProject) -> int:
+        """计划结束日已过且项目仍在推进时返回延期天数，供前端标红。"""
+        if not project.plan_end or str(project.status) not in _ACTIVE_PROJECT_RANK:
+            return 0
+        return max((today - project.plan_end).days, 0)
+
+    # ② 我负责的问题：按类型统计未关闭 / 已关闭，列表只取未关闭的前 5 条
+    issue_counts: dict[str, dict[str, int]] = {
+        "BUG": {"open": 0, "closed": 0},
+        "PROD": {"open": 0, "closed": 0},
+    }
+    count_rows = await session.execute(
+        select(IssIssue.issue_type, IssIssue.status, func.count(IssIssue.id))
+        .where(IssIssue.deleted == 0, IssIssue.owner_id == me)
+        .group_by(IssIssue.issue_type, IssIssue.status)
+    )
+    for issue_type, status, count in count_rows.all():
+        bucket = issue_counts.setdefault(str(issue_type or "BUG"), {"open": 0, "closed": 0})
+        if str(status) == IssueStatus.CLOSED:
+            bucket["closed"] += int(count or 0)
+        else:
+            bucket["open"] += int(count or 0)
+
+    async def my_issues(issue_type: str) -> list[IssIssue]:
+        """我负责且未关闭的问题：紧急/高优先，其次按最近更新。"""
+        rows = await session.execute(
+            select(IssIssue)
+            .where(
+                IssIssue.deleted == 0,
+                IssIssue.owner_id == me,
+                IssIssue.issue_type == issue_type,
+                IssIssue.status != IssueStatus.CLOSED,
+            )
+            .order_by(
+                case(
+                    (IssIssue.severity == "URGENT", 0),
+                    (IssIssue.severity == "HIGH", 1),
+                    (IssIssue.severity == "MEDIUM", 2),
+                    else_=3,
+                ),
+                IssIssue.update_time.desc(),
+                IssIssue.id.desc(),
+            )
+            .limit(5)
+        )
+        return list(rows.scalars().all())
+
+    bug_rows = await my_issues("BUG")
+    prod_rows = await my_issues("PROD")
+    issue_project_ids = {
+        int(issue.project_id) for issue in [*bug_rows, *prod_rows] if issue.project_id
+    }
+    issue_project_names: dict[int, str] = {}
+    if issue_project_ids:
+        name_rows = await session.execute(
+            select(PrjProject.id, PrjProject.project_name).where(
+                PrjProject.id.in_(issue_project_ids)
+            )
+        )
+        issue_project_names = {
+            int(project_id): str(name) for project_id, name in name_rows.all()
+        }
+
+    def issue_item(issue: IssIssue) -> dict[str, object]:
+        return {
+            "id": str(issue.id),
+            "issueNo": issue.issue_no,
+            "title": issue.title,
+            "status": issue.status,
+            "severity": issue.severity,
+            "priority": issue.priority,
+            "projectName": issue_project_names.get(int(issue.project_id or 0), ""),
+            "updateTime": (
+                issue.update_time.strftime("%Y-%m-%d %H:%M")
+                if isinstance(issue.update_time, datetime)
+                else ""
+            ),
+        }
+
+    # ③ 本月 / 本周日志与会议：量不大，拉回日期与类型后在内存里分桶
+    log_rows = await session.execute(
+        select(WlWorklog.log_type, WlWorklog.log_date).where(
+            WlWorklog.deleted == 0,
+            WlWorklog.user_id == me,
+            WlWorklog.log_date >= month_start,
+            WlWorklog.log_date <= today,
+        )
+    )
+    month_logs = 0
+    week_logs = 0
+    month_meetings = 0
+    week_meetings = 0
+    for log_type, log_date in log_rows.all():
+        month_logs += 1
+        in_week = bool(log_date) and log_date >= week_start
+        if in_week:
+            week_logs += 1
+        if str(log_type or "").upper() in _MEETING_LOG_TYPES:
+            month_meetings += 1
+            if in_week:
+                week_meetings += 1
+
+    # ④ 日志催办：只取本人待处理，明细最多 5 条，数量单独给出
+    reminder_rows = list(
+        (
+            await session.execute(
+                select(WlReminder)
+                .where(
+                    WlReminder.deleted == 0,
+                    WlReminder.user_id == me,
+                    WlReminder.status == "OPEN",
+                )
+                .order_by(WlReminder.log_date.desc(), WlReminder.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    reminders = [
+        {
+            "id": str(row.id),
+            "logDate": row.log_date.isoformat() if row.log_date else "",
+            "content": row.content,
+            "remindType": row.remind_type,
+            "createTime": (
+                row.create_time.strftime("%Y-%m-%d %H:%M")
+                if isinstance(row.create_time, datetime)
+                else ""
+            ),
+        }
+        for row in reminder_rows[:5]
+    ]
+
+    # ⑤ 最新动态：默认只看与我相关的问题操作；全公司视角由独立接口按权限提供
+    activities = await _issue_activities(session, context)
+
+    return {
+        "stats": {
+            "projectActive": len(active_projects),
+            "projectRunning": sum(
+                1 for project in active_projects if str(project.status) == ProjectStatus.IN_PROGRESS
+            ),
+            "bugOpen": issue_counts["BUG"]["open"],
+            "bugClosed": issue_counts["BUG"]["closed"],
+            "prodOpen": issue_counts["PROD"]["open"],
+            "prodClosed": issue_counts["PROD"]["closed"],
+            "monthWorklogs": month_logs,
+            "weekWorklogs": week_logs,
+            "monthMeetings": month_meetings,
+            "weekMeetings": week_meetings,
+        },
+        "projects": [
+            {
+                "id": str(project.id),
+                "code": project.project_code,
+                "name": project.project_name,
+                "status": project.status,
+                "health": project.health,
+                "progress": float(project.progress or 0),
+                "planEnd": project.plan_end.isoformat() if project.plan_end else "",
+                "myRole": role_text(project),
+                "pmName": pm_names.get(int(project.pm_id or 0), ""),
+                "bugOpen": project_issue_counts[int(project.id)]["BUG"],
+                "prodOpen": project_issue_counts[int(project.id)]["PROD"],
+                "overdueDays": overdue_days(project),
+            }
+            for project in shown_projects
+        ],
+        "bugs": [issue_item(issue) for issue in bug_rows],
+        "prodIssues": [issue_item(issue) for issue in prod_rows],
+        "reminders": reminders,
+        "reminderTotal": len(reminder_rows),
+        "activities": activities,
+    }
+
+
+async def issue_activities(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    company: bool = False,
+    limit: int = 12,
+) -> list[dict[str, object]]:
+    """最新动态：默认与我相关；`company=True` 需要公司看板数据权限。"""
+    if company and not context.has_permission("report:company:view"):
+        raise ForbiddenError("无全公司动态查看权限")
+    return await _issue_activities(session, context, company=company, limit=limit)
+
+
+async def _issue_activities(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    company: bool = False,
+    limit: int = 12,
+) -> list[dict[str, object]]:
+    """问题操作动态：建单 / 解决 / 重开 / 指派，字段级编辑不进入列表。
+
+    `company=False` 只看与我相关的事件（我参与的项目 + 我负责 / 提报 / 操作），
+    这也是工作台默认口径；`company=True` 只在通过权限校验后使用。
+    """
+    from pms.issue.models import IssIssue, IssLog
+    from pms.issue.state import IssueStatus
+    from pms.project.models import PrjDirector, PrjMember
+
+    me = context.user_id
+    conditions: list[object] = [
+        IssLog.deleted == 0,
+        IssIssue.deleted == 0,
+        or_(
+            IssLog.action.in_(["CREATE", "STATUS", "DELETE"]),
+            and_(IssLog.action == "UPDATE", IssLog.field == "ownerId"),
+        ),
+    ]
+
+    if not company:
+        member_projects = select(PrjMember.project_id).where(
+            PrjMember.user_id == me,
+            PrjMember.deleted == 0,
+            PrjMember.status == "ACTIVE",
+        )
+        director_projects = select(PrjDirector.project_id).where(
+            PrjDirector.user_id == me, PrjDirector.deleted == 0
+        )
+        pm_projects = select(PrjProject.id).where(
+            PrjProject.pm_id == me, PrjProject.deleted == 0
+        )
+        conditions.append(
+            or_(
+                IssLog.operator_id == me,
+                IssIssue.owner_id == me,
+                IssIssue.reporter_id == me,
+                IssIssue.project_id.in_(member_projects),
+                IssIssue.project_id.in_(director_projects),
+                IssIssue.project_id.in_(pm_projects),
+            )
+        )
+
+    feed_rows = (
+        await session.execute(
+            select(
+                IssLog.id,
+                IssLog.operator_id,
+                IssLog.action,
+                IssLog.field,
+                IssLog.new_value,
+                IssLog.create_time,
+                IssIssue.id,
+                IssIssue.issue_type,
+                IssIssue.issue_no,
+                IssIssue.title,
+            )
+            .join(IssIssue, IssIssue.id == IssLog.issue_id)
+            .where(*conditions)
+            .order_by(IssLog.id.desc())
+            .limit(limit)
+        )
+    ).all()
+
+    operator_names: dict[int, str] = {}
+    operator_ids = {int(row[1]) for row in feed_rows if row[1]}
+    if operator_ids:
+        user_rows = await session.execute(
+            select(SysUser.id, SysUser.real_name, SysUser.username).where(
+                SysUser.id.in_(operator_ids)
+            )
+        )
+        operator_names = {
+            int(user_id): str(real_name or username)
+            for user_id, real_name, username in user_rows.all()
+        }
+
+    def action_meta(action: str, field: str, new_value: str) -> tuple[str, str]:
+        """操作日志 → 人话 + 语义色（前端只负责渲染，不再判断业务动作）。"""
+        if action == "CREATE":
+            return "创建了", "primary"
+        if action == "DELETE":
+            return "删除了", "danger"
+        if action == "STATUS":
+            if new_value == IssueStatus.CLOSED:
+                return "解决了", "success"
+            if new_value == IssueStatus.IN_PROGRESS:
+                return "开始处理", "warning"
+            return "重新打开了", "danger"
+        if action == "UPDATE" and field == "ownerId":
+            return "指派了", "purple"
+        return "更新了", "info"
+
+    activities: list[dict[str, object]] = []
+    for (
+        log_id,
+        operator_id,
+        action,
+        field,
+        new_value,
+        create_time,
+        issue_id,
+        issue_type,
+        issue_no,
+        title,
+    ) in feed_rows:
+        verb, tone = action_meta(str(action or ""), str(field or ""), str(new_value or ""))
+        activities.append(
+            {
+                "id": str(log_id),
+                "operatorName": operator_names.get(int(operator_id or 0), "有人"),
+                "action": verb,
+                "tone": tone,
+                "issueType": issue_type,
+                "typeLabel": "生产问题" if str(issue_type) == "PROD" else "Bug",
+                "issueId": str(issue_id),
+                "issueNo": issue_no,
+                "title": title,
+                "time": (
+                    create_time.strftime("%Y-%m-%d %H:%M")
+                    if isinstance(create_time, datetime)
+                    else ""
+                ),
+            }
+        )
+    return activities
 
 
 async def _health_thresholds(config: ConfigService) -> HealthThresholds:

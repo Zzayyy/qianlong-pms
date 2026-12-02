@@ -792,6 +792,93 @@ export interface TodoItem {
 
 export const myTodo = () => get<TodoItem[]>('/reports/my-todo')
 
+/* ------------------------------ 工作台 ------------------------------ */
+
+/** 工作台统计：与我相关的项目 / 问题 / 日志 / 会议数量。 */
+export interface WorkbenchStats {
+  projectActive: number
+  projectRunning: number
+  bugOpen: number
+  bugClosed: number
+  prodOpen: number
+  prodClosed: number
+  monthWorklogs: number
+  weekWorklogs: number
+  monthMeetings: number
+  weekMeetings: number
+}
+
+/** 我参与的项目（工作台列表）。 */
+export interface WorkbenchProject {
+  id: string
+  code: string
+  name: string
+  status: string
+  health: string
+  progress: number
+  planEnd: string
+  myRole: string
+  pmName: string
+  /** 项目下未关闭的 Bug 数 */
+  bugOpen: number
+  /** 项目下未关闭的生产问题数 */
+  prodOpen: number
+  /** 计划结束日已过的天数，0 表示未延期 */
+  overdueDays: number
+}
+
+/** 我负责的问题（Bug / 生产问题共用）。 */
+export interface WorkbenchIssue {
+  id: string
+  issueNo: string
+  title: string
+  status: string
+  severity: string
+  priority: string
+  projectName: string
+  updateTime: string
+}
+
+/** 本人待处理日志催办。 */
+export interface WorkbenchReminder {
+  id: string
+  logDate: string
+  content: string
+  remindType: string
+  createTime: string
+}
+
+/** 最新动态：问题建单 / 解决 / 重开 / 指派。 */
+export interface WorkbenchActivity {
+  id: string
+  operatorName: string
+  action: string
+  tone: 'primary' | 'success' | 'warning' | 'danger' | 'info' | 'purple'
+  issueType: string
+  typeLabel: string
+  issueId: string
+  issueNo: string
+  title: string
+  time: string
+}
+
+export interface WorkbenchData {
+  stats: WorkbenchStats
+  projects: WorkbenchProject[]
+  bugs: WorkbenchIssue[]
+  prodIssues: WorkbenchIssue[]
+  reminders: WorkbenchReminder[]
+  reminderTotal: number
+  activities: WorkbenchActivity[]
+}
+
+/** 工作台聚合：统计、我的项目、我负责的问题、催办与相关动态。 */
+export const workbench = () => get<WorkbenchData>('/reports/workbench')
+
+/** 最新动态：`mine` 与我相关，`company` 全公司（需公司看板权限）。 */
+export const workbenchActivities = (scope: 'mine' | 'company') =>
+  get<WorkbenchActivity[]>('/reports/activities', { scope })
+
 /** 公司看板；`days` 仅影响趋势区间（KPI 与表格为实时指标）。 */
 export const companyBoard = (days = 30) =>
   get<Record<string, unknown>>('/reports/company', { days })

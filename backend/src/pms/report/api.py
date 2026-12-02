@@ -161,6 +161,30 @@ async def project(
     return ok(await service.project_dashboard(session, project_id))
 
 
+@router.get("/workbench", summary="工作台")
+async def workbench(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("report:view"))],
+) -> object:
+    """工作台首页：我的项目、我负责的问题、本月日志/会议、催办与相关动态。"""
+    return ok(await service.workbench(session, context))
+
+
+@router.get("/activities", summary="最新动态")
+async def activities(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("report:view"))],
+    scope: Annotated[str, Query(pattern="^(mine|company)$")] = "mine",
+    limit: Annotated[int, Query(ge=1, le=30)] = 12,
+) -> object:
+    """问题操作动态：`mine` 与我相关（默认），`company` 全公司（需公司看板权限）。"""
+    return ok(
+        await service.issue_activities(
+            session, context, company=(scope == "company"), limit=limit
+        )
+    )
+
+
 @router.get("/personal", summary="个人看板")
 async def personal(
     session: Annotated[AsyncSession, Depends(get_session)],

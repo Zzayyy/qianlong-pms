@@ -1,0 +1,1814 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, type Component } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import {
+  ArrowRight,
+  Briefcase,
+  Bug,
+  ClipboardList,
+  FolderKanban,
+  FolderPlus,
+  GitPullRequest,
+  NotebookPen,
+  RefreshCw,
+  ShieldAlert,
+  Users,
+  Zap
+} from 'lucide-vue-next'
+import {
+  myTodo,
+  readAllWorklogReminders,
+  readWorklogReminder,
+  workbench,
+  workbenchActivities,
+  type TodoItem,
+  type WorkbenchActivity,
+  type WorkbenchData,
+  type WorkbenchIssue,
+  type WorkbenchProject,
+  type WorkbenchReminder
+} from '@/api'
+import { useUserStore } from '@/stores/user'
+
+defineOptions({ name: 'HomePage' })
+
+const store = useUserStore()
+const router = useRouter()
+
+/* ------------------------------ 数据 ------------------------------ */
+
+const data = ref<WorkbenchData | null>(null)
+const loading = ref(false)
+const todos = ref<TodoItem[]>([])
+const todoLoading = ref(false)
+const issueTab = ref<'BUG' | 'PROD'>('BUG')
+
+const stats = computed(() => data.value?.stats)
+const projects = computed(() => data.value?.projects ?? [])
+const bugs = computed(() => data.value?.bugs ?? [])
+const prodIssues = computed(() => data.value?.prodIssues ?? [])
+const reminders = computed(() => data.value?.reminders ?? [])
+const reminderTotal = computed(() => data.value?.reminderTotal ?? 0)
+
+/* 最新动态：普通角色默认「与我相关」，有公司看板权限的领导/PMO 默认「全公司」 */
+const activityScope = ref<'mine' | 'company'>(
+  store.has('report:company:view') ? 'company' : 'mine'
+)
+const companyActivities = ref<WorkbenchActivity[]>([])
+const companyLoaded = ref(false)
+const feedLoading = ref(false)
+const canCompanyFeed = computed(() => store.has('report:company:view'))
+const mineActivities = computed(() => data.value?.activities ?? [])
+const activities = computed(() =>
+  (activityScope.value === 'company' ? companyActivities.value : mineActivities.value).slice(0, 8)
+)
+
+const loadCompanyActivities = async () => {
+  if (feedLoading.value) return
+  feedLoading.value = true
+  try {
+    companyActivities.value = (await workbenchActivities('company')) || []
+  } catch {
+    companyActivities.value = []
+  } finally {
+    companyLoaded.value = true
+    feedLoading.value = false
+  }
+}
+
+const switchActivityScope = (scope: 'mine' | 'company') => {
+  if (scope === activityScope.value) return
+  activityScope.value = scope
+  if (scope === 'company' && !companyLoaded.value) {
+    void loadCompanyActivities()
+  }
+}
+
+const loadWorkbench = async () => {
+  if (loading.value) return
+  loading.value = true
+  try {
+    data.value = await workbench()
+  } catch {
+    data.value = null
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 只保留真正需要我确认/审批的事项：「我的任务」没有独立明细页，点进去只是项目列表，不再占位。 */
+const APPROVAL_KEYS = new Set(['log-confirm', 'change-approve'])
+const pendingTodos = computed(() => todos.value.filter((item) => APPROVAL_KEYS.has(item.key)))
+
+const TODO_ICONS: Record<string, Component> = {
+  'log-confirm': Users,
+  'change-approve': GitPullRequest
+}
+const todoIcon = (key: string) => TODO_ICONS[key] ?? Zap
+
+const loadTodos = async () => {
+  if (!store.has('report:view') || todoLoading.value) return
+  todoLoading.value = true
+  try {
+    todos.value = (await myTodo()) || []
+  } catch {
+    todos.value = []
+  } finally {
+    todoLoading.value = false
+  }
+}
+
+onMounted(() => {
+  void loadWorkbench()
+  void loadTodos()
+  // 有公司数据权限的角色（领导/PMO/管理员）默认看全公司动态，避免「与我相关」为空
+  if (activityScope.value === 'company') {
+    void loadCompanyActivities()
+  }
+})
+
+const refresh = () => {
+  void loadWorkbench()
+  void loadTodos()
+  if (activityScope.value === 'company') {
+    void loadCompanyActivities()
+  }
+}
+
+/* ------------------------------ 问候与身份 ------------------------------ */
+
+const greeting = computed(() => {
+  const hour = new Date().getHours()
+  if (hour < 6) return '夜深了'
+  if (hour < 12) return '早上好'
+  if (hour < 14) return '中午好'
+  if (hour < 18) return '下午好'
+  return '晚上好'
+})
+
+const pad = (value: number) => String(value).padStart(2, '0')
+const isoOf = (value: Date) =>
+  `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`
+
+const todayText = computed(() => {
+  const now = new Date()
+  const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
+  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${week}`
+})
+
+const ROLE_LABEL: Record<string, string> = {
+  ADMIN: '系统管理员',
+  EXEC: '公司领导',
+  PRODUCT_DIRECTOR: '产品总监',
+  PMO: 'PMO',
+  DEPT_HEAD: '部门领导',
+  SALES: '销售',
+  PM: '项目经理',
+  DEV: '开发',
+  TEST: '测试',
+  OPS: '运维'
+}
+
+/** 角色展示顺序：先业务岗，再管理岗，避免身兼数职时只看到管理动作。 */
+const ROLE_ORDER = [
+  'TEST',
+  'DEV',
+  'OPS',
+  'SALES',
+  'PRODUCT_DIRECTOR',
+  'PM',
+  'DEPT_HEAD',
+  'PMO',
+  'ADMIN',
+  'EXEC'
+]
+
+const roles = computed(() => {
+  const list = [...(store.profile?.roles ?? [])]
+  return list.sort((a, b) => {
+    const left = ROLE_ORDER.indexOf(a)
+    const right = ROLE_ORDER.indexOf(b)
+    return (left < 0 ? 99 : left) - (right < 0 ? 99 : right)
+  })
+})
+
+const roleText = computed(() => {
+  const labels = roles.value.map((code) => ROLE_LABEL[code] || code)
+  return labels.length ? labels.join(' / ') : '系统用户'
+})
+
+const subText = computed(() =>
+  [store.profile?.deptName, roleText.value].filter(Boolean).join(' · ')
+)
+
+/* ------------------------------ 快捷操作 ------------------------------ */
+
+interface QuickAction {
+  key: string
+  label: string
+  to: string
+  icon: Component
+  permission?: string
+  tone: 'primary' | 'warning' | 'danger' | 'teal' | 'purple'
+}
+
+/** 动作清单：只放「点一下就去做」的入口，写日志已在页头常驻，不重复占位。 */
+const ACTIONS: Record<string, QuickAction> = {
+  'bug-create': {
+    key: 'bug-create',
+    label: '提交 Bug',
+    to: '/bugs/new',
+    icon: Bug,
+    permission: 'issue:view',
+    tone: 'danger'
+  },
+  'prod-issue': {
+    key: 'prod-issue',
+    label: '提报生产问题',
+    to: '/prod-issues/new',
+    icon: ShieldAlert,
+    permission: 'issue:view',
+    tone: 'warning'
+  },
+  'project-create': {
+    key: 'project-create',
+    label: '新建项目',
+    to: '/projects?create=1',
+    icon: FolderPlus,
+    permission: 'project:create',
+    tone: 'primary'
+  },
+  'change-create': {
+    key: 'change-create',
+    label: '发起变更',
+    to: '/changes?create=1',
+    icon: GitPullRequest,
+    permission: 'change:create',
+    tone: 'purple'
+  },
+  customer: {
+    key: 'customer',
+    label: '客户与商机',
+    to: '/crm',
+    icon: Briefcase,
+    permission: 'crm:customer:view',
+    tone: 'primary'
+  },
+  'team-logs': {
+    key: 'team-logs',
+    label: '团队日志',
+    to: '/worklogs?tab=team',
+    icon: Users,
+    permission: 'worklog:view',
+    tone: 'teal'
+  },
+  issues: {
+    key: 'issues',
+    label: 'Bug 列表',
+    to: '/bugs',
+    icon: ClipboardList,
+    permission: 'issue:view',
+    tone: 'danger'
+  },
+  projects: {
+    key: 'projects',
+    label: '项目周期',
+    to: '/projects',
+    icon: FolderKanban,
+    permission: 'project:view',
+    tone: 'primary'
+  }
+}
+
+const ROLE_ACTIONS: Record<string, string[]> = {
+  TEST: ['bug-create', 'prod-issue', 'issues', 'projects'],
+  DEV: ['bug-create', 'projects', 'issues'],
+  OPS: ['prod-issue', 'issues', 'projects'],
+  SALES: ['customer', 'issues', 'projects'],
+  PRODUCT_DIRECTOR: ['customer', 'projects', 'issues'],
+  PM: ['project-create', 'change-create', 'bug-create', 'issues'],
+  DEPT_HEAD: ['team-logs', 'change-create', 'issues', 'projects'],
+  PMO: ['project-create', 'change-create', 'issues', 'projects'],
+  ADMIN: ['project-create', 'change-create', 'issues', 'projects'],
+  EXEC: ['projects', 'issues', 'change-create', 'customer']
+}
+
+const ACTION_FALLBACK = [
+  'bug-create',
+  'project-create',
+  'issues',
+  'projects',
+  'prod-issue',
+  'change-create',
+  'team-logs',
+  'customer'
+]
+
+const quickActions = computed(() => {
+  const keys: string[] = []
+  roles.value.forEach((role) => keys.push(...(ROLE_ACTIONS[role] ?? [])))
+  keys.push(...ACTION_FALLBACK)
+
+  const seen = new Set<string>()
+  const result: QuickAction[] = []
+  for (const key of keys) {
+    if (seen.has(key)) continue
+    seen.add(key)
+    const action = ACTIONS[key]
+    if (!action) continue
+    if (action.permission && !store.has(action.permission)) continue
+    result.push(action)
+    if (result.length >= 4) break
+  }
+  return result
+})
+
+/* ------------------------------ 统计卡片 ------------------------------ */
+
+interface StatCard {
+  key: string
+  label: string
+  value: number
+  sub: string
+  icon: Component
+  tone: 'primary' | 'danger' | 'warning' | 'teal' | 'purple'
+  to: string
+}
+
+const statCards = computed<StatCard[]>(() => {
+  const s = stats.value
+  return [
+    {
+      key: 'projects',
+      label: '我的项目',
+      value: s?.projectActive ?? 0,
+      sub: `进行中 ${s?.projectRunning ?? 0} 个`,
+      icon: FolderKanban,
+      tone: 'primary',
+      to: '/projects?scope=member'
+    },
+    {
+      key: 'bugs',
+      label: '待处理 Bug',
+      value: s?.bugOpen ?? 0,
+      sub: `累计关闭 ${s?.bugClosed ?? 0} 个`,
+      icon: Bug,
+      tone: 'danger',
+      to: '/bugs?scope=MINE_OWNER&status=OPEN'
+    },
+    {
+      key: 'prod',
+      label: '待处理生产问题',
+      value: s?.prodOpen ?? 0,
+      sub: `累计关闭 ${s?.prodClosed ?? 0} 个`,
+      icon: ShieldAlert,
+      tone: 'warning',
+      to: '/prod-issues?scope=MINE_OWNER&status=OPEN'
+    },
+    {
+      key: 'logs',
+      label: '本月日志',
+      value: s?.monthWorklogs ?? 0,
+      sub: `本周 ${s?.weekWorklogs ?? 0} 篇`,
+      icon: NotebookPen,
+      tone: 'teal',
+      to: '/worklogs'
+    },
+    {
+      key: 'meetings',
+      label: '本月会议',
+      value: s?.monthMeetings ?? 0,
+      sub: `本周 ${s?.weekMeetings ?? 0} 次`,
+      icon: Users,
+      tone: 'purple',
+      to: '/worklogs'
+    }
+  ]
+})
+
+/* ------------------------------ 项目 / 问题 ------------------------------ */
+
+const STATUS_META: Record<string, { label: string; tone: string }> = {
+  DRAFT: { label: '草稿', tone: 'info' },
+  APPROVING: { label: '立项审批中', tone: 'warning' },
+  APPROVED: { label: '已立项', tone: 'primary' },
+  IN_PROGRESS: { label: '进行中', tone: 'primary' },
+  SUSPENDED: { label: '已挂起', tone: 'warning' },
+  COMPLETED: { label: '已完成', tone: 'success' },
+  ACCEPTED: { label: '已验收', tone: 'success' },
+  TERMINATED: { label: '已终止', tone: 'danger' },
+  CLOSED: { label: '已关闭', tone: 'info' }
+}
+const statusLabel = (status: string) => STATUS_META[status]?.label ?? status ?? '—'
+const statusTone = (status: string) => STATUS_META[status]?.tone ?? 'info'
+
+const HEALTH_TONE: Record<string, string> = {
+  RED: 'danger',
+  YELLOW: 'warning',
+  GREEN: 'success'
+}
+const healthTone = (health: string) => HEALTH_TONE[health] ?? 'info'
+const clamp = (value: number) => Math.min(Math.max(Number(value) || 0, 0), 100)
+
+const issueRows = computed(() => (issueTab.value === 'BUG' ? bugs.value : prodIssues.value))
+const issueBasePath = computed(() => (issueTab.value === 'BUG' ? '/bugs' : '/prod-issues'))
+const issuePath = (issue: WorkbenchIssue) => `${issueBasePath.value}/${issue.id}`
+
+const issueStatusLabel: Record<string, string> = {
+  OPEN: '待处理',
+  IN_PROGRESS: '处理中',
+  CLOSED: '已关闭'
+}
+const issueStatusTone: Record<string, string> = {
+  OPEN: 'danger',
+  IN_PROGRESS: 'warning',
+  CLOSED: 'success'
+}
+
+/* ------------------------------ 动态与催办 ------------------------------ */
+
+const activityPath = (activity: { issueType: string; issueId: string }) =>
+  `${activity.issueType === 'PROD' ? '/prod-issues' : '/bugs'}/${activity.issueId}`
+
+const shortTime = (value: string) => {
+  if (!value) return ''
+  const [day, clock = ''] = value.split(' ')
+  const now = new Date()
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (day === isoOf(now)) return `今天 ${clock.slice(0, 5)}`
+  if (day === isoOf(yesterday)) return `昨天 ${clock.slice(0, 5)}`
+  const [, month, date] = day.split('-')
+  return `${month}-${date} ${clock.slice(0, 5)}`
+}
+
+const monthDay = (value: string) => {
+  const [, month, date] = String(value || '').split('-')
+  return month && date ? `${Number(month)}月${Number(date)}日` : value
+}
+
+const readOne = async (item: WorkbenchReminder) => {
+  try {
+    await readWorklogReminder(item.id)
+    if (!data.value) return
+    data.value.reminders = data.value.reminders.filter((row) => row.id !== item.id)
+    data.value.reminderTotal = Math.max(0, data.value.reminderTotal - 1)
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  }
+}
+
+const readAll = async () => {
+  try {
+    await readAllWorklogReminders()
+    if (data.value) {
+      data.value.reminders = []
+      data.value.reminderTotal = 0
+    }
+    ElMessage.success('催办已全部标记为已读')
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  }
+}
+
+/* ------------------------------ 跳转 ------------------------------ */
+
+/** 支持 `/projects?create=1` 这类带查询串的站内跳转。 */
+const go = (target: string) => {
+  const [path, search] = target.split('?')
+  if (!search) {
+    router.push(path)
+    return
+  }
+  router.push({ path, query: Object.fromEntries(new URLSearchParams(search)) })
+}
+</script>
+
+<template>
+  <div v-loading="loading" class="pms-page workbench">
+    <!-- 问候区：身份 + 最高频写日志，快捷操作收成一行小按钮，不再占大块版面 -->
+    <section class="pms-card hero">
+      <div class="hero-top">
+        <div class="hero-copy">
+          <h1>{{ greeting }}，{{ store.profile?.realName || '同事' }}</h1>
+          <p>{{ todayText }} · {{ subText }}</p>
+        </div>
+        <div class="hero-ops">
+          <el-button
+            v-if="store.has('worklog:create')"
+            type="primary"
+            :icon="NotebookPen"
+            @click="go('/worklogs?create=1')"
+          >
+            写今日日志
+          </el-button>
+          <el-button :icon="RefreshCw" :loading="loading" @click="refresh">刷新</el-button>
+        </div>
+      </div>
+      <div v-if="quickActions.length" class="hero-actions">
+        <span class="hero-actions-label">快捷操作</span>
+        <button
+          v-for="action in quickActions"
+          :key="action.key"
+          type="button"
+          class="hero-action"
+          :class="`is-${action.tone}`"
+          @click="go(action.to)"
+        >
+          <component :is="action.icon" :size="14" :stroke-width="1.9" />
+          {{ action.label }}
+        </button>
+      </div>
+    </section>
+
+    <!-- 统计卡片：全部来自「与我相关」的聚合接口 -->
+    <section class="stat-board" aria-label="我的统计">
+      <button
+        v-for="card in statCards"
+        :key="card.key"
+        type="button"
+        class="stat"
+        @click="go(card.to)"
+      >
+        <span class="stat-top">
+          <span class="stat-icon" :class="`is-${card.tone}`">
+            <component :is="card.icon" :size="15" :stroke-width="1.85" />
+          </span>
+          {{ card.label }}
+        </span>
+        <span class="stat-value">{{ card.value }}</span>
+        <span class="stat-sub">{{ card.sub }}</span>
+      </button>
+    </section>
+
+    <div class="board">
+      <div class="board-main">
+        <!-- 我正在参与的项目 -->
+        <section class="pms-card">
+          <div class="pms-card-head">
+            <span class="title">
+              <FolderKanban :size="15" :stroke-width="1.9" />
+              我正在参与的项目
+            </span>
+            <button class="head-link" type="button" @click="go('/projects?scope=member')">
+              共 {{ stats?.projectActive ?? 0 }} 个
+              <ArrowRight :size="13" :stroke-width="1.9" />
+            </button>
+          </div>
+
+          <div v-if="projects.length" class="project-list">
+            <button
+              v-for="project in projects"
+              :key="project.id"
+              type="button"
+              class="project-row"
+              @click="go(`/projects/${project.id}`)"
+            >
+              <span
+                class="project-health"
+                :class="`is-${healthTone(project.health)}`"
+                :title="`健康度：${project.health}`"
+              ></span>
+              <span class="project-copy">
+                <span class="project-title">
+                  <b>{{ project.name }}</b>
+                  <span v-if="project.overdueDays" class="delay-chip">
+                    延期 {{ project.overdueDays }} 天
+                  </span>
+                </span>
+                <span class="project-meta">
+                  {{ project.code }} · {{ project.myRole }}
+                  <template v-if="project.pmName"> · PM {{ project.pmName }}</template>
+                  <span class="project-due" :class="{ 'is-over': project.overdueDays }">
+                    · 截止 {{ project.planEnd ? project.planEnd.slice(5) : '—' }}
+                  </span>
+                </span>
+              </span>
+              <span
+                class="project-metric"
+                :class="{ 'is-alert': project.bugOpen > 0 }"
+                :title="`未关闭 Bug ${project.bugOpen} 个`"
+              >
+                <b>{{ project.bugOpen }}</b>
+                <em>Bug</em>
+              </span>
+              <span
+                class="project-metric is-prod"
+                :class="{ 'is-alert': project.prodOpen > 0 }"
+                :title="`未关闭生产问题 ${project.prodOpen} 个`"
+              >
+                <b>{{ project.prodOpen }}</b>
+                <em>生产</em>
+              </span>
+              <span class="project-progress">
+                <span class="project-track">
+                  <i
+                    :class="`is-${healthTone(project.health)}`"
+                    :style="{ width: `${clamp(project.progress)}%` }"
+                  ></i>
+                </span>
+                <b>{{ Math.round(project.progress) }}%</b>
+              </span>
+              <span class="mini-tag" :class="`is-${statusTone(project.status)}`">
+                {{ statusLabel(project.status) }}
+              </span>
+            </button>
+          </div>
+          <p v-else class="card-empty">还没有参与中的项目，去项目周期看看。</p>
+        </section>
+
+        <!-- 我负责的 Bug / 生产问题 -->
+        <section class="pms-card">
+          <div class="pms-card-head">
+            <span class="title">
+              <Bug :size="15" :stroke-width="1.9" />
+              我负责的问题
+            </span>
+            <span class="pms-note">按严重程度排序，只看未关闭</span>
+          </div>
+
+          <div class="issue-toolbar">
+            <div class="seg">
+              <button
+                type="button"
+                :class="{ 'is-active': issueTab === 'BUG' }"
+                @click="issueTab = 'BUG'"
+              >
+                <span class="seg-dot is-bug"></span>
+                Bug <b>{{ stats?.bugOpen ?? 0 }}</b>
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': issueTab === 'PROD' }"
+                @click="issueTab = 'PROD'"
+              >
+                <span class="seg-dot is-prod"></span>
+                生产问题 <b>{{ stats?.prodOpen ?? 0 }}</b>
+              </button>
+            </div>
+            <button class="head-link" type="button" @click="go(`${issueBasePath}?scope=MINE_OWNER`)">
+              查看全部
+              <ArrowRight :size="13" :stroke-width="1.9" />
+            </button>
+          </div>
+
+          <div v-if="issueRows.length" class="issue-list">
+            <button
+              v-for="issue in issueRows"
+              :key="issue.id"
+              type="button"
+              class="issue-row"
+              @click="go(issuePath(issue))"
+            >
+              <span class="sev-dot" :class="`is-${issue.severity.toLowerCase()}`"></span>
+              <span class="issue-copy">
+                <b>{{ issue.issueNo }} · {{ issue.title }}</b>
+                <span>
+                  {{ issue.projectName || '未关联项目' }}
+                  <template v-if="issue.updateTime"> · 更新 {{ shortTime(issue.updateTime) }}</template>
+                </span>
+              </span>
+              <span class="mini-tag" :class="`is-${issueStatusTone[issue.status]}`">
+                {{ issueStatusLabel[issue.status] || issue.status }}
+              </span>
+            </button>
+          </div>
+          <p v-else class="card-empty">
+            当前没有指派给你的未关闭{{ issueTab === 'BUG' ? ' Bug' : '生产问题' }}。
+          </p>
+        </section>
+      </div>
+
+      <aside class="board-side">
+        <!-- 只保留真正需要我确认/审批的事项；没有就不占一张空卡 -->
+        <section v-if="pendingTodos.length" class="pms-card">
+          <div class="pms-card-head">
+            <span class="title">
+              <ClipboardList :size="15" :stroke-width="1.9" />
+              待你确认
+            </span>
+            <span class="pms-note">{{ pendingTodos.length }} 项</span>
+          </div>
+
+          <div class="pending-list">
+            <button
+              v-for="item in pendingTodos"
+              :key="item.key"
+              type="button"
+              class="pending-row"
+              @click="go(item.path)"
+            >
+              <span class="pending-icon" :class="`is-${item.tone}`">
+                <component :is="todoIcon(item.key)" :size="14" :stroke-width="1.8" />
+              </span>
+              <span class="pending-copy">
+                <b>{{ item.label }}</b>
+                <span>{{ item.desc }}</span>
+              </span>
+              <span class="pending-count" :class="`is-${item.tone}`">{{ item.count }}</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 日志催办：待补填的日志独立成卡，没催办时整卡不出现 -->
+        <section v-if="reminderTotal" class="pms-card">
+          <div class="pms-card-head">
+            <span class="title">
+              <NotebookPen :size="15" :stroke-width="1.9" />
+              日志催办
+            </span>
+            <span class="reminder-count">{{ reminderTotal }}</span>
+            <button v-if="reminderTotal > 1" type="button" class="text-btn head-action" @click="readAll">
+              全部已读
+            </button>
+          </div>
+
+          <div
+            v-for="item in reminders.slice(0, 3)"
+            :key="item.id"
+            class="reminder-row"
+            :title="item.content"
+          >
+            <span class="reminder-date">{{ monthDay(item.logDate) }}</span>
+            <span class="reminder-copy">
+              <b>日志待补填</b>
+              <span>{{ item.content }}</span>
+            </span>
+            <button type="button" class="text-btn" @click="readOne(item)">知道了</button>
+          </div>
+          <button type="button" class="reminder-more" @click="go('/worklogs?reminders=1')">
+            去补填
+            <ArrowRight :size="13" :stroke-width="1.9" />
+          </button>
+        </section>
+
+        <!-- 最新动态：默认我参与项目的进展，有公司权限可切全公司 -->
+        <section class="pms-card">
+          <div class="pms-card-head">
+            <span class="title">
+              <Zap :size="15" :stroke-width="1.9" />
+              最新动态
+            </span>
+            <div v-if="canCompanyFeed" class="feed-scope">
+              <button
+                type="button"
+                :class="{ 'is-active': activityScope === 'mine' }"
+                @click="switchActivityScope('mine')"
+              >
+                与我相关
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': activityScope === 'company' }"
+                @click="switchActivityScope('company')"
+              >
+                全公司
+              </button>
+            </div>
+            <span v-else class="pms-note">与我相关</span>
+          </div>
+
+          <div v-loading="feedLoading" class="feed-box">
+            <div v-if="activities.length" class="feed">
+              <button
+                v-for="activity in activities"
+                :key="activity.id"
+                type="button"
+                class="feed-item"
+                @click="go(activityPath(activity))"
+              >
+                <span class="feed-dot" :class="`is-${activity.tone}`"></span>
+                <span class="feed-copy">
+                  <span class="feed-line">
+                    <b>{{ activity.operatorName }}</b>
+                    {{ activity.action }}
+                    <i :class="activity.issueType === 'PROD' ? 'is-prod' : 'is-bug'">
+                      {{ activity.typeLabel }}
+                    </i>
+                    <em>{{ activity.issueNo }}</em>
+                  </span>
+                  <span class="feed-title">{{ activity.title }}</span>
+                </span>
+                <span class="feed-time">{{ shortTime(activity.time) }}</span>
+              </button>
+            </div>
+            <p v-else-if="!feedLoading" class="card-empty">暂无动态。</p>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+  </div>
+</template>
+
+<style scoped>
+/* ------------------------------ 页头 ------------------------------ */
+.hero {
+  padding: 16px 18px 14px;
+  border-color: #dfe7f3;
+  background: linear-gradient(120deg, #f7faff 0%, #ffffff 56%);
+}
+
+.hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.hero-copy {
+  min-width: 0;
+}
+
+.hero-copy h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--pms-text);
+}
+
+.hero-copy p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--pms-text-3);
+}
+
+.hero-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--pms-line);
+}
+
+.hero-actions-label {
+  margin-right: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--pms-text-3);
+}
+
+.hero-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid var(--pms-line);
+  border-radius: 999px;
+  background: var(--pms-surface);
+  color: var(--pms-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.hero-action svg {
+  color: var(--pms-primary);
+}
+
+.hero-action:hover {
+  border-color: var(--pms-brand-line);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  transform: translateY(-1px);
+}
+
+.hero-action.is-danger svg {
+  color: var(--pms-danger);
+}
+
+.hero-action.is-warning svg {
+  color: var(--pms-warn);
+}
+
+.hero-action.is-teal svg {
+  color: var(--pms-ok);
+}
+
+.hero-action.is-purple svg {
+  color: var(--pms-purple-text);
+}
+
+/* ------------------------------ 卡片标题 ------------------------------ */
+/* 标题比全局再大一档，图标收进淡蓝方块，避免小灰字被内容淹没 */
+.pms-card-head {
+  margin-bottom: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--pms-line-soft);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--pms-text);
+}
+
+.pms-card-head .title svg {
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary);
+}
+
+/* ------------------------------ 统计卡片 ------------------------------ */
+.stat-board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 13px 15px 14px;
+  border: 1px solid var(--pms-line);
+  border-radius: var(--pms-radius);
+  background: var(--pms-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.stat:hover {
+  border-color: var(--pms-brand-line);
+  box-shadow: 0 8px 20px -16px rgba(29, 43, 69, 0.5);
+}
+
+.stat-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary);
+}
+
+.stat-icon.is-danger {
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+.stat-icon.is-warning {
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.stat-icon.is-teal {
+  background: var(--pms-ok-weak);
+  color: var(--pms-ok);
+}
+
+.stat-icon.is-purple {
+  background: var(--pms-purple-weak);
+  color: var(--pms-purple-text);
+}
+
+.stat-value {
+  margin-top: 3px;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-sub {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------ 主体两栏 ------------------------------ */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+.board-main,
+.board-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.board .pms-card {
+  margin-bottom: 0;
+}
+
+.head-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pms-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.head-link:hover {
+  color: var(--pms-primary-deep);
+}
+
+.card-empty {
+  margin: 4px 0 2px;
+  padding: 10px 0;
+  font-size: 12.5px;
+  color: var(--pms-text-3);
+}
+
+/* ------------------------------ 项目列表 ------------------------------ */
+.project-list {
+  display: grid;
+  gap: 2px;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.project-row:hover {
+  background: #f4f8ff;
+}
+
+.project-health {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pms-text-3);
+}
+
+.project-health.is-danger {
+  background: var(--pms-red);
+}
+
+.project-health.is-warning {
+  background: var(--pms-orange);
+}
+
+.project-health.is-success {
+  background: var(--pms-teal);
+}
+
+.project-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-title b {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 延期是项目行最需要第一眼看到的信息，用红色胶囊跟在项目名后 */
+.delay-chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.project-meta {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-due {
+  font-variant-numeric: tabular-nums;
+}
+
+.project-due.is-over {
+  color: var(--pms-danger);
+  font-weight: 600;
+}
+
+/* 项目行上的 Bug / 生产问题计数：0 条保持灰色，有数量才着色 */
+.project-metric {
+  flex: none;
+  width: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.project-metric b {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-metric em {
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--pms-text-3);
+}
+
+.project-metric.is-alert b {
+  color: var(--pms-danger);
+}
+
+.project-metric.is-prod.is-alert b {
+  color: var(--pms-warn);
+}
+
+.project-progress {
+  flex: none;
+  width: 130px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-track {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--pms-line-soft);
+}
+
+.project-track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--pms-primary);
+}
+
+.project-track i.is-danger {
+  background: var(--pms-red);
+}
+
+.project-track i.is-warning {
+  background: var(--pms-orange);
+}
+
+.project-track i.is-success {
+  background: var(--pms-teal);
+}
+
+.project-progress b {
+  width: 34px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--pms-text-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-tag {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--pms-line);
+  border-radius: 999px;
+  background: #f7f9fc;
+  color: var(--pms-text-3);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.mini-tag.is-primary {
+  border-color: var(--pms-brand-line);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.mini-tag.is-success {
+  border-color: var(--pms-teal-line);
+  background: var(--pms-ok-weak);
+  color: var(--pms-ok);
+}
+
+.mini-tag.is-warning {
+  border-color: var(--pms-warn-line);
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.mini-tag.is-danger {
+  border-color: var(--pms-danger-line);
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+/* ------------------------------ 问题列表 ------------------------------ */
+.issue-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f2f5fb;
+}
+
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pms-text-3);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.seg button b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 页签前的类型圆点，和动态里的标签同一套颜色 */
+.seg-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.seg-dot.is-bug {
+  background: var(--pms-red);
+}
+
+.seg-dot.is-prod {
+  background: var(--pms-orange);
+}
+
+.seg button.is-active {
+  background: var(--pms-surface);
+  color: var(--pms-text);
+  box-shadow: 0 1px 3px rgba(29, 43, 69, 0.12);
+}
+
+.issue-list {
+  display: grid;
+  gap: 2px;
+}
+
+.issue-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.issue-row:hover {
+  background: #f4f8ff;
+}
+
+.sev-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pms-text-3);
+}
+
+.sev-dot.is-urgent,
+.sev-dot.is-high {
+  background: var(--pms-red);
+}
+
+.sev-dot.is-medium {
+  background: var(--pms-orange);
+}
+
+.issue-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.issue-copy b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-copy span {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------ 待你确认 ------------------------------ */
+.pending-list {
+  display: grid;
+  gap: 2px;
+}
+
+.pending-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.pending-row:hover {
+  background: #f4f8ff;
+}
+
+.pending-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary);
+}
+
+.pending-icon.is-warning {
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.pending-icon.is-danger {
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+.pending-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pending-copy b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.pending-copy span {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-count {
+  flex: none;
+  min-width: 20px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pending-count.is-warning {
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.pending-count.is-danger {
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+/* 催办卡：数量用琥珀色徽标，和日志/警示语义一致 */
+.reminder-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 19px;
+  margin-left: -2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.head-action {
+  margin-left: auto;
+}
+
+.text-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pms-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.text-btn:hover {
+  color: var(--pms-primary-deep);
+  text-decoration: underline;
+}
+
+.reminder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.reminder-date {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reminder-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.reminder-copy b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pms-text-2);
+}
+
+.reminder-copy span {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminder-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pms-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.reminder-more:hover {
+  color: var(--pms-primary-deep);
+}
+
+/* ------------------------------ 最新动态 ------------------------------ */
+/* 动态范围切换：小分段控件，不抢标题的视觉重量 */
+.feed-scope {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 7px;
+  background: #f2f5fb;
+}
+
+.feed-scope button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pms-text-3);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.feed-scope button.is-active {
+  background: var(--pms-surface);
+  color: var(--pms-text);
+  box-shadow: 0 1px 2px rgba(29, 43, 69, 0.12);
+}
+
+.feed-box {
+  min-height: 64px;
+}
+
+.feed {
+  display: grid;
+  gap: 1px;
+}
+
+.feed-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.feed-item:hover {
+  background: #f4f8ff;
+}
+
+.feed-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--pms-text-3);
+}
+
+.feed-dot.is-primary {
+  background: var(--pms-primary);
+}
+
+.feed-dot.is-success {
+  background: var(--pms-teal);
+}
+
+.feed-dot.is-warning {
+  background: var(--pms-orange);
+}
+
+.feed-dot.is-danger {
+  background: var(--pms-red);
+}
+
+.feed-dot.is-purple {
+  background: var(--pms-purple);
+}
+
+.feed-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.feed-line {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--pms-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-line b {
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.feed-line i {
+  margin: 0 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-style: normal;
+}
+
+/* Bug 与生产问题用两种底色区分：红=缺陷，琥珀=线上问题 */
+.feed-line i.is-bug {
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+.feed-line i.is-prod {
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.feed-line em {
+  color: var(--pms-text-3);
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.feed-title {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-time {
+  flex: none;
+  padding-top: 2px;
+  font-size: 10.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------ 响应式 ------------------------------ */
+@media (max-width: 1180px) {
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .board-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+@media (max-width: 1024px) {
+  .stat-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .board-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .hero {
+    padding: 14px 14px 12px;
+  }
+
+  .hero-copy h1 {
+    font-size: 18px;
+  }
+
+  .hero-ops {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .stat-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stat {
+    padding: 12px 13px;
+  }
+
+  .stat-value {
+    font-size: 22px;
+  }
+
+  .project-progress {
+    display: none;
+  }
+
+  .project-metric {
+    width: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-action,
+  .stat,
+  .project-row,
+  .issue-row,
+  .pending-row,
+  .feed-item {
+    transition: none;
+  }
+}
+</style>

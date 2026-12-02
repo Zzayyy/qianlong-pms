@@ -63,7 +63,7 @@ http.interceptors.response.use(
     if (status === 401 || body?.code === 40101) {
       localStorage.removeItem('pms_token')
       if (!location.hash.startsWith('#/login')) {
-        const current = location.hash.replace(/^#/, '') || '/dashboard'
+        const current = location.hash.replace(/^#/, '') || '/home'
         ElMessage.warning(body?.message || '登录已失效，请重新登录')
         location.href = `#/login?redirect=${encodeURIComponent(current)}`
         return Promise.reject(error)
