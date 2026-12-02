@@ -82,6 +82,7 @@ const filters = ref({
   projectId: '',
   changeType: '',
   level: '',
+  status: '',
   emergency: false
 })
 
@@ -167,16 +168,34 @@ const spanDays = (row: any) => {
   return `${Math.round(days) + 1} 天`
 }
 
-/* 状态页签：分组值用逗号传给后端，一屏覆盖完整生命周期 */
-const TABS = [
-  { key: 'ALL', label: '全部', status: '' },
-  { key: 'PENDING', label: '待审批', status: 'SUBMITTED,ASSESSED' },
-  { key: 'RUNNING', label: '执行中', status: 'APPROVED,EXECUTING' },
-  { key: 'DONE', label: '已结束', status: 'VERIFIED,CLOSED' },
-  { key: 'CLOSED', label: '已驳回 / 撤回', status: 'REJECTED,WITHDRAWN' }
-]
+/* 来源页签：默认只留痕不审批，按来源分组比按状态分组更贴近日常使用；
+   审批入口关闭时不再展示「审批变更」页签，历史记录仍混在「全部」里可查。 */
+const TABS = computed(() => {
+  const list = [
+    { key: 'ALL', label: '全部', origin: '' },
+    { key: 'INLINE', label: '编辑留痕', origin: 'INLINE' }
+  ]
+  if (approvalEnabled.value) {
+    list.push({ key: 'APPROVAL', label: '审批变更', origin: 'APPROVAL' })
+  }
+  return list
+})
 const tab = ref('ALL')
-const activeStatus = computed(() => TABS.find((item) => item.key === tab.value)?.status || '')
+const activeOrigin = computed(() => TABS.value.find((item) => item.key === tab.value)?.origin || '')
+
+/** 状态下拉：只在来源为「全部 / 审批变更」时出现，编辑留痕固定是已生效。 */
+const STATUS_OPTIONS = [
+  'DRAFT',
+  'SUBMITTED',
+  'ASSESSED',
+  'APPROVED',
+  'EXECUTING',
+  'VERIFIED',
+  'CLOSED',
+  'REJECTED',
+  'WITHDRAWN',
+  'EFFECTIVE'
+]
 
 /* ------------------------------ 列表 ------------------------------ */
 const loadOptions = async () => {
@@ -186,6 +205,13 @@ const loadOptions = async () => {
     scheduleRoles.value = data.scheduleRoles?.length ? data.scheduleRoles : scheduleRoles.value
     if (data.projectStatuses?.length) projectStatuses.value = data.projectStatuses
     approvalEnabled.value = data.approvalEnabled === true
+    // 审批入口关闭后「审批变更」页签消失，若之前停在该页签上则退回「全部」
+    if (!approvalEnabled.value && tab.value === 'APPROVAL') {
+      tab.value = 'ALL'
+      filters.value.status = ''
+      filters.value.level = ''
+      filters.value.emergency = false
+    }
   } catch {
     /* 选项失败不阻断主流程，保留默认角色 */
   }
@@ -224,7 +250,8 @@ const load = async () => {
       projectId: projectId || undefined,
       keyword: filters.value.keyword.trim() || undefined,
       changeType: filters.value.changeType || undefined,
-      status: activeStatus.value || undefined,
+      origin: activeOrigin.value || undefined,
+      status: filters.value.status || undefined,
       level: filters.value.level || undefined,
       emergency: filters.value.emergency || undefined
     })
@@ -246,11 +273,24 @@ const search = () => {
 const switchTab = (key: string) => {
   if (tab.value === key) return
   tab.value = key
+  // 编辑留痕没有级别 / 状态 / 紧急标记，切过去时把审批专用筛选清掉，避免组合出空列表
+  if (key === 'INLINE') {
+    filters.value.status = ''
+    filters.value.level = ''
+    filters.value.emergency = false
+  }
   search()
 }
 
 const resetFilters = () => {
-  filters.value = { keyword: '', projectId: '', changeType: '', level: '', emergency: false }
+  filters.value = {
+    keyword: '',
+    projectId: '',
+    changeType: '',
+    level: '',
+    status: '',
+    emergency: false
+  }
   tab.value = 'ALL'
   search()
 }
@@ -724,7 +764,7 @@ watch(
           <span class="list-total">
             <template v-if="embedded && projectName">{{ projectName }} · </template>共 {{ total }} 条
           </span>
-          <span v-if="!approvalEnabled" class="list-total">仅记录项目修改（审批变更未启用）</span>
+          <span v-if="!approvalEnabled" class="list-total">审批入口未启用 · 新记录以编辑留痕为主</span>
           <el-button size="small" :loading="loading" @click="load">刷新</el-button>
           <el-button
             v-if="approvalEnabled && canCreate && !embedded"
@@ -774,10 +814,36 @@ watch(
         <el-select v-model="filters.changeType" class="f-type" placeholder="全部类型" clearable>
           <el-option v-for="(label, value) in typeLabels" :key="value" :label="label" :value="value" />
         </el-select>
-        <el-select v-model="filters.level" class="f-level" placeholder="全部级别" clearable>
+        <el-select
+          v-if="approvalEnabled && activeOrigin !== 'INLINE'"
+          v-model="filters.level"
+          class="f-level"
+          placeholder="全部级别"
+          clearable
+        >
           <el-option v-for="(label, value) in levelLabels" :key="value" :label="label" :value="value" />
         </el-select>
-        <el-checkbox v-model="filters.emergency" class="f-emergency">仅紧急</el-checkbox>
+        <el-select
+          v-if="approvalEnabled && activeOrigin !== 'INLINE'"
+          v-model="filters.status"
+          class="f-status"
+          placeholder="全部状态"
+          clearable
+        >
+          <el-option
+            v-for="key in STATUS_OPTIONS"
+            :key="key"
+            :label="statusLabels[key]"
+            :value="key"
+          />
+        </el-select>
+        <el-checkbox
+          v-if="approvalEnabled && activeOrigin !== 'INLINE'"
+          v-model="filters.emergency"
+          class="f-emergency"
+        >
+          仅紧急
+        </el-checkbox>
         <div class="filter-actions">
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
@@ -1425,7 +1491,7 @@ watch(
   margin-left: auto;
 }
 
-/* 状态筛选：药丸胶囊 + 状态色点，刻意区别于顶部导航式页签 */
+/* 来源筛选：药丸胶囊 + 来源色点，编辑留痕（绿）与审批变更（蓝）一眼区分 */
 .chip-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1472,16 +1538,12 @@ watch(
   background: #b9c4d6;
 }
 
-.chip.is-PENDING .chip-dot {
-  background: var(--pms-warn);
-}
-
-.chip.is-RUNNING .chip-dot {
-  background: var(--pms-primary);
-}
-
-.chip.is-DONE .chip-dot {
+.chip.is-INLINE .chip-dot {
   background: var(--pms-ok);
+}
+
+.chip.is-APPROVAL .chip-dot {
+  background: var(--pms-primary);
 }
 
 .list-total {
@@ -1512,6 +1574,10 @@ watch(
 }
 
 .filter-row :deep(.f-level) {
+  flex: 0 0 130px;
+}
+
+.filter-row :deep(.f-status) {
   flex: 0 0 130px;
 }
 
@@ -1847,7 +1913,8 @@ watch(
   .filter-row :deep(.f-keyword),
   .filter-row :deep(.f-project),
   .filter-row :deep(.f-type),
-  .filter-row :deep(.f-level) {
+  .filter-row :deep(.f-level),
+  .filter-row :deep(.f-status) {
     flex: 1 1 100%;
     min-width: 0;
   }

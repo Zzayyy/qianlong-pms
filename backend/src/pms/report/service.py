@@ -63,8 +63,8 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
     `path` 点击跳转、`tone` 语义色（primary / warning / danger）。
     数量为 0 的项不返回，前端据此隐藏。
     """
-    from pms.change.models import ChgApproval
-    from pms.change.state import ApprovalStatus
+    from pms.change.models import ChgApproval, ChgRequest
+    from pms.change.state import ApprovalStatus, ChangeStatus
     from pms.project.state import ProjectStatus, TaskStatus
     from pms.worklog.models import WlReminder
     from pms.worklog.rules import WorklogStatus
@@ -204,36 +204,44 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
                 }
             )
 
-    # ⑥ 待我审批的变更：只算落在「当前待审节点（最小 seq）」上的，避免虚高
+    # ⑥ 待我审批的变更：审批入口未启用时不提示；只算仍在审批中的请求 + 当前待审节点
     if context.has_permission("change:approve"):
-        pending = (
-            await session.execute(
-                select(ChgApproval.request_id, ChgApproval.seq, ChgApproval.approver_id).where(
-                    ChgApproval.deleted == 0,
-                    ChgApproval.status == ApprovalStatus.PENDING,
+        config = ConfigService(session)
+        if await config.get_bool("change.approval.enabled"):
+            pending = (
+                await session.execute(
+                    select(ChgApproval.request_id, ChgApproval.seq, ChgApproval.approver_id)
+                    .join(ChgRequest, ChgRequest.id == ChgApproval.request_id)
+                    .where(
+                        ChgApproval.deleted == 0,
+                        ChgApproval.status == ApprovalStatus.PENDING,
+                        ChgRequest.deleted == 0,
+                        ChgRequest.status.in_(
+                            [ChangeStatus.SUBMITTED, ChangeStatus.ASSESSED]
+                        ),
+                    )
                 )
-            )
-        ).all()
-        current_seq: dict[int, int] = {}
-        for request_id, seq, _approver in pending:
-            key = int(request_id)
-            current_seq[key] = min(current_seq.get(key, seq), seq)
-        mine = {
-            int(request_id)
-            for request_id, seq, approver in pending
-            if approver == me and current_seq[int(request_id)] == seq
-        }
-        if mine:
-            items.append(
-                {
-                    "key": "change-approve",
-                    "label": "待我审批变更",
-                    "desc": "当前节点轮到我处理",
-                    "count": len(mine),
-                    "path": "/changes",
-                    "tone": "danger",
-                }
-            )
+            ).all()
+            current_seq: dict[int, int] = {}
+            for request_id, seq, _approver in pending:
+                key = int(request_id)
+                current_seq[key] = min(current_seq.get(key, seq), seq)
+            mine = {
+                int(request_id)
+                for request_id, seq, approver in pending
+                if approver == me and current_seq[int(request_id)] == seq
+            }
+            if mine:
+                items.append(
+                    {
+                        "key": "change-approve",
+                        "label": "待我审批变更",
+                        "desc": "当前节点轮到我处理",
+                        "count": len(mine),
+                        "path": "/changes",
+                        "tone": "danger",
+                    }
+                )
 
     return items
 
