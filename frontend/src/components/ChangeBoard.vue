@@ -743,7 +743,7 @@ watch(
 </script>
 
 <template>
-  <div v-loading="loading">
+  <div v-loading="loading" :class="{ 'is-embedded': embedded }">
     <div :class="embedded ? 'list-plain' : 'pms-card list-card'">
       <div class="list-head">
         <div class="chip-tabs">
@@ -765,7 +765,9 @@ watch(
             <template v-if="embedded && projectName">{{ projectName }} · </template>共 {{ total }} 条
           </span>
           <span v-if="!approvalEnabled" class="list-total">审批入口未启用 · 新记录以编辑留痕为主</span>
-          <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+          <el-button :size="embedded ? 'small' : 'default'" :loading="loading" @click="load">
+            刷新
+          </el-button>
           <el-button
             v-if="approvalEnabled && canCreate && !embedded"
             type="primary"
@@ -780,6 +782,7 @@ watch(
             type="primary"
             :icon="Plus"
             class="pms-create-btn"
+            size="small"
             @click="goCreateInChanges"
           >
             去变更记录发起
@@ -791,6 +794,7 @@ watch(
         <el-input
           v-model="filters.keyword"
           class="f-keyword"
+          :size="embedded ? 'small' : 'default'"
           placeholder="变更号 / 标题"
           clearable
           @keyup.enter="search"
@@ -811,13 +815,20 @@ watch(
             :value="item.id"
           />
         </el-select>
-        <el-select v-model="filters.changeType" class="f-type" placeholder="全部类型" clearable>
+        <el-select
+          v-model="filters.changeType"
+          class="f-type"
+          :size="embedded ? 'small' : 'default'"
+          placeholder="全部类型"
+          clearable
+        >
           <el-option v-for="(label, value) in typeLabels" :key="value" :label="label" :value="value" />
         </el-select>
         <el-select
           v-if="approvalEnabled && activeOrigin !== 'INLINE'"
           v-model="filters.level"
           class="f-level"
+          :size="embedded ? 'small' : 'default'"
           placeholder="全部级别"
           clearable
         >
@@ -827,6 +838,7 @@ watch(
           v-if="approvalEnabled && activeOrigin !== 'INLINE'"
           v-model="filters.status"
           class="f-status"
+          :size="embedded ? 'small' : 'default'"
           placeholder="全部状态"
           clearable
         >
@@ -845,8 +857,15 @@ watch(
           仅紧急
         </el-checkbox>
         <div class="filter-actions">
-          <el-button type="primary" :loading="loading" @click="search">查询</el-button>
-          <el-button @click="resetFilters">重置</el-button>
+          <el-button
+            type="primary"
+            :size="embedded ? 'small' : 'default'"
+            :loading="loading"
+            @click="search"
+          >
+            查询
+          </el-button>
+          <el-button :size="embedded ? 'small' : 'default'" @click="resetFilters">重置</el-button>
         </div>
       </div>
 
@@ -1544,6 +1563,18 @@ watch(
 
 .chip.is-APPROVAL .chip-dot {
   background: var(--pms-primary);
+}
+
+/* 内嵌项目详情时跟随该页其他页签的小尺寸控件（24px），避免同页高低不一 */
+.is-embedded .chip {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.is-embedded .chip-dot {
+  width: 5px;
+  height: 5px;
 }
 
 .list-total {
