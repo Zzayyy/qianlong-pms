@@ -70,8 +70,8 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
     {
         "eventCode": "PROJECT_SUBMITTED",
         "name": "项目立项待审批",
-        "message": "项目提交立项审批后触发，收件人为审批人与 PMO",
-        "receiverRoles": "PMO,ADMIN",
+        "message": "项目提交立项审批后触发，收件人为项目经理、PMO 与管理员",
+        "receiverRoles": "PROJECT_PM,PMO,ADMIN",
         "subject": "【PMS】立项待审批：{{ project.name }}（{{ project.code }}）",
         "body": (
             "<p>{{ operator.name }} 提交了项目立项申请，请及时审批。</p>"
@@ -97,8 +97,8 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
     {
         "eventCode": "PROJECT_REJECTED",
         "name": "项目立项驳回",
-        "message": "立项被驳回后触发，收件人为项目负责人",
-        "receiverRoles": "PROJECT_PM",
+        "message": "立项被驳回后触发，收件人为项目负责人与成员",
+        "receiverRoles": "PROJECT_PM,PROJECT_MEMBER",
         "subject": "【PMS】立项被驳回：{{ project.name }}",
         "body": (
             "<p>项目 <b>{{ project.name }}</b>（{{ project.code }}）的立项申请被驳回。</p>"
@@ -122,8 +122,8 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
     {
         "eventCode": "CHANGE_SUBMITTED",
         "name": "变更申请提交",
-        "message": "变更提交后触发，收件人为 PMO 与项目负责人",
-        "receiverRoles": "PMO,ADMIN,PROJECT_PM",
+        "message": "变更提交后触发，收件人为发起人、项目经理、PMO 与管理员",
+        "receiverRoles": "CHANGE_SUBMITTER,PROJECT_PM,PMO,ADMIN",
         "subject": "【PMS】变更待处理：{{ change.code }} {{ change.title }}",
         "body": (
             "<p>收到新的变更申请，请评估并生成审批链。</p>"
@@ -185,6 +185,53 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             "<b>所属项目：</b>{{ issue.projectName or '—' }}<br>"
             "<b>所属产品：</b>{{ issue.productName or '—' }}<br>"
             "<b>发现日期：</b>{{ issue.foundDate or '—' }}</p>"
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
+        ),
+    },
+    {
+        "eventCode": "ISSUE_ASSIGNED",
+        "name": "问题转派",
+        "message": "Bug / 生产问题负责人变更后触发，收件人为新负责人",
+        "receiverRoles": "ISSUE_OWNER",
+        "subject": "【PMS】{{ issue.type }}转派：{{ issue.no }} {{ issue.title }}",
+        "body": (
+            "<p>{{ operator.name }} 将{{ issue.type }} "
+            "<b>{{ issue.no }}</b> 转派给 <b>{{ owner.name }}</b>。</p>"
+            "<p><b>标题：</b>{{ issue.title }}<br>"
+            "<b>原负责人：</b>{{ previousOwner or '未指派' }}<br>"
+            "<b>当前负责人：</b>{{ owner.name }}<br>"
+            "<b>严重程度：</b>{{ issue.severity }}<br>"
+            "<b>优先级：</b>{{ issue.priority }}</p>"
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
+        ),
+    },
+    {
+        "eventCode": "ISSUE_STATUS_CHANGED",
+        "name": "问题关闭 / 重开",
+        "message": "Bug / 生产问题关闭或重新打开后触发，收件人为负责人与提报人",
+        "receiverRoles": "ISSUE_OWNER,ISSUE_REPORTER",
+        "subject": "【PMS】{{ issue.type }}状态变更：{{ issue.no }} → {{ status }}",
+        "body": (
+            "<p>{{ issue.type }} <b>{{ issue.no }}</b>（{{ issue.title }}）状态变更为 "
+            "<b>{{ status }}</b>。</p>"
+            "<p><b>原状态：</b>{{ previousStatus }}<br>"
+            "<b>操作人：</b>{{ operator.name }}<br>"
+            "<b>时间：</b>{{ time }}</p>"
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
+        ),
+    },
+    {
+        "eventCode": "ISSUE_ESCALATED",
+        "name": "问题升级",
+        "message": "Bug / 生产问题严重程度或优先级上调为高/紧急后触发，收件人为负责人与项目经理",
+        "receiverRoles": "ISSUE_OWNER,PROJECT_PM",
+        "subject": "【PMS】{{ issue.type }}升级：{{ issue.no }} {{ issue.title }}",
+        "body": (
+            "<p>{{ issue.type }} <b>{{ issue.no }}</b>（{{ issue.title }}）已上调处理等级。</p>"
+            "<p><b>严重程度：</b>{{ previousSeverity }} → {{ issue.severity }}<br>"
+            "<b>优先级：</b>{{ previousPriority }} → {{ issue.priority }}<br>"
+            "<b>操作人：</b>{{ operator.name }}<br>"
+            "<b>时间：</b>{{ time }}</p>"
             '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
         ),
     },

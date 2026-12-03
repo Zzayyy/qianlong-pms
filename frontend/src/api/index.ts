@@ -799,6 +799,12 @@ export const saveMailTemplate = (eventCode: string, data: Record<string, unknown
 export const resetMailTemplate = (eventCode: string) =>
   post<{ eventCode: string }>(`/mail/templates/${eventCode}/reset`)
 
+/** 通知规则开关：只改事件启用状态，不改模板正文。 */
+export const setMailTemplateEnabled = (eventCode: string, enabled: boolean) =>
+  put<{ eventCode: string; enabled: boolean }>(`/mail/templates/${eventCode}/enabled`, {
+    enabled
+  })
+
 export const mailLogs = (params: Record<string, unknown>) =>
   get<Page<MailLog>>('/mail/logs', params)
 

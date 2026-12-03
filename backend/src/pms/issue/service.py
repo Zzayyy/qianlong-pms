@@ -9,14 +9,38 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import BizRuleError, DataForbiddenError, NotFoundError
+from pms.common.logging import get_logger
 from pms.core.context import AuthContext
 from pms.issue.models import IssIssue, IssLog
 from pms.issue.state import ISSUE_STATUSES, ISSUE_TYPES, IssueStatus
+from pms.notice import mail as mail_service
 from pms.notice import service as notice_service
 from pms.project.models import PrjProject
 
+logger = get_logger(__name__)
+
 #: 编号前缀：Bug 用 BUG，生产问题用 PRD
 _NO_PREFIX: Final[dict[str, str]] = {"BUG": "BUG", "PROD": "PRD"}
+
+_ISSUE_TYPE_TEXT: Final[dict[str, str]] = {"BUG": "Bug", "PROD": "生产问题"}
+_STATUS_TEXT: Final[dict[str, str]] = {
+    "OPEN": "待处理",
+    "IN_PROGRESS": "处理中",
+    "CLOSED": "已关闭",
+}
+_SEVERITY_TEXT: Final[dict[str, str]] = {
+    "LOW": "低",
+    "MEDIUM": "中",
+    "HIGH": "高",
+    "URGENT": "紧急",
+}
+_PRIORITY_TEXT: Final[dict[str, str]] = {"LOW": "低", "MEDIUM": "中", "HIGH": "高"}
+_LEVEL_RANK: Final[dict[str, int]] = {
+    "LOW": 1,
+    "MEDIUM": 2,
+    "HIGH": 3,
+    "URGENT": 4,
+}
 
 #: 项目终态：已关闭 / 已终止。此时问题归属应转到产品
 _CLOSED_PROJECT_STATUSES: Final[frozenset[str]] = frozenset({"CLOSED", "TERMINATED"})
@@ -136,6 +160,62 @@ async def _notify_assignment(
         biz_id=int(issue.id),
         operator_id=operator_id,
     )
+
+
+def _issue_link(issue: IssIssue) -> str:
+    """问题在系统内的详情路由。"""
+    prefix = "prod-issues" if issue.issue_type == "PROD" else "bugs"
+    return f"/{prefix}/{issue.id}"
+
+
+async def _notify_issue_email(
+    session: AsyncSession,
+    event_code: str,
+    issue: IssIssue,
+    operator_id: int,
+    user_ids: set[int],
+    extra: dict[str, object] | None = None,
+) -> None:
+    """问题邮件通知（仅入队，失败不影响业务事务）。"""
+    if not user_ids:
+        return
+    try:
+        project = (
+            await session.get(PrjProject, int(issue.project_id or 0))
+            if issue.project_id
+            else None
+        )
+        await mail_service.notify_event(
+            session,
+            event_code,
+            biz_type="ISSUE",
+            biz_id=int(issue.id),
+            operator_id=operator_id,
+            user_ids=user_ids,
+            context={
+                "issue": {
+                    "no": issue.issue_no,
+                    "title": issue.title,
+                    "type": _ISSUE_TYPE_TEXT.get(issue.issue_type, issue.issue_type),
+                    "severity": _SEVERITY_TEXT.get(issue.severity, issue.severity),
+                    "priority": _PRIORITY_TEXT.get(issue.priority, issue.priority),
+                    "projectName": project.project_name if project is not None else "",
+                },
+                "operator": {"name": await mail_service.user_name(session, operator_id)},
+                "time": date.today().isoformat(),
+                "link": _issue_link(issue),
+                **(extra or {}),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 邮件失败不影响问题编辑
+        logger.exception("问题邮件通知入队失败：%s %s", event_code, issue.id)
+
+
+def _is_escalated(before: object, after: object) -> bool:
+    """等级是否从较低值上调到高 / 紧急。"""
+    before_rank = _LEVEL_RANK.get(str(before or "").upper(), 0)
+    after_rank = _LEVEL_RANK.get(str(after or "").upper(), 0)
+    return after_rank >= _LEVEL_RANK["HIGH"] and after_rank > before_rank
 
 
 async def create_issue(
@@ -274,6 +354,8 @@ async def update_issue(
     """
     issue = await get_issue(session, issue_id)
     _ensure_can_edit(issue, context, can_manage)
+    previous_severity = str(issue.severity or "").upper()
+    previous_priority = str(issue.priority or "").upper()
     if not _is_reporter_or_manager(issue, context, can_manage):
         _ensure_no_report_fields_changed(
             issue,
@@ -315,10 +397,12 @@ async def update_issue(
         changes.append(("priority", issue.priority, priority.upper()))
         issue.priority = priority.upper()
     previous_owner = int(issue.owner_id or 0)
+    previous_owner_name = ""
+    new_owner_name = ""
     if owner_id is not None and owner_id != previous_owner:
-        old_name = await _display_name(session, int(issue.owner_id or 0))
-        new_name = await _display_name(session, owner_id)
-        changes.append(("ownerId", old_name, new_name))
+        previous_owner_name = await _display_name(session, previous_owner)
+        new_owner_name = await _display_name(session, owner_id)
+        changes.append(("ownerId", previous_owner_name, new_owner_name))
         issue.owner_id = owner_id
     if found_date is not None:
         # 列值可能已从库里取成 date 对象，入参是字符串，统一按 ISO 文本比较
@@ -345,6 +429,39 @@ async def update_issue(
     await session.flush()
     if owner_id is not None and owner_id != previous_owner:
         await _notify_assignment(session, issue, owner_id, context.user_id)
+        await _notify_issue_email(
+            session,
+            "ISSUE_ASSIGNED",
+            issue,
+            context.user_id,
+            {int(owner_id)},
+            {
+                "owner": {"name": new_owner_name},
+                "previousOwner": previous_owner_name,
+            },
+        )
+    if _is_escalated(previous_severity, issue.severity) or _is_escalated(
+        previous_priority, issue.priority
+    ):
+        recipients = {int(issue.owner_id or 0)}
+        project = (
+            await session.get(PrjProject, int(issue.project_id or 0))
+            if issue.project_id
+            else None
+        )
+        if project is not None and project.pm_id:
+            recipients.add(int(project.pm_id))
+        await _notify_issue_email(
+            session,
+            "ISSUE_ESCALATED",
+            issue,
+            context.user_id,
+            recipients,
+            {
+                "previousSeverity": _SEVERITY_TEXT.get(previous_severity, previous_severity),
+                "previousPriority": _PRIORITY_TEXT.get(previous_priority, previous_priority),
+            },
+        )
     return issue
 
 
@@ -369,6 +486,20 @@ async def change_status(
     if value != old_status:
         _add_log(session, issue.id, context.user_id, "STATUS", "status", old_status, value)
     await session.flush()
+    if value != old_status and (
+        value == IssueStatus.CLOSED or old_status == IssueStatus.CLOSED
+    ):
+        await _notify_issue_email(
+            session,
+            "ISSUE_STATUS_CHANGED",
+            issue,
+            context.user_id,
+            {int(issue.owner_id or 0), int(issue.reporter_id or 0)},
+            {
+                "status": _STATUS_TEXT.get(value, value),
+                "previousStatus": _STATUS_TEXT.get(old_status, old_status),
+            },
+        )
     return issue
 
 

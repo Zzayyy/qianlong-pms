@@ -91,6 +91,12 @@ class TemplateIn(BaseModel):
     enabled: bool = True
 
 
+class TemplateEnabledIn(BaseModel):
+    """通知规则开关入参。"""
+
+    enabled: bool = True
+
+
 @router.get("/config", summary="邮件发件配置")
 async def get_config(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -392,7 +398,15 @@ async def list_templates(
                     row.receiver_roles if row else event["receiverRoles"]
                 ),
                 "enabled": bool(row.enabled) if row else True,
-                "customized": row is not None,
+                # 只改开关不算自定义内容，避免规则页操作后模板被标成「自定义」
+                "customized": bool(
+                    row
+                    and (
+                        row.subject != event["subject"]
+                        or row.body != event["body"]
+                        or row.receiver_roles != event["receiverRoles"]
+                    )
+                ),
             }
         )
     return ok(items)
@@ -429,6 +443,40 @@ async def save_template(
     row.update_by = context.user_id
     await session.commit()
     return ok({"eventCode": event_code})
+
+
+@router.put("/templates/{event_code}/enabled", summary="启停通知规则")
+async def set_template_enabled(
+    event_code: str,
+    body: TemplateEnabledIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions(_TAG))],
+) -> object:
+    """只切换自动通知开关；模板正文与收件人保持不变。"""
+    if event_code not in mail.DEFAULT_TEMPLATES:
+        raise NotFoundError("事件不存在")
+    result = await session.execute(
+        select(SysMailTemplate).where(
+            SysMailTemplate.deleted == 0, SysMailTemplate.event_code == event_code
+        )
+    )
+    row = result.scalars().first()
+    default = mail.DEFAULT_TEMPLATES[event_code]
+    if row is None:
+        row = SysMailTemplate(
+            event_code=event_code,
+            name=default["name"],
+            subject=default["subject"],
+            body=default["body"],
+            receiver_roles=default["receiverRoles"],
+            builtin=1,
+            create_by=context.user_id,
+        )
+        session.add(row)
+    row.enabled = 1 if body.enabled else 0
+    row.update_by = context.user_id
+    await session.commit()
+    return ok({"eventCode": event_code, "enabled": bool(row.enabled)})
 
 
 @router.post("/templates/{event_code}/reset", summary="恢复默认模板")

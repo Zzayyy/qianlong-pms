@@ -17,6 +17,7 @@ import {
   saveMailConfig,
   saveMailTemplate,
   sendMail,
+  setMailTemplateEnabled,
   type MailDeptOption,
   type MailEstimate,
   type MailLog,
@@ -833,14 +834,44 @@ const filteredTemplates = computed(() => {
   })
 })
 
+/** 自动通知里的业务收件人编码（不是系统角色）。 */
+const MAIL_RECIPIENT_LABELS: Record<string, string> = {
+  PROJECT_PM: '项目负责人',
+  PROJECT_MEMBER: '项目成员',
+  CHANGE_SUBMITTER: '变更发起人',
+  ISSUE_OWNER: '问题负责人',
+  ISSUE_REPORTER: '问题提报人',
+  TASK_OWNER: '任务负责人'
+}
+
 /** 收件角色编码转中文，避免模板列表出现裸编码。 */
 const receiverRoleNames = (roles: string) =>
   (roles || '')
     .split(',')
     .map((code) => code.trim())
     .filter(Boolean)
-    .map((code) => roleName(code))
+    .map((code) => MAIL_RECIPIENT_LABELS[code] || roleName(code))
     .join('、') || '—'
+
+/** 通知规则：任务指派尚未接入自动触发，暂不展示。 */
+const ruleTemplates = computed(() =>
+  templates.value.filter((item) => item.eventCode !== 'TASK_ASSIGNED')
+)
+const ruleSaving = ref('')
+
+const toggleRule = async (row: any, enabled: boolean) => {
+  if (!canManage.value || ruleSaving.value) return
+  ruleSaving.value = row.eventCode
+  try {
+    await setMailTemplateEnabled(row.eventCode, enabled)
+    row.enabled = enabled
+    ElMessage.success(`${row.name}通知已${enabled ? '开启' : '关闭'}`)
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    ruleSaving.value = ''
+  }
+}
 
 /* 写邮件时选择模板 */
 const templatePickVisible = ref(false)
@@ -1287,6 +1318,47 @@ onBeforeUnmount(() => {
               </div>
             </aside>
             </div>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="通知规则" name="rules">
+          <div v-loading="templateLoading" class="tab-body">
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              title="这里只控制自动邮件通知，不影响站内消息"
+              description="关闭某个事件后，不再产生对应自动邮件；开关与「通知模板」的启用状态一致。邮件通道未配置时仍无法实际投递。"
+              style="margin-bottom: 12px"
+            />
+            <el-table :data="ruleTemplates" size="small">
+              <el-table-column label="通知事件" min-width="260">
+                <template #default="{ row }">
+                  <div class="tpl-name">{{ row.name }}</div>
+                  <div class="sub-text">{{ row.message }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="收件人" min-width="220" show-overflow-tooltip>
+                <template #default="{ row }">{{ receiverRoleNames(row.receiverRoles) }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-switch
+                    :model-value="row.enabled"
+                    :disabled="!canManage || Boolean(ruleSaving)"
+                    :loading="ruleSaving === row.eventCode"
+                    @change="(value) => toggleRule(row, Boolean(value))"
+                  />
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="100">
+                <template #default="{ row }">
+                  <el-button link type="primary" :disabled="!canManage" @click="openTemplate(row)">
+                    编辑模板
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
           </div>
         </el-tab-pane>
 
