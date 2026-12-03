@@ -65,6 +65,10 @@ _MEMBER_ROLE_ALIASES: Final[dict[str, str]] = {
 
 #: 项目内可见全部团队日志的组内角色（负责人 / 总监）
 _TEAM_MANAGER_ROLES: Final[frozenset[str]] = frozenset({"PM", "DIRECTOR"})
+#: 可查看公司会议日志的管理角色（作者本人始终可见）
+_MEETING_MANAGER_ROLES: Final[frozenset[str]] = frozenset(
+    {"EXEC", "PMO", "DEPT_HEAD", "ADMIN"}
+)
 #: 团队日志互看角色组：同一项目内，开发与测试视为同一角色组
 _TEAM_ROLE_GROUPS: Final[tuple[frozenset[str], ...]] = (
     frozenset({"DEV", "TEST"}),
@@ -1277,14 +1281,15 @@ async def _meeting_visible(
 
     - 本人始终可见；
     - 参数 `worklog.meeting.visible` 关闭时仅本人可见；
-    - 开启时：直属上级、同部门成员可见；公司会议全员只读可见。
+    - 开启时：部门会议对直属上级、同部门成员可见；
+      公司会议仅公司领导、PMO、部门领导与系统管理员可见。
     """
     if worklog.user_id == context.user_id:
         return True
     if not await ConfigService(session).get_bool("worklog.meeting.visible"):
         return False
     if str(worklog.log_type or "").upper() == "MEETING_COMPANY":
-        return True
+        return bool(context.roles & _MEETING_MANAGER_ROLES)
     if await _is_subordinate(session, context, worklog.user_id):
         return True
     return context.can_see_dept(worklog.dept_id)

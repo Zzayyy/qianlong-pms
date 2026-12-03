@@ -938,7 +938,7 @@ const railRows = computed<RailRow[]>(() => {
     !keyword || values.join(' ').toLowerCase().includes(keyword)
   const rows: RailRow[] = []
   if (match('会议', 'meeting')) {
-    rows.push({ key: 'MEETING', kind: 'MEETING', title: '会议', sub: '公司 / 部门会议' })
+    rows.push({ key: 'MEETING', kind: 'MEETING', title: '会议', sub: '部门会议 / 公司会议' })
   }
   // 只列在办对象：进行中的项目（已完成 / 已验收 / 已终止的项目留给项目页与历史台账）
   options.value.projects
@@ -1158,7 +1158,7 @@ const selectMeeting = () => {
     clearSelection()
     return
   }
-  form.logType = 'MEETING'
+  form.logType = 'MEETING_DEPT'
   form.items.splice(0, form.items.length)
   // 会议不写明日计划，切过去时清掉之前项目日志的残留
   form.plan = ''
@@ -1194,7 +1194,7 @@ const LOG_TYPE_LABELS: Record<string, string> = {
   PERSONAL: '个人',
   STUDY: '学习',
   OUTING: '外出',
-  MEETING: '会议',
+  MEETING: '部门会议',
   MEETING_COMPANY: '公司会议',
   MEETING_DEPT: '部门会议',
   MEETING_PROJECT: '项目会议'
@@ -1206,6 +1206,9 @@ const isProjectType = (value: string | undefined) => !value || value === 'PROJEC
 /** 会议类日志：不绑项目、不写明日计划，但可以标记风险。 */
 const isMeetingType = (value: string | undefined) =>
   String(value || '').toUpperCase().startsWith('MEETING')
+/** 历史通用会议与项目会议统一归到部门会议；公司会议保留原分类。 */
+const normalizeMeetingType = (value: string | undefined) =>
+  String(value || '').toUpperCase() === 'MEETING_COMPANY' ? 'MEETING_COMPANY' : 'MEETING_DEPT'
 
 const editorRef = ref<HTMLElement>()
 const formMode = ref<'create' | 'edit'>('create')
@@ -1300,7 +1303,9 @@ const openEdit = async (row: any) => {
         : []
     Object.assign(form, {
       id: worklog.id,
-      logType: worklog.logType || 'PROJECT',
+      logType: isMeetingType(worklog.logType)
+        ? normalizeMeetingType(worklog.logType)
+        : worklog.logType || 'PROJECT',
       logDate: worklog.logDate,
       items: rawItems
         .map((item: any) => ({
@@ -2011,7 +2016,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 @change="loadDaySummary"
               />
             </div>
-            <!-- 日期 + 工时 + 风险：对象已在左栏「我的工作」选定，这里不再重复选 -->
+            <!-- 日期 + 工时 + 会议类型 + 风险：对象已在左栏「我的工作」选定，这里不再重复选 -->
             <div v-if="form.items.length || !isProjectType(form.logType)" class="field meta-hours">
               <label>工时 <em>*</em></label>
               <el-input-number
@@ -2030,6 +2035,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 :max="Number(options.maxHours || 24)"
                 controls-position="right"
               />
+            </div>
+            <div v-if="isMeetingType(form.logType)" class="field meta-meeting">
+              <label>会议类型 <em>*</em></label>
+              <el-radio-group v-model="form.logType" size="small">
+                <el-radio-button value="MEETING_DEPT">部门会议</el-radio-button>
+                <el-radio-button value="MEETING_COMPANY">公司会议</el-radio-button>
+              </el-radio-group>
             </div>
             <div v-if="isProjectType(form.logType) || isMeetingType(form.logType)" class="field meta-risk">
               <label>风险</label>
@@ -2162,7 +2174,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </template>
             <template v-else-if="tab === 'meeting'">
               <el-tooltip
-                content="本人、直属上级、同部门成员可查看；公司会议全员可查看；仅展示已生效日志"
+                content="部门会议：本人、直属上级、同部门成员可查看；公司会议：仅本人与公司领导、PMO、部门领导、系统管理员可查看；仅展示已生效日志"
                 placement="top"
               >
                 <span style="border-bottom: 1px dashed currentColor; cursor: help">会议可见范围</span>
@@ -3358,6 +3370,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   flex: none;
 }
 
+.log-meta .meta-meeting {
+  flex: none;
+}
+
+.log-meta .meta-meeting :deep(.el-radio-button__inner) {
+  padding: 8px 12px;
+}
+
 /* 会议等非项目日志没有明细，工时在顶部单独填 */
 .log-meta .meta-hours {
   flex: none;
@@ -4376,8 +4396,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .metrics {
   display: grid;
-  /* 关联列给更宽的空间，问题标题较长时换行显示而不是省略 */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.7fr) minmax(0, 1fr);
+  /* 四格等宽：关联标题较长时在卡片内换行，不靠单列加宽来塞内容 */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin: 16px 0 14px;
 }
