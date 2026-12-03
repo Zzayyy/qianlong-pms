@@ -29,6 +29,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  UserRound,
   Users,
   X
 } from 'lucide-vue-next'
@@ -39,6 +40,7 @@ import {
   noticeUnreadCount,
   readAllNotices,
   readNotice,
+  updateMyProfile,
   type NoticeItem
 } from '@/api'
 import { firstAccessiblePath } from '@/router'
@@ -407,6 +409,35 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onCtxKeydown)
 })
 
+const profileVisible = ref(false)
+const profileSaving = ref(false)
+const profileForm = reactive({ mobile: '', email: '' })
+
+const openProfile = () => {
+  profileForm.mobile = store.profile?.mobile || ''
+  profileForm.email = store.profile?.email || ''
+  profileVisible.value = true
+}
+
+const saveProfile = async () => {
+  const email = profileForm.email.trim()
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    ElMessage.warning('邮箱格式不正确')
+    return
+  }
+  profileSaving.value = true
+  try {
+    await updateMyProfile({ mobile: profileForm.mobile.trim(), email })
+    await store.loadProfile()
+    profileVisible.value = false
+    ElMessage.success('个人信息已保存')
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    profileSaving.value = false
+  }
+}
+
 const pwdVisible = ref(false)
 const pwdSaving = ref(false)
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
@@ -448,6 +479,10 @@ const savePassword = async () => {
 }
 
 const onUserCommand = async (command: string) => {
+  if (command === 'profile') {
+    openProfile()
+    return
+  }
   if (command === 'password') {
     openPassword()
     return
@@ -728,16 +763,20 @@ const markAllNotices = async () => {
                   <span class="pu-text">
                     <span class="pu-name">{{ realName }}</span>
                     <span class="pu-sub">{{ userSubtitle }}</span>
-                    </span>
-                    </div>
-                    <el-dropdown-item command="password">
-                    <KeyRound :size="15" :stroke-width="1.75" class="dd-icon" />
-                    <span>修改密码</span>
-                    </el-dropdown-item>
-                    <el-dropdown-item divided command="logout">
-                    <LogOut :size="15" :stroke-width="1.75" class="dd-icon" />
-                    <span>退出登录</span>
-                    </el-dropdown-item>
+                  </span>
+                </div>
+                <el-dropdown-item command="profile">
+                  <UserRound :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>个人信息</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="password">
+                  <KeyRound :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>修改密码</span>
+                </el-dropdown-item>
+                <el-dropdown-item divided command="logout">
+                  <LogOut :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>退出登录</span>
+                </el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -836,6 +875,48 @@ const markAllNotices = async () => {
         </RouterView>
       </main>
     </div>
+
+    <el-dialog v-model="profileVisible" title="个人信息" width="90%" style="max-width: 480px">
+      <div class="profile-head">
+        <span class="profile-avatar">{{ initial }}</span>
+        <span class="profile-title">
+          <b>{{ realName }}</b>
+          <span>{{ userSubtitle }}</span>
+        </span>
+      </div>
+
+      <el-descriptions class="profile-readonly" :column="1" size="small" border>
+        <el-descriptions-item label="姓名">{{ store.profile?.realName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="账号">{{ store.profile?.username || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="部门">{{ store.profile?.deptName || '—' }}</el-descriptions-item>
+      </el-descriptions>
+
+      <el-form class="profile-form" label-position="top" @submit.prevent="saveProfile">
+        <el-form-item label="手机号">
+          <el-input
+            v-model="profileForm.mobile"
+            maxlength="32"
+            clearable
+            placeholder="选填，用于工作联系"
+          />
+        </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input
+            v-model="profileForm.email"
+            maxlength="128"
+            clearable
+            placeholder="用于接收系统通知邮件"
+            @keyup.enter="saveProfile"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="profile-tip">邮箱保存后立即生效，并用于接收系统通知和「我的邮件」。</p>
+
+      <template #footer>
+        <el-button @click="profileVisible = false">取消</el-button>
+        <el-button type="primary" :loading="profileSaving" @click="saveProfile">保存</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="pwdVisible" title="修改密码" width="90%" style="max-width: 420px">
       <el-form label-position="top" @submit.prevent="savePassword">
@@ -1617,6 +1698,63 @@ const markAllNotices = async () => {
 }
 
 /* ---------------- 抽屉导航 ---------------- */
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 10px;
+  background: var(--pms-bg-soft);
+}
+
+.profile-avatar {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--pms-primary);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.profile-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.profile-title b {
+  font-size: 15px;
+  color: var(--pms-text);
+}
+
+.profile-title span {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-readonly {
+  margin-top: 14px;
+}
+
+.profile-form {
+  margin-top: 14px;
+}
+
+.profile-tip {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pms-text-3);
+}
+
 .pwd-tip {
   margin: 2px 0 0;
   font-size: 12px;

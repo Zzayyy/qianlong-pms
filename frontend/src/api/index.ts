@@ -36,6 +36,10 @@ export const logout = () => post<null>('/auth/logout', { token: localStorage.get
 
 export const profile = () => get<Profile>('/auth/profile')
 
+/** 本人维护手机号 / 邮箱；邮箱用于接收系统通知，保存后立即生效。 */
+export const updateMyProfile = (data: { mobile: string; email: string }) =>
+  put<{ id: string; mobile: string; email: string }>('/auth/profile', data)
+
 /** 本人修改密码：成功后所有已签发令牌失效，需要重新登录。 */
 export const changePassword = (oldPassword: string, newPassword: string) =>
   put<null>('/auth/password', { oldPassword, newPassword })

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.audit.service import record_login
-from pms.common.exceptions import BizRuleError, ForbiddenError
+from pms.common.exceptions import BizRuleError, ForbiddenError, ParamError
 from pms.common.net import client_ip
 from pms.common.response import ok, paged
 from pms.core.context import AuthContext
@@ -254,6 +255,37 @@ async def profile(
             "mustChangePassword": bool(user.must_change_password) if user is not None else False,
         }
     )
+
+
+class MyProfileIn(BaseModel):
+    """本人维护联系方式入参。"""
+
+    mobile: str = Field(default="", max_length=32)
+    email: str = Field(default="", max_length=128)
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@router.put("/auth/profile", summary="修改本人联系方式")
+async def update_profile(
+    body: MyProfileIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions())],
+) -> object:
+    """本人修改手机号与邮箱；邮箱将用于接收系统通知。"""
+    email = body.email.strip()
+    if email and not _EMAIL_RE.match(email):
+        raise ParamError("邮箱格式不正确")
+    user = await service.update_user(
+        session,
+        context.user_id,
+        mobile=body.mobile.strip(),
+        email=email,
+        operator_id=context.user_id,
+    )
+    await session.commit()
+    return ok({"id": user.id, "mobile": user.mobile, "email": user.email})
 
 
 class PasswordChangeIn(BaseModel):
