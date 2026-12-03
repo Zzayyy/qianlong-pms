@@ -65,6 +65,10 @@ _MEMBER_ROLE_ALIASES: Final[dict[str, str]] = {
 
 #: 项目内可见全部团队日志的组内角色（负责人 / 总监）
 _TEAM_MANAGER_ROLES: Final[frozenset[str]] = frozenset({"PM", "DIRECTOR"})
+#: 团队日志互看角色组：同一项目内，开发与测试视为同一角色组
+_TEAM_ROLE_GROUPS: Final[tuple[frozenset[str], ...]] = (
+    frozenset({"DEV", "TEST"}),
+)
 _STATUS_EDITABLE: Final[frozenset[str]] = frozenset(
     {
         WorklogStatus.DRAFT,
@@ -1292,11 +1296,11 @@ async def _same_project_role(
     project_ids: set[int],
     author_id: int,
 ) -> bool:
-    """作者与查看者在同一项目里是否有相同的组内角色。
+    """作者与查看者在同一项目里是否有可互看的组内角色。
 
     组内角色取 `t_prj_member.role_in_project`（开发 / 测试 / 实施 / 运维 / 设计 / 销售 / 成员）。
-    查看者是组内 PM / 总监时放行全部；作者或查看者不在项目组内时视为无共同角色，
-    避免靠"补个成员身份"绕过隔离。
+    开发与测试视为同一互看组；查看者是组内 PM / 总监时放行全部；
+    作者或查看者不在项目组内时视为无共同角色，避免靠"补个成员身份"绕过隔离。
     """
     if not project_ids:
         return False
@@ -1311,22 +1315,40 @@ async def _same_project_role(
     ).all()
     roles: dict[int, dict[int, set[str]]] = {}
     for project_id, user_id, role in rows:
-        roles.setdefault(int(project_id), {}).setdefault(int(user_id), set()).add(
-            _normalize_member_role(role)
+        roles.setdefault(int(project_id), {}).setdefault(int(user_id), set()).update(
+            _member_role_set(role)
         )
     viewer_roles = {role for members in roles.values() for role in members.get(context.user_id, set())}
     if viewer_roles & _TEAM_MANAGER_ROLES:
         return True
     for members in roles.values():
-        if members.get(author_id, set()) & members.get(context.user_id, set()):
+        author_roles = _expand_team_roles(members.get(author_id, set()))
+        viewer_project_roles = _expand_team_roles(members.get(context.user_id, set()))
+        if author_roles & viewer_project_roles:
             return True
     return False
+
+
+def _expand_team_roles(roles: set[str]) -> set[str]:
+    """展开互看角色组：开发能看到测试，测试也能看到开发。"""
+    expanded = set(roles)
+    for group in _TEAM_ROLE_GROUPS:
+        if roles & group:
+            expanded |= group
+    return expanded
+
+
+def _member_role_set(value: object) -> set[str]:
+    """组内角色集合：兼容多角色用逗号拼接（如 `DEV,TEST`）。"""
+    return {
+        _normalize_member_role(item) for item in str(value or "").split(",") if item.strip()
+    }
 
 
 def _normalize_member_role(value: object) -> str:
     """组内角色归一化：历史数据里有中文值（如「成员」），统一映射回编码。"""
     text = str(value or "").strip()
-    return _MEMBER_ROLE_ALIASES.get(text, text)
+    return _MEMBER_ROLE_ALIASES.get(text, text.upper())
 
 
 async def stats(

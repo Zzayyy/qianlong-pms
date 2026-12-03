@@ -29,7 +29,7 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     "worklog.dept.visible": "false",
     # 会议日志独立可见性：本人 / 直属上级 / 同部门 + 公司会议全员只读
     "worklog.meeting.visible": "true",
-    # 团队日志按组内角色隔离：普通成员只看同角色，负责人/领导看全部
+    # 团队日志按组内角色隔离：开发与测试互相可见，其余普通成员只看同角色
     "worklog.team.roleScope": "true",
     "worklog.confirm.required": "false",
     "worklog.remind.enabled": "true",
@@ -114,7 +114,7 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
         "false=仅本人可见"
     ),
     "worklog.team.roleScope": (
-        "项目团队日志是否按组内角色隔离；true=普通成员只看到同角色成员的日志，"
+        "项目团队日志是否按组内角色隔离；true=开发与测试互相可见，其余普通成员只看到同角色成员的日志，"
         "项目经理/项目总监/部门领导/PMO/公司领导可看全部"
     ),
     "worklog.confirm.required": "日志提交后是否需要项目经理确认；false=提交即生效",
