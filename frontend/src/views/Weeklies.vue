@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshCw, Sparkles } from 'lucide-vue-next'
 import {
@@ -18,6 +18,7 @@ import { confirmWeeklyOverwrite, toWeekStart, weekLabelOf } from '@/utils/weekly
 
 defineOptions({ name: 'WeekliesPage' })
 
+const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
 /** 项目周报只对领导层（weekly:project:view）与项目经理（project:edit）开放 */
@@ -381,10 +382,36 @@ const quickConfirm = async (row: any) => {
   }
 }
 
+/** 工作台快捷操作直达：`?generate=personal` 生成周总结，`?generate=project` 打开批量生成周报。 */
+const openGenerateFromQuery = async () => {
+  if (route.path !== '/weeklies') return
+  const mode = String(route.query.generate || '')
+  if (!mode) return
+  const { generate: _generate, ...rest } = route.query
+  void router.replace({ query: rest })
+  if (mode === 'personal') {
+    tab.value = 'personal'
+    await loadList()
+    await generatePersonal()
+  } else if (mode === 'project' && canViewProjectWeekly.value) {
+    tab.value = 'project'
+    await loadList()
+    openGenerateDialog()
+  }
+}
+
+watch(
+  () => route.query.generate,
+  () => {
+    void openGenerateFromQuery()
+  }
+)
+
 onMounted(async () => {
   if (!canViewProjectWeekly.value) tab.value = 'personal'
   await loadOptions()
   await loadList()
+  await openGenerateFromQuery()
 })
 </script>
 

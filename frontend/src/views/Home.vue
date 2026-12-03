@@ -7,6 +7,7 @@ import {
   Briefcase,
   Bug,
   ClipboardList,
+  FileText,
   FolderKanban,
   FolderPlus,
   GitPullRequest,
@@ -16,6 +17,7 @@ import {
   RefreshCw,
   Settings2,
   ShieldAlert,
+  Sparkles,
   Users,
   Zap
 } from 'lucide-vue-next'
@@ -216,6 +218,8 @@ interface QuickAction {
   to: string
   icon: Component
   permission?: string
+  /** 任一权限满足即可展示（用于「领导或项目经理」这类入口）。 */
+  anyPermission?: string[]
   tone: 'primary' | 'warning' | 'danger' | 'teal' | 'purple'
 }
 
@@ -244,6 +248,23 @@ const ACTIONS: Record<string, QuickAction> = {
     icon: FolderPlus,
     permission: 'project:create',
     tone: 'primary'
+  },
+  'weekly-personal': {
+    key: 'weekly-personal',
+    label: '生成周总结',
+    to: '/weeklies?generate=personal',
+    icon: FileText,
+    permission: 'worklog:view',
+    tone: 'teal'
+  },
+  'weekly-project': {
+    key: 'weekly-project',
+    label: '生成周报',
+    to: '/weeklies?generate=project',
+    icon: Sparkles,
+    permission: 'worklog:view',
+    anyPermission: ['weekly:project:view', 'project:edit'],
+    tone: 'purple'
   },
   'change-create': {
     key: 'change-create',
@@ -288,22 +309,24 @@ const ACTIONS: Record<string, QuickAction> = {
 }
 
 const ROLE_ACTIONS: Record<string, string[]> = {
-  TEST: ['bug-create', 'prod-issue'],
-  DEV: ['bug-create', 'requirement-create'],
-  OPS: ['prod-issue', 'bug-create'],
-  SALES: ['requirement-create', 'opp-create', 'customer-create'],
-  PRODUCT_DIRECTOR: ['product-create', 'requirement-create', 'customer-create'],
-  PM: ['project-create', 'requirement-create', 'bug-create', 'change-create'],
-  DEPT_HEAD: ['requirement-create', 'change-create', 'bug-create', 'prod-issue'],
-  PMO: ['project-create', 'requirement-create', 'product-create', 'change-create'],
-  ADMIN: ['customer-create', 'opp-create', 'requirement-create', 'product-create'],
-  EXEC: ['project-create', 'requirement-create', 'customer-create']
+  TEST: ['bug-create', 'prod-issue', 'weekly-personal'],
+  DEV: ['bug-create', 'requirement-create', 'weekly-personal'],
+  OPS: ['prod-issue', 'bug-create', 'weekly-personal'],
+  SALES: ['requirement-create', 'opp-create', 'customer-create', 'weekly-personal'],
+  PRODUCT_DIRECTOR: ['product-create', 'requirement-create', 'customer-create', 'weekly-personal'],
+  PM: ['project-create', 'weekly-project', 'requirement-create', 'bug-create'],
+  DEPT_HEAD: ['weekly-project', 'weekly-personal', 'requirement-create', 'bug-create'],
+  PMO: ['weekly-project', 'project-create', 'requirement-create', 'weekly-personal'],
+  ADMIN: ['weekly-project', 'weekly-personal', 'customer-create', 'opp-create'],
+  EXEC: ['weekly-project', 'weekly-personal', 'project-create', 'requirement-create']
 }
 
 const ACTION_FALLBACK = [
   'bug-create',
   'prod-issue',
   'project-create',
+  'weekly-personal',
+  'weekly-project',
   'requirement-create',
   'opp-create',
   'customer-create',
@@ -329,6 +352,9 @@ const loadChangeCapability = async () => {
 const permittedActions = computed(() =>
   Object.values(ACTIONS).filter((action) => {
     if (action.permission && !store.has(action.permission)) return false
+    if (action.anyPermission?.length && !action.anyPermission.some((code) => store.has(code))) {
+      return false
+    }
     return action.key !== 'change-create' || changeApprovalEnabled.value
   })
 )
