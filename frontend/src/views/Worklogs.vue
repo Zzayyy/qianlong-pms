@@ -683,19 +683,10 @@ const thisWeekRange = () => {
   return [isoOf(start), isoOf(end)]
 }
 
-/** 最近两周（含今天）。 */
-const defaultRange = () => {
+/** 本月（1 号至今天）。 */
+const monthRange = () => {
   const end = new Date()
-  const start = new Date()
-  start.setDate(start.getDate() - 13)
-  return [isoOf(start), isoOf(end)]
-}
-
-/** 最近 30 天（含今天）：会议日志较少，会议页签默认看这一段。 */
-const last30Range = () => {
-  const end = new Date()
-  const start = new Date()
-  start.setDate(start.getDate() - 29)
+  const start = new Date(end.getFullYear(), end.getMonth(), 1)
   return [isoOf(start), isoOf(end)]
 }
 
@@ -705,28 +696,26 @@ const filters = reactive({
   keyword: ''
 })
 
-/** 日期快捷筛选：当日 / 本周（默认） / 最近两周，手动改日期即视为自定义。 */
-type DatePreset = 'day' | 'week' | 'fortnight'
+/** 日期快捷筛选：今日 / 本周（默认） / 本月，手动改日期即视为自定义。 */
+type DatePreset = 'day' | 'week' | 'month'
 const datePreset = ref<DatePreset | ''>('week')
-/** 「当日」模式下的单日期 */
-const dayDate = ref(localToday())
 
-/** 列表/导出的日期区间：当日模式只看这一天。 */
+/** 列表/导出的日期区间：快捷筛选与手选共用同一个区间。 */
 const listDates = (): (string | undefined)[] => {
-  if (datePreset.value === 'day') return [dayDate.value, dayDate.value]
   const range = filters.dateRange || []
   return [range[0], range[1]]
 }
 
-/** 快捷日期：写入单日/区间后立即查询。 */
+/** 快捷日期：写入区间后立即查询。 */
 const applyPreset = (preset: DatePreset) => {
   datePreset.value = preset
   if (preset === 'day') {
-    dayDate.value = localToday()
+    const today = localToday()
+    filters.dateRange = [today, today]
   } else if (preset === 'week') {
     filters.dateRange = thisWeekRange()
   } else {
-    filters.dateRange = defaultRange()
+    filters.dateRange = monthRange()
   }
   searchLogs()
 }
@@ -783,18 +772,17 @@ const searchLogs = () => {
 
 /** 列表空状态：会议与团队日志的口径不同，提示分开写。 */
 const emptyText = computed(() => {
-  if (tab.value === 'mine') return '最近两周还没有日志，在上方直接填写即可'
+  if (tab.value === 'mine') return '当前范围内还没有日志，在上方直接填写即可'
   if (tab.value === 'meeting') return '当前范围内没有会议日志，可放宽日期范围查看'
   return '当前没有可查看的团队日志'
 })
 
 const resetFilters = () => {
   const isMeeting = tab.value === 'meeting'
-  datePreset.value = isMeeting ? '' : 'week'
-  filters.dateRange = isMeeting ? last30Range() : thisWeekRange()
+  datePreset.value = isMeeting ? 'month' : 'week'
+  filters.dateRange = isMeeting ? monthRange() : thisWeekRange()
   filters.projectId = ''
   filters.keyword = ''
-  dayDate.value = localToday()
   searchLogs()
 }
 
@@ -802,20 +790,18 @@ const resetFilters = () => {
 let filtersBeforeMeeting: {
   preset: DatePreset | ''
   range: string[]
-  day: string
   projectId: string
 } | null = null
 
-/** 会议页签默认近 30 天，并清掉不适用于会议的项目筛选。 */
+/** 会议页签默认本月，并清掉不适用于会议的项目筛选。 */
 const applyMeetingRange = () => {
   filtersBeforeMeeting = {
     preset: datePreset.value,
     range: [...filters.dateRange],
-    day: dayDate.value,
     projectId: filters.projectId
   }
-  datePreset.value = ''
-  filters.dateRange = last30Range()
+  datePreset.value = 'month'
+  filters.dateRange = monthRange()
   filters.projectId = ''
 }
 
@@ -824,7 +810,6 @@ const switchTab = (key: TabKey) => {
   if (tab.value === 'meeting' && filtersBeforeMeeting) {
     datePreset.value = filtersBeforeMeeting.preset
     filters.dateRange = filtersBeforeMeeting.range
-    dayDate.value = filtersBeforeMeeting.day
     filters.projectId = filtersBeforeMeeting.projectId
     filtersBeforeMeeting = null
   }
@@ -1849,7 +1834,7 @@ onMounted(() => {
   window.addEventListener('resize', syncWidth)
   const initialTab = readTabQuery()
   if (initialTab) {
-    // 直接带 ?tab=meeting 进入时也按近 30 天展示
+    // 直接带 ?tab=meeting 进入时也按本月展示
     if (initialTab === 'meeting') applyMeetingRange()
     tab.value = initialTab
   }
@@ -2232,7 +2217,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :class="{ 'is-active': datePreset === 'day' }"
             @click="applyPreset('day')"
           >
-            当日
+            今日
           </button>
           <button
             type="button"
@@ -2243,23 +2228,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </button>
           <button
             type="button"
-            :class="{ 'is-active': datePreset === 'fortnight' }"
-            @click="applyPreset('fortnight')"
+            :class="{ 'is-active': datePreset === 'month' }"
+            @click="applyPreset('month')"
           >
-            近两周
+            本月
           </button>
         </div>
         <el-date-picker
-          v-if="datePreset === 'day'"
-          v-model="dayDate"
-          class="f-range"
-          type="date"
-          placeholder="选择日期"
-          value-format="YYYY-MM-DD"
-          @change="searchLogs"
-        />
-        <el-date-picker
-          v-else
           v-model="filters.dateRange"
           class="f-range"
           type="daterange"
