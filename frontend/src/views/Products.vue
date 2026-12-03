@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from 'lucide-vue-next'
 import {
@@ -14,6 +15,8 @@ import { useUserStore } from '@/stores/user'
 defineOptions({ name: 'ProductsPage' })
 
 const store = useUserStore()
+const route = useRoute()
+const router = useRouter()
 const canManage = computed(() => store.has('crm:product:manage'))
 
 /** 产品类别（与后端 `_PRODUCT_CATEGORIES` 对齐）。 */
@@ -181,7 +184,13 @@ const remove = async (row: any) => {
 onMounted(() => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
-  load()
+  void load()
+  // 工作台「新增产品」快捷入口：?create=1 直接打开新增弹窗
+  if (String(route.query.create || '') === '1') {
+    if (canManage.value) openCreate()
+    const { create: _create, ...rest } = route.query
+    void router.replace({ query: rest })
+  }
 })
 
 onUnmounted(() => window.removeEventListener('resize', syncWidth))

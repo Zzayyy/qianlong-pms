@@ -10,13 +10,17 @@ import {
   FolderKanban,
   FolderPlus,
   GitPullRequest,
+  Handshake,
   NotebookPen,
+  Package,
   RefreshCw,
+  Settings2,
   ShieldAlert,
   Users,
   Zap
 } from 'lucide-vue-next'
 import {
+  changeOptions,
   myTodo,
   readAllWorklogReminders,
   readNotice,
@@ -122,6 +126,7 @@ const loadTodos = async () => {
 onMounted(() => {
   void loadWorkbench()
   void loadTodos()
+  void loadChangeCapability()
   // 有公司数据权限的角色（领导/PMO/管理员）默认看全公司动态，避免「与我相关」为空
   if (activityScope.value === 'company') {
     void loadCompanyActivities()
@@ -131,6 +136,7 @@ onMounted(() => {
 const refresh = () => {
   void loadWorkbench()
   void loadTodos()
+  void loadChangeCapability()
   if (activityScope.value === 'company') {
     void loadCompanyActivities()
   }
@@ -247,82 +253,157 @@ const ACTIONS: Record<string, QuickAction> = {
     permission: 'change:create',
     tone: 'purple'
   },
-  customer: {
-    key: 'customer',
-    label: '客户与商机',
-    to: '/crm',
+  'customer-create': {
+    key: 'customer-create',
+    label: '新增客户',
+    to: '/crm?create=customer',
     icon: Briefcase,
-    permission: 'crm:customer:view',
+    permission: 'crm:customer:manage',
     tone: 'primary'
   },
-  'team-logs': {
-    key: 'team-logs',
-    label: '团队日志',
-    to: '/worklogs?tab=team',
-    icon: Users,
-    permission: 'worklog:view',
+  'opp-create': {
+    key: 'opp-create',
+    label: '新增商机',
+    to: '/crm?create=opportunity',
+    icon: Handshake,
+    permission: 'crm:opp:manage',
     tone: 'teal'
   },
-  issues: {
-    key: 'issues',
-    label: 'Bug 列表',
-    to: '/bugs',
+  'requirement-create': {
+    key: 'requirement-create',
+    label: '新增原始需求',
+    to: '/crm?create=requirement',
     icon: ClipboardList,
-    permission: 'issue:view',
-    tone: 'danger'
+    permission: 'crm:opp:manage',
+    tone: 'purple'
   },
-  projects: {
-    key: 'projects',
-    label: '项目周期',
-    to: '/projects',
-    icon: FolderKanban,
-    permission: 'project:view',
+  'product-create': {
+    key: 'product-create',
+    label: '新增产品',
+    to: '/products?create=1',
+    icon: Package,
+    permission: 'crm:product:manage',
     tone: 'primary'
   }
 }
 
 const ROLE_ACTIONS: Record<string, string[]> = {
-  TEST: ['bug-create', 'prod-issue', 'issues', 'projects'],
-  DEV: ['bug-create', 'projects', 'issues'],
-  OPS: ['prod-issue', 'issues', 'projects'],
-  SALES: ['customer', 'issues', 'projects'],
-  PRODUCT_DIRECTOR: ['customer', 'projects', 'issues'],
-  PM: ['project-create', 'change-create', 'bug-create', 'issues'],
-  DEPT_HEAD: ['team-logs', 'change-create', 'issues', 'projects'],
-  PMO: ['project-create', 'change-create', 'issues', 'projects'],
-  ADMIN: ['project-create', 'change-create', 'issues', 'projects'],
-  EXEC: ['projects', 'issues', 'change-create', 'customer']
+  TEST: ['bug-create', 'prod-issue'],
+  DEV: ['bug-create', 'requirement-create'],
+  OPS: ['prod-issue', 'bug-create'],
+  SALES: ['requirement-create', 'opp-create', 'customer-create'],
+  PRODUCT_DIRECTOR: ['product-create', 'requirement-create', 'customer-create'],
+  PM: ['project-create', 'requirement-create', 'bug-create', 'change-create'],
+  DEPT_HEAD: ['requirement-create', 'change-create', 'bug-create', 'prod-issue'],
+  PMO: ['project-create', 'requirement-create', 'product-create', 'change-create'],
+  ADMIN: ['customer-create', 'opp-create', 'requirement-create', 'product-create'],
+  EXEC: ['project-create', 'requirement-create', 'customer-create']
 }
 
 const ACTION_FALLBACK = [
   'bug-create',
-  'project-create',
-  'issues',
-  'projects',
   'prod-issue',
-  'change-create',
-  'team-logs',
-  'customer'
+  'project-create',
+  'requirement-create',
+  'opp-create',
+  'customer-create',
+  'product-create',
+  'change-create'
 ]
 
-const quickActions = computed(() => {
+const QUICK_LIMIT = 6
+const QUICK_DEFAULT_LIMIT = 4
+
+/** 变更审批入口是否开启；未开启时快捷操作里不出现「发起变更」。 */
+const changeApprovalEnabled = ref(false)
+const loadChangeCapability = async () => {
+  if (!store.has('change:view')) return
+  try {
+    const data = await changeOptions()
+    changeApprovalEnabled.value = data.approvalEnabled === true
+  } catch {
+    changeApprovalEnabled.value = false
+  }
+}
+
+const permittedActions = computed(() =>
+  Object.values(ACTIONS).filter((action) => {
+    if (action.permission && !store.has(action.permission)) return false
+    return action.key !== 'change-create' || changeApprovalEnabled.value
+  })
+)
+
+const permittedActionMap = computed(
+  () => new Map(permittedActions.value.map((action) => [action.key, action]))
+)
+
+/** 角色推荐：按角色顺序取前四个，作为未自定义时的默认展示。 */
+const defaultActionKeys = computed(() => {
   const keys: string[] = []
   roles.value.forEach((role) => keys.push(...(ROLE_ACTIONS[role] ?? [])))
   keys.push(...ACTION_FALLBACK)
-
-  const seen = new Set<string>()
-  const result: QuickAction[] = []
-  for (const key of keys) {
-    if (seen.has(key)) continue
-    seen.add(key)
-    const action = ACTIONS[key]
-    if (!action) continue
-    if (action.permission && !store.has(action.permission)) continue
-    result.push(action)
-    if (result.length >= 4) break
-  }
-  return result
+  return Array.from(new Set(keys))
+    .filter((key) => permittedActionMap.value.has(key))
+    .slice(0, QUICK_DEFAULT_LIMIT)
 })
+
+/** 快捷操作偏好按登录账号隔离，多人共用浏览器时不会串。 */
+const quickPrefKey = () => `pms_home_quick_actions_${store.profile?.id || 'anon'}`
+
+const readQuickPref = (): string[] | null => {
+  try {
+    const raw = localStorage.getItem(quickPrefKey())
+    if (!raw) return null
+    const saved: unknown = JSON.parse(raw)
+    if (!Array.isArray(saved)) return null
+    const keys = saved
+      .filter((item): item is string => typeof item === 'string')
+      .slice(0, QUICK_LIMIT)
+    return keys.length ? keys : null
+  } catch {
+    return null
+  }
+}
+
+const customQuickKeys = ref<string[] | null>(readQuickPref())
+
+const quickActions = computed(() => {
+  const actionsOf = (keys: string[]) =>
+    keys
+      .map((key) => permittedActionMap.value.get(key))
+      .filter((action): action is QuickAction => Boolean(action))
+  const custom = customQuickKeys.value ? actionsOf(customQuickKeys.value) : []
+  return custom.length ? custom : actionsOf(defaultActionKeys.value)
+})
+
+const quickConfigVisible = ref(false)
+const quickDraft = ref<string[]>([])
+
+const openQuickConfig = () => {
+  quickDraft.value = quickActions.value.map((action) => action.key)
+  quickConfigVisible.value = true
+}
+
+const saveQuickConfig = () => {
+  if (!quickDraft.value.length) {
+    ElMessage.warning('请至少选择一个快捷操作')
+    return
+  }
+  const keys = quickDraft.value
+    .filter((key) => permittedActionMap.value.has(key))
+    .slice(0, QUICK_LIMIT)
+  customQuickKeys.value = keys
+  localStorage.setItem(quickPrefKey(), JSON.stringify(keys))
+  quickConfigVisible.value = false
+  ElMessage.success('快捷操作已保存')
+}
+
+const restoreQuickConfig = () => {
+  customQuickKeys.value = null
+  localStorage.removeItem(quickPrefKey())
+  quickConfigVisible.value = false
+  ElMessage.success('已恢复角色默认快捷操作')
+}
 
 /* ------------------------------ 统计卡片 ------------------------------ */
 
@@ -527,7 +608,7 @@ const go = (target: string) => {
           <el-button :icon="RefreshCw" :loading="loading" @click="refresh">刷新</el-button>
         </div>
       </div>
-      <div v-if="quickActions.length" class="hero-actions">
+      <div v-if="permittedActions.length" class="hero-actions">
         <span class="hero-actions-label">快捷操作</span>
         <button
           v-for="action in quickActions"
@@ -539,6 +620,10 @@ const go = (target: string) => {
         >
           <component :is="action.icon" :size="14" :stroke-width="1.9" />
           {{ action.label }}
+        </button>
+        <button type="button" class="hero-config" @click="openQuickConfig">
+          <Settings2 :size="13" :stroke-width="1.9" />
+          自定义
         </button>
       </div>
     </section>
@@ -823,6 +908,46 @@ const go = (target: string) => {
       </aside>
     </div>
 
+    <el-dialog
+      v-model="quickConfigVisible"
+      title="自定义快捷操作"
+      width="min(560px, 94vw)"
+      :close-on-click-modal="false"
+    >
+      <p class="quick-config-tip">
+        勾选要显示在工作台的入口，最多 {{ QUICK_LIMIT }} 个；无权限或系统未开启的功能不会出现在这里。
+      </p>
+      <el-checkbox-group v-model="quickDraft" :max="QUICK_LIMIT" class="quick-picker">
+        <el-checkbox
+          v-for="action in permittedActions"
+          :key="action.key"
+          :value="action.key"
+          class="quick-pick"
+        >
+          <span class="quick-pick-main">
+            <component :is="action.icon" :size="14" :stroke-width="1.9" />
+            {{ action.label }}
+          </span>
+          <span v-if="defaultActionKeys.includes(action.key)" class="quick-pick-tag">推荐</span>
+        </el-checkbox>
+      </el-checkbox-group>
+      <template #footer>
+        <div class="quick-config-foot">
+          <el-button
+            link
+            type="primary"
+            :disabled="!customQuickKeys"
+            @click="restoreQuickConfig"
+          >
+            恢复角色默认
+          </el-button>
+          <span class="quick-config-count">已选 {{ quickDraft.length }} / {{ QUICK_LIMIT }}</span>
+          <el-button @click="quickConfigVisible = false">取消</el-button>
+          <el-button type="primary" @click="saveQuickConfig">保存</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
@@ -930,6 +1055,112 @@ const go = (target: string) => {
 
 .hero-action.is-purple svg {
   color: var(--pms-purple-text);
+}
+
+.hero-config {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  padding: 5px 8px;
+  border: 1px dashed var(--pms-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pms-text-3);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.hero-config:hover {
+  border-color: var(--pms-brand-line);
+  color: var(--pms-primary);
+}
+
+/* ------------------------------ 快捷操作设置 ------------------------------ */
+
+.quick-config-tip {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--pms-text-3);
+}
+
+.quick-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quick-pick {
+  width: 100%;
+  height: auto;
+  margin-right: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
+.quick-pick.is-checked {
+  border-color: var(--pms-brand-line);
+  background: var(--pms-primary-weak);
+}
+
+.quick-pick :deep(.el-checkbox__label) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 8px;
+}
+
+.quick-pick-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--pms-text);
+}
+
+.quick-pick-main svg {
+  flex: none;
+  color: var(--pms-primary);
+}
+
+.quick-pick-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.quick-config-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quick-config-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+@media (max-width: 560px) {
+  .quick-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ------------------------------ 卡片标题 ------------------------------ */

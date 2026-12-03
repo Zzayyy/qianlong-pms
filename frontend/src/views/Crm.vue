@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: 'CrmPage' })
-import { computed, nextTick, onMounted, onUnmounted, ref, type Component } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Building2,
@@ -63,6 +64,8 @@ interface KpiItem {
 }
 
 const store = useUserStore()
+const route = useRoute()
+const router = useRouter()
 /** 默认落在「原始需求」：需求一定要录，商机只是评估后的结果。 */
 const tab = ref<TabKey>('requirements')
 const canCustomer = computed(() => store.has('crm:customer:manage'))
@@ -1183,11 +1186,38 @@ const onOppCommand = (command: string, row: any) => {
   else if (command === 'delete') removeOpp(row)
 }
 
+/** 工作台快捷操作直达新增弹窗：`?create=customer|opportunity|requirement`。 */
+const openCreateFromQuery = async () => {
+  if (route.path !== '/crm') return
+  const create = String(route.query.create || '')
+  if (!create) return
+  if (create === 'customer' && canCustomer.value) {
+    tab.value = 'customers'
+    await openCustomer()
+  } else if (create === 'opportunity' && canOpp.value) {
+    tab.value = 'opportunities'
+    await openOpp()
+  } else if (create === 'requirement' && canReq.value) {
+    tab.value = 'requirements'
+    await openReq()
+  }
+  const { create: _create, ...rest } = route.query
+  void router.replace({ query: rest })
+}
+
+watch(
+  () => route.query.create,
+  () => {
+    void openCreateFromQuery()
+  }
+)
+
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
   await Promise.all([loadDicts(), loadStaff(), loadOptions(), loadProductOptions()])
   await refreshAll()
+  await openCreateFromQuery()
 })
 
 onUnmounted(() => window.removeEventListener('resize', syncWidth))
