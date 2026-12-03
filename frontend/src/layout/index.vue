@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -298,6 +298,14 @@ const closeTab = (tab: TabItem) => {
     go(next ? next.path : '/home')
   }
 }
+
+const closeCurrentTab = () => {
+  const current = tabs.value.find((tab) => tab.path === route.path)
+  if (current) closeTab(current)
+  else go(route.meta.parentPath ? String(route.meta.parentPath) : '/home')
+}
+
+provide('closeCurrentTab', closeCurrentTab)
 
 /* ---------------- 用户 ---------------- */
 const realName = computed(() => store.profile?.realName || '未登录')

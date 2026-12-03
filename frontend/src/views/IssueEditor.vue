@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, CloudUpload } from 'lucide-vue-next'
@@ -329,6 +329,8 @@ const goBack = () => {
   else router.push(listPath.value)
 }
 
+const closeCurrentTab = inject<() => void>('closeCurrentTab', goBack)
+
 const save = async () => {
   if (saving.value) return
   if (!form.title.trim()) {
@@ -440,7 +442,7 @@ onBeforeUnmount(revokePendingUrls)
         负责人可调整负责人、优先级和备注；标题、描述、归属与严重程度由提报人维护
       </p>
       <div class="form-grid">
-        <div class="field span-2">
+        <div class="field span-full">
           <label>标题 <em>*</em></label>
           <el-input
             v-model="form.title"
@@ -565,20 +567,7 @@ onBeforeUnmount(revokePendingUrls)
           />
         </div>
 
-        <div class="field span-2">
-          <label>描述 <em>*</em></label>
-          <RichTextEditor
-            ref="editorRef"
-            v-model="form.description"
-            :min-height="380"
-            :disabled="!canEditContent"
-            placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可以直接把截图拖进来，或 Ctrl+V 粘贴到要说明的位置"
-            @image="onEditorImage"
-          />
-          <span v-if="uploading" class="field-tip">图片上传中…</span>
-        </div>
-
-        <div class="field span-2">
+        <div class="field span-full">
           <label>附件<span class="optional">文档类，图片请直接贴到描述里</span></label>
           <div class="doc-row">
             <el-button :icon="CloudUpload" :loading="uploading" @click="onDocPick">
@@ -609,12 +598,12 @@ onBeforeUnmount(revokePendingUrls)
           </ul>
         </div>
 
-        <div class="field span-2">
+        <div class="field span-full">
           <label>备注</label>
           <el-input v-model="form.remark" maxlength="500" show-word-limit placeholder="补充信息（可选）" />
         </div>
 
-        <div v-if="!isEdit" class="field span-2">
+        <div v-if="!isEdit" class="field span-full">
           <label>邮件通知</label>
           <div class="notify-row">
             <el-checkbox v-model="form.notifyOwner" :disabled="!form.ownerId">
@@ -625,21 +614,34 @@ onBeforeUnmount(revokePendingUrls)
             </span>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div class="action-bar">
-      <el-button @click="goBack">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">
-        {{ isEdit ? '保存修改' : '提交' }}
-      </el-button>
+        <div class="field span-full">
+          <label>描述 <em>*</em></label>
+          <RichTextEditor
+            ref="editorRef"
+            v-model="form.description"
+            :min-height="380"
+            :disabled="!canEditContent"
+            placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可以直接把截图拖进来，或 Ctrl+V 粘贴到要说明的位置"
+            @image="onEditorImage"
+          />
+          <span v-if="uploading" class="field-tip">图片上传中…</span>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <el-button @click="closeCurrentTab">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">
+          {{ isEdit ? '保存修改' : '提交' }}
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .issue-editor {
-  padding-bottom: 84px;
+  padding-bottom: 0;
 }
 
 .editor-head {
@@ -675,8 +677,10 @@ onBeforeUnmount(revokePendingUrls)
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 16px;
+  grid-template-columns: repeat(3, minmax(0, 320px));
+  justify-content: start;
+  column-gap: 32px;
+  row-gap: 14px;
 }
 
 .field {
@@ -686,8 +690,12 @@ onBeforeUnmount(revokePendingUrls)
   min-width: 0;
 }
 
-.field.span-2 {
-  grid-column: span 2;
+.field.span-full {
+  grid-column: 1 / -1;
+}
+
+.field.span-full > .el-input {
+  max-width: 480px;
 }
 
 .field > label {
@@ -780,22 +788,30 @@ onBeforeUnmount(revokePendingUrls)
   position: sticky;
   bottom: 0;
   z-index: 3;
+  width: 100%;
+  max-width: 1024px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 14px;
-  padding: 12px 0;
+  margin-top: 18px;
+  padding: 14px 0 0;
   border-top: 1px solid var(--pms-line-soft);
   background: var(--pms-surface);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
+  .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .field.span-2 {
+  .field.span-full {
     grid-column: auto;
   }
 }
