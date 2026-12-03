@@ -186,17 +186,20 @@ export const downloadProjectFile = (fileId: string, fileName: string) =>
 export const projectFileObjectUrl = (fileId: string) =>
   fileObjectUrl(`/files/${fileId}/download`)
 
-/** 项目近期动态：变更与风险/问题按最后更新时间倒序合并。 */
+/** 项目近期动态：变更、风险与问题关键事件按时间倒序合并。 */
 export interface ProjectActivity {
   id: string
-  /** RISK / ISSUE 来自风险台账，CHANGE 来自变更记录 */
-  type: 'RISK' | 'ISSUE' | 'CHANGE'
+  /** RISK / ISSUE 来自风险台账，CHANGE 来自变更记录，BUG / PROD 来自问题跟踪 */
+  type: 'RISK' | 'ISSUE' | 'CHANGE' | 'BUG' | 'PROD'
   typeLabel: string
   title: string
-  /** 风险等级 HIGH/MEDIUM/LOW，变更级别 L1/L2/L3（可能为空） */
+  /** 风险等级 HIGH/MEDIUM/LOW，变更级别 L1/L2/L3，问题严重程度（可能为空） */
   level: string
   status: string
   operatorName: string
+  /** 问题动态使用：用于跳转问题详情 */
+  issueId?: string
+  issueNo?: string
   /** YYYY-MM-DD HH:mm */
   time: string
 }

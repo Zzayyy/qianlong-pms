@@ -6,7 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import (
@@ -2113,14 +2113,19 @@ async def list_risks(
 
 
 async def list_recent_activities(
-    session: AsyncSession, project_id: int, *, limit: int = 10
+    session: AsyncSession,
+    project_id: int,
+    *,
+    limit: int = 10,
+    include_issues: bool = False,
 ) -> list[dict[str, object]]:
-    """项目近期动态：变更申请与风险/问题按最后更新时间倒序合并。
+    """项目近期动态：变更、风险与问题关键事件按时间倒序合并。
 
-    只取需要的列，避免把正文（原因/内容/应对措施）读进列表；
-    操作人风险取负责人、变更取提交人，取不到名字时留空由前端兜底。
+    问题只取登记、转派、关闭/重开、等级上调等关键操作，
+    标题/描述编辑和评论不进入动态；无 issue:view 权限时不查询问题。
     """
     from pms.change.models import ChgRequest
+    from pms.issue.models import IssIssue, IssLog
     from pms.org.models import SysUser
 
     risks = list(
@@ -2143,8 +2148,41 @@ async def list_recent_activities(
             )
         ).scalars().all()
     )
+    issue_rows: list[tuple[IssLog, IssIssue]] = []
+    if include_issues:
+        issue_rows = list(
+            (
+                await session.execute(
+                    select(IssLog, IssIssue)
+                    .join(IssIssue, IssIssue.id == IssLog.issue_id)
+                    .where(
+                        IssIssue.project_id == project_id,
+                        IssIssue.deleted == 0,
+                        IssLog.deleted == 0,
+                        or_(
+                            IssLog.action == "CREATE",
+                            and_(
+                                IssLog.action == "STATUS",
+                                or_(
+                                    IssLog.new_value == "CLOSED",
+                                    IssLog.old_value == "CLOSED",
+                                ),
+                            ),
+                            and_(
+                                IssLog.action == "UPDATE",
+                                IssLog.field.in_(("ownerId", "severity", "priority")),
+                            ),
+                        ),
+                    )
+                    .order_by(IssLog.create_time.desc(), IssLog.id.desc())
+                    .limit(max(limit * 10, 60))
+                )
+            ).all()
+        )
+
     user_ids = {risk.owner_id for risk in risks if risk.owner_id}
     user_ids |= {change.submitter_id for change in changes if change.submitter_id}
+    user_ids |= {log.operator_id for log, _issue in issue_rows if log.operator_id}
     names: dict[int, str] = {}
     if user_ids:
         rows = await session.execute(
@@ -2186,6 +2224,53 @@ async def list_recent_activities(
                 "_sort": change.update_time or change.create_time,
             }
         )
+
+    # 同一次问题操作会写多条字段日志，按「问题 + 操作人 + 时间」合并成一条动态
+    grouped: dict[tuple[int, int, str], list[tuple[IssLog, IssIssue]]] = {}
+    for log, issue in issue_rows:
+        stamp = log.create_time.isoformat() if log.create_time else ""
+        key = (int(issue.id), int(log.operator_id or 0), stamp)
+        grouped.setdefault(key, []).append((log, issue))
+
+    level_rank = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "URGENT": 4}
+    for entries in grouped.values():
+        log0, issue = entries[0]
+        actions: list[str] = []
+        for log, _issue in entries:
+            if log.action == "CREATE":
+                actions.append("登记")
+            elif log.action == "STATUS":
+                if log.new_value == "CLOSED" and log.old_value != "CLOSED":
+                    actions.append("关闭")
+                elif log.old_value == "CLOSED" and log.new_value != "CLOSED":
+                    actions.append("重新打开")
+            elif log.action == "UPDATE" and log.field == "ownerId" and log.new_value:
+                actions.append(f"转派给 {log.new_value}")
+            elif log.action == "UPDATE" and log.field in {"severity", "priority"}:
+                before = level_rank.get(str(log.old_value or "").upper(), 0)
+                after = level_rank.get(str(log.new_value or "").upper(), 0)
+                if after >= level_rank["HIGH"] and after > before:
+                    actions.append("上调等级")
+        actions = list(dict.fromkeys(actions))
+        if not actions:
+            continue
+        issue_type = str(issue.issue_type or "BUG")
+        items.append(
+            {
+                "id": issue.id,
+                "type": issue_type,
+                "typeLabel": "生产问题" if issue_type == "PROD" else "Bug",
+                "title": f"{'、'.join(actions)}：{issue.issue_no} {issue.title}",
+                "level": issue.severity,
+                "status": issue.status,
+                "operatorName": names.get(int(log0.operator_id or 0), ""),
+                "issueId": issue.id,
+                "issueNo": issue.issue_no,
+                "time": time_of(log0.create_time, log0.create_time),
+                "_sort": log0.create_time,
+            }
+        )
+
     items.sort(key=lambda item: item["_sort"] or datetime.min, reverse=True)
     for item in items:
         item.pop("_sort", None)

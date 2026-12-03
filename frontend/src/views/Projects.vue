@@ -3,7 +3,18 @@ defineOptions({ name: 'ProjectsPage' })
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowLeft, Check, ClipboardCheck, CloudUpload, Plus, Timer, X, Zap } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  ClipboardCheck,
+  CloudUpload,
+  Plus,
+  Timer,
+  X,
+  Zap
+} from 'lucide-vue-next'
 import {
   addMember,
   approveProject,
@@ -1645,8 +1656,12 @@ const pageEl = ref<HTMLElement | null>(null)
 /* ------------------------------ 近期动态 ------------------------------ */
 const activities = ref<ProjectActivity[]>([])
 const activitiesLoading = ref(false)
+const activityCollapsed = ref(false)
+const activityMoreVisible = ref(false)
+const activityMoreLoading = ref(false)
+const activityMoreRows = ref<ProjectActivity[]>([])
 
-/** 近期动态：变更与风险 / 问题按最后更新时间倒序，最多 10 条。 */
+/** 近期动态：变更、风险与问题关键事件按时间倒序，最多 10 条。 */
 const loadActivities = async (id: string) => {
   activitiesLoading.value = true
   try {
@@ -1658,17 +1673,39 @@ const loadActivities = async (id: string) => {
   }
 }
 
+/** 查看更多：抽屉里取最近 50 条关键动态。 */
+const openActivityMore = async () => {
+  if (!detail.value.id) return
+  activityMoreVisible.value = true
+  activityMoreLoading.value = true
+  try {
+    activityMoreRows.value = await projectActivities(detail.value.id, 50)
+  } catch {
+    activityMoreRows.value = []
+  } finally {
+    activityMoreLoading.value = false
+  }
+}
+
 /** 小卡片里时间只留「月-日 时:分」，完整时间放 title 提示。 */
 const shortTime = (value: string) => (value ? value.slice(5, 16) : '—')
 
 const activityTagType = (item: ProjectActivity): 'primary' | 'warning' | 'danger' => {
   if (item.type === 'CHANGE') return 'primary'
+  if (item.type === 'BUG') return 'danger'
+  if (item.type === 'PROD') return 'warning'
   return item.type === 'ISSUE' ? 'danger' : 'warning'
 }
 
-/** 点条目跳到对应明细页签：变更无查看权限时回落到风险台账。 */
+/** 点条目跳到对应明细：问题去独立详情页，风险/变更留在项目页签。 */
 const openActivity = (item: ProjectActivity) => {
   if (!item) return
+  activityMoreVisible.value = false
+  if (item.type === 'BUG' || item.type === 'PROD') {
+    if (!item.issueId) return
+    router.push(item.type === 'PROD' ? `/prod-issues/${item.issueId}` : `/bugs/${item.issueId}`)
+    return
+  }
   if (item.type === 'CHANGE') {
     activeTab.value = store.has('change:view') ? 'changes' : 'risks'
     return
@@ -3360,7 +3397,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <span class="detail-bar-tip">项目详情</span>
       </div>
 
-      <div v-if="detail.id" class="pms-card detail-card">
+      <div
+        v-if="detail.id"
+        class="detail-layout"
+        :class="{ 'is-collapsed': activityCollapsed }"
+      >
+      <div class="pms-card detail-card">
       <div class="detail">
         <div class="detail-head">
           <div>
@@ -4360,44 +4402,108 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-tabs>
       </div>
 
-      <!-- 近期动态：挂在详情卡片右侧边缘，默认只露一条把手，鼠标移上去展开面板 -->
-      <div v-if="activities.length" class="activity-dock">
-        <div class="dock-tab">
-          <span>动态</span>
-          <em>{{ activities.length }}</em>
-        </div>
-        <div v-loading="activitiesLoading" class="dock-panel">
-          <div class="dock-head">
-            <b>近期动态</b>
-            <span>风险与变更 · 按更新时间</span>
-          </div>
-          <ul class="activity-list">
-            <li
-              v-for="item in activities"
-              :key="`${item.type}-${item.id}`"
-              class="activity-item"
-              :title="`${item.typeLabel} · ${item.title}（${item.time}）`"
-              @click="openActivity(item)"
-            >
-              <el-tag size="small" effect="plain" :type="activityTagType(item)">
-                {{ item.typeLabel }}
-              </el-tag>
-              <span class="activity-title">{{ item.title || '未命名记录' }}</span>
-              <span class="activity-time">{{ shortTime(item.time) }}</span>
-            </li>
-          </ul>
-          <div class="dock-foot">
-            <span @click="activeTab = 'risks'">风险台账</span>
-            <span v-if="store.has('change:view')" @click="activeTab = 'changes'">变更记录</span>
-          </div>
-        </div>
       </div>
+
+      <aside class="pms-card activity-card" :class="{ 'is-collapsed': activityCollapsed }">
+        <template v-if="!activityCollapsed">
+          <div class="activity-card-head">
+            <div>
+              <b>近期动态</b>
+              <span>变更、风险与问题 · 按更新时间</span>
+            </div>
+            <button type="button" class="activity-toggle" @click="activityCollapsed = true">
+              <span>收起</span>
+              <ChevronRight :size="13" :stroke-width="1.8" />
+            </button>
+          </div>
+          <div v-loading="activitiesLoading" class="activity-card-body">
+            <ul v-if="activities.length" class="activity-list">
+              <li
+                v-for="item in activities"
+                :key="`${item.type}-${item.id}`"
+                class="activity-item"
+                :title="`${item.typeLabel}${item.operatorName ? ` · ${item.operatorName}` : ''} · ${item.title}（${item.time}）`"
+                @click="openActivity(item)"
+              >
+                <el-tag
+                  size="small"
+                  effect="light"
+                  round
+                  class="activity-type-tag"
+                  :type="activityTagType(item)"
+                >
+                  {{ item.typeLabel }}
+                </el-tag>
+                <span class="activity-title">{{ item.title || '未命名记录' }}</span>
+                <span class="activity-time">{{ shortTime(item.time) }}</span>
+              </li>
+            </ul>
+            <p v-else-if="!activitiesLoading" class="activity-empty">暂无动态</p>
+          </div>
+          <button
+            v-if="activities.length"
+            type="button"
+            class="activity-more"
+            @click="openActivityMore"
+          >
+            <span>查看更多</span>
+            <ChevronRight :size="13" :stroke-width="1.8" />
+          </button>
+        </template>
+        <button
+          v-else
+          type="button"
+          class="activity-expand"
+          title="展开项目动态"
+          @click="activityCollapsed = false"
+        >
+          <span class="activity-expand-label">动态</span>
+          <em>{{ activities.length }}</em>
+        </button>
+      </aside>
       </div>
 
       <div v-else v-loading="detailLoading" class="pms-card detail-loading">
         <p class="detail-loading-tip">正在加载项目详情…</p>
       </div>
     </div>
+
+    <el-drawer v-model="activityMoreVisible" title="项目动态" size="min(520px, 94vw)">
+      <div v-loading="activityMoreLoading" class="activity-drawer">
+        <button
+          v-for="item in activityMoreRows"
+          :key="`more-${item.type}-${item.id}-${item.time}`"
+          type="button"
+          class="activity-drawer-item"
+          @click="openActivity(item)"
+        >
+          <div class="activity-drawer-tag">
+            <el-tag
+              size="small"
+              effect="light"
+              round
+              class="activity-type-tag"
+              :type="activityTagType(item)"
+            >
+              {{ item.typeLabel }}
+            </el-tag>
+            <span>{{ item.time }}</span>
+          </div>
+          <b>{{ item.title }}</b>
+          <span class="activity-drawer-meta">
+            {{ item.operatorName || '系统' }}
+            <template v-if="item.type === 'BUG' || item.type === 'PROD'">
+              · 点击查看问题详情
+            </template>
+          </span>
+        </button>
+        <el-empty
+          v-if="!activityMoreLoading && !activityMoreRows.length"
+          description="暂无动态"
+          :image-size="72"
+        />
+      </div>
+    </el-drawer>
 
     <el-dialog v-model="stageVisible" :title="stageForm.id ? '编辑阶段' : '新增阶段'" width="min(560px, 94vw)" align-center>
       <p v-if="stageReference" class="form-hint stage-ref">
@@ -5567,114 +5673,106 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text-3);
 }
 
-/* ---------------- 头部操作两行 + 近期动态悬浮把手 ---------------- */
+/* ---------------- 头部操作两行 + 右侧项目动态 ---------------- */
 /* 头部操作区强制两行：状态/设置一行，业务按钮一行 */
 .ops-break {
   flex-basis: 100%;
   height: 0;
 }
 
-/* 挂在详情卡片顶部右侧，像卡片上的一个小页签 */
-.activity-dock {
-  position: absolute;
-  right: 24px;
-  top: 0;
-  z-index: 10;
-  transform: translateY(-100%);
+.detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: start;
+  gap: 14px;
 }
 
-/* 默认只露这条横向小页签，不占用卡片内容区 */
-.dock-tab {
+.detail-layout.is-collapsed {
+  grid-template-columns: minmax(0, 1fr) 44px;
+}
+
+.detail-card {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.activity-card {
+  position: sticky;
+  top: 12px;
   display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 128px);
+  margin-bottom: 0;
+  padding: 14px;
+}
+
+.activity-card.is-collapsed {
   align-items: center;
-  gap: 6px;
-  padding: 4px 14px 5px;
-  border: 1px solid var(--pms-line);
-  border-bottom: 0;
-  border-radius: 8px 8px 0 0;
-  background: #fff;
-  box-shadow: 0 -2px 8px rgba(16, 35, 70, 0.06);
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--pms-text-2);
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  padding: 8px 4px;
 }
 
-.activity-dock:hover .dock-tab {
-  background: #f2f7ff;
-  color: var(--pms-primary, #356df3);
-}
-
-.dock-tab em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--pms-primary, #356df3);
-}
-
-.dock-panel {
-  position: absolute;
-  right: 0;
-  top: 100%;
-  width: 340px;
-  max-height: 360px;
-  padding: 10px 12px;
-  border: 1px solid var(--pms-line);
-  border-top: 0;
-  border-radius: 0 0 10px 10px;
-  background: #fff;
-  box-shadow: 0 10px 26px rgba(16, 35, 70, 0.16);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-6px);
-  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
-  pointer-events: none;
-}
-
-.activity-dock:hover .dock-panel {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-  pointer-events: auto;
-}
-
-.dock-head {
+.activity-card-head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--pms-line-soft);
 }
 
-.dock-head b {
-  font-size: 13px;
+.activity-card-head div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.activity-card-head b {
+  font-size: 13.5px;
   color: var(--pms-text);
 }
 
-.dock-head span {
+.activity-card-head span {
   font-size: 11.5px;
   color: var(--pms-text-3);
 }
 
-.dock-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--pms-line-soft, #f0f3f8);
+.activity-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pms-text-3);
+  font-family: inherit;
   font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
-.dock-foot span {
-  color: var(--pms-primary, #356df3);
-  cursor: pointer;
+.activity-toggle:hover {
+  background: var(--pms-bg-soft);
+  color: var(--pms-text-2);
+}
+
+.activity-card-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 96px;
+  overflow: hidden;
 }
 
 .activity-list {
+  flex: 1 1 auto;
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 264px;
   overflow-y: auto;
 }
 
@@ -5682,7 +5780,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 4px;
+  padding: 6px 4px;
   border-radius: 4px;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -5690,6 +5788,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .activity-item:hover {
   background: #f0f5ff;
+}
+
+.activity-type-tag {
+  font-weight: 500;
 }
 
 .activity-title {
@@ -5710,13 +5812,144 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 900px) {
-  .activity-dock {
-    right: 12px;
+.activity-empty {
+  margin: 0;
+  padding: 18px 0;
+  align-self: center;
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.activity-more {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: 2px;
+  margin-top: 8px;
+  padding: 3px 4px 3px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pms-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.activity-more:hover {
+  background: var(--pms-bg-soft);
+}
+
+.activity-drawer {
+  min-height: 160px;
+}
+
+.activity-drawer-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 9px;
+  background: var(--pms-surface);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.activity-drawer-item + .activity-drawer-item {
+  margin-top: 8px;
+}
+
+.activity-drawer-item:hover {
+  border-color: var(--pms-brand-line);
+  background: var(--pms-primary-weak);
+}
+
+.activity-drawer-tag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-drawer-tag span {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-drawer-item b {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.55;
+  color: var(--pms-text);
+}
+
+.activity-drawer-meta {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.activity-expand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--pms-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.activity-expand-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.16em;
+}
+
+.activity-expand em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1280px) {
+  .detail-layout,
+  .detail-layout.is-collapsed {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .dock-panel {
-    width: min(340px, calc(100vw - 40px));
+  .activity-card {
+    position: static;
+    max-height: none;
+  }
+
+  .activity-card.is-collapsed {
+    align-items: stretch;
+    padding: 10px 14px;
+  }
+
+  .activity-card.is-collapsed .activity-expand {
+    flex-direction: row;
+  }
+
+  .activity-card.is-collapsed .activity-expand-label {
+    writing-mode: horizontal-tb;
+    letter-spacing: normal;
   }
 }
 

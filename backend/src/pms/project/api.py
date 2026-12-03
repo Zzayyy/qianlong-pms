@@ -1546,7 +1546,14 @@ async def list_activities(
     """项目近期动态：最近的变更与风险 / 问题，按最后更新时间倒序。"""
     project = await service.get_project(session, project_id)
     await ensure_project_visible(session, context, project)
-    return ok(await service.list_recent_activities(session, project_id, limit=limit))
+    return ok(
+        await service.list_recent_activities(
+            session,
+            project_id,
+            limit=limit,
+            include_issues=context.has_permission("issue:view"),
+        )
+    )
 
 
 @router.get("/{project_id}/risks", summary="风险与问题列表")
