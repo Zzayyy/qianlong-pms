@@ -87,6 +87,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'products', name: 'products', component: () => import('@/views/Products.vue'), meta: { title: '产品列表', permission: 'crm:product:view' } },
       { path: 'configs', name: 'configs', component: () => import('@/views/Configs.vue'), meta: { title: '规则参数', permission: 'sys:config' } },
       { path: 'messages', name: 'messages', component: () => import('@/views/Messages.vue'), meta: { title: '我的消息' } },
+      { path: 'my-mails', name: 'my-mails', component: () => import('@/views/MyMails.vue'), meta: { title: '我的邮件' } },
       { path: 'mail', name: 'mail', component: () => import('@/views/Mail.vue'), meta: { title: '邮件中心', permission: 'sys:config' } },
       { path: 'audit', name: 'audit', component: () => import('@/views/Audit.vue'), meta: { title: '审计留痕', permission: 'sys:log:view' } },
       { path: '403', name: 'forbidden', component: () => import('@/views/Forbidden.vue'), meta: { title: '无权访问' } }

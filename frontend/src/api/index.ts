@@ -802,6 +802,29 @@ export const mailLogDetail = (id: string) => get<MailLogDetail>(`/mail/logs/${id
 
 export const resendMail = (id: string) => post<{ resent: boolean }>(`/mail/logs/${id}/resend`)
 
+/** 我的邮件：只包含发送成功且收件邮箱为当前用户的通知。 */
+export interface MyMailItem {
+  id: string
+  eventCode: string
+  eventName: string
+  subject: string
+  sentAt: string
+}
+
+export interface MyMailDetail extends MyMailItem {
+  recipient: string
+  body: string
+  bizType: string
+  bizId: string
+  /** 后端按业务单据解析出的详情路由，旧邮件也能直达具体页面 */
+  targetPath: string
+}
+
+export const myMails = (params: Record<string, unknown>) =>
+  get<Page<MyMailItem>>('/mail/inbox', params)
+
+export const myMailDetail = (id: string) => get<MyMailDetail>(`/mail/inbox/${id}`)
+
 /* ------------------------------ 看板 ------------------------------ */
 
 /** 我的待办项（工作台卡片：我的任务 / 我负责的项目 / 待确认日志 / 待审批变更等）。 */

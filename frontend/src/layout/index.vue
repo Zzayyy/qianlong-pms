@@ -123,6 +123,8 @@ const navSections: NavSection[] = [
     key: 'mail',
     label: '邮件',
     items: [
+      // 个人邮件箱：每人只看发给自己的系统邮件，与管理员「邮件中心」分离
+      { path: '/my-mails', label: '我的邮件', icon: Mail },
       { path: '/mail', label: '邮件中心', icon: Mail, permission: 'sys:config' }
     ]
   },

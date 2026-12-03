@@ -453,6 +453,113 @@ async def reset_template(
     return ok({"eventCode": event_code, "reset": True})
 
 
+def _event_name(event_code: str) -> str:
+    """邮件事件显示名；未知事件回落编码。"""
+    if event_code == "MANUAL":
+        return "手动发送"
+    return mail.DEFAULT_TEMPLATES.get(event_code, {}).get("name", event_code)
+
+
+async def _current_email(session: AsyncSession, context: AuthContext) -> str:
+    """当前用户收件邮箱；未维护邮箱时返回空串。"""
+    user = await session.get(SysUser, context.user_id)
+    return (user.email or "").strip() if user is not None else ""
+
+
+@router.get("/inbox", summary="我的邮件")
+async def my_inbox(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions())],
+    pagination: Annotated[Pagination, Depends(get_pagination)],
+    keyword: Annotated[str, Query(max_length=128)] = "",
+) -> object:
+    """当前用户收到的系统邮件（只回已发送成功、收件邮箱属于本人的记录）。"""
+    email = await _current_email(session, context)
+    if not email:
+        return paged([], 0, pagination.page_num, pagination.page_size)
+    conditions = [
+        SysMailLog.deleted == 0,
+        SysMailLog.status == mail.MAIL_SENT,
+        func.lower(SysMailLog.recipient) == email.lower(),
+    ]
+    if keyword.strip():
+        conditions.append(SysMailLog.subject.like(f"%{keyword.strip()}%"))
+    total = int(
+        (
+            await session.execute(
+                select(func.count(SysMailLog.id)).where(*conditions)
+            )
+        ).scalar_one()
+        or 0
+    )
+    result = await session.execute(
+        select(SysMailLog)
+        .where(*conditions)
+        .order_by(SysMailLog.sent_at.desc(), SysMailLog.id.desc())
+        .offset(pagination.offset)
+        .limit(pagination.page_size)
+    )
+    rows = list(result.scalars().all())
+    return paged(
+        [
+            {
+                "id": row.id,
+                "eventCode": row.event_code,
+                "eventName": _event_name(row.event_code),
+                "subject": row.subject,
+                "sentAt": row.sent_at.isoformat(sep=" ") if row.sent_at else "",
+            }
+            for row in rows
+        ],
+        total,
+        pagination.page_num,
+        pagination.page_size,
+    )
+
+
+@router.get("/inbox/{log_id}", summary="我的邮件详情")
+async def my_inbox_detail(
+    log_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions())],
+) -> object:
+    """查看本人收到的单封邮件；收件人不是本人时按不存在处理。"""
+    email = await _current_email(session, context)
+    row = await session.get(SysMailLog, log_id)
+    if (
+        not email
+        or row is None
+        or row.deleted != 0
+        or row.status != mail.MAIL_SENT
+        or (row.recipient or "").strip().lower() != email.lower()
+    ):
+        raise NotFoundError("邮件不存在")
+    target_path = ""
+    if row.biz_id:
+        if row.biz_type == "PROJECT":
+            target_path = f"/projects/{row.biz_id}"
+        elif row.biz_type == "ISSUE":
+            from pms.issue.models import IssIssue
+
+            issue = await session.get(IssIssue, row.biz_id)
+            prefix = "prod-issues" if issue is not None and issue.issue_type == "PROD" else "bugs"
+            target_path = f"/{prefix}/{row.biz_id}"
+    return ok(
+        {
+            "id": row.id,
+            "eventCode": row.event_code,
+            "eventName": _event_name(row.event_code),
+            "subject": row.subject,
+            "body": row.body,
+            "recipient": row.recipient,
+            "bizType": row.biz_type,
+            "bizId": row.biz_id,
+            "targetPath": target_path,
+            "sentAt": row.sent_at.isoformat(sep=" ") if row.sent_at else "",
+        }
+    )
+
+
 @router.get("/logs", summary="邮件发送记录")
 async def list_logs(
     session: Annotated[AsyncSession, Depends(get_session)],

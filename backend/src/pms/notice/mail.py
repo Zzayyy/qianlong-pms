@@ -79,7 +79,7 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             "<b>合同金额：</b>{{ project.amount }} 元<br>"
             "<b>审批层级：</b>{{ project.approvalLevel }}<br>"
             "<b>提交时间：</b>{{ time }}</p>"
-            '<p><a href="{{ link }}" style="color:#1f4fd8;">前往系统处理</a></p>'
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看项目详情</a></p>'
         ),
     },
     {
@@ -130,7 +130,7 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             "<p><b>变更编号：</b>{{ change.code }}<br><b>标题：</b>{{ change.title }}<br>"
             "<b>级别：</b>{{ change.level or '待评估' }}<br>"
             "<b>申请人：</b>{{ operator.name }}</p>"
-            '<p><a href="{{ link }}" style="color:#1f4fd8;">前往处理</a></p>'
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看变更详情</a></p>'
         ),
     },
     {
@@ -185,7 +185,7 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             "<b>所属项目：</b>{{ issue.projectName or '—' }}<br>"
             "<b>所属产品：</b>{{ issue.productName or '—' }}<br>"
             "<b>发现日期：</b>{{ issue.foundDate or '—' }}</p>"
-            '<p><a href="{{ link }}" style="color:#1f4fd8;">前往系统处理</a></p>'
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
         ),
     },
 )

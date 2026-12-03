@@ -289,7 +289,7 @@ async def _notify_project(
                 "operator": {"name": await mail_service.user_name(session, operator_id)},
                 "reason": reason,
                 "time": date.today().isoformat(),
-                "link": "/projects",
+                "link": f"/projects/{project.id}",
             },
         )
     except Exception:  # noqa: BLE001 - 邮件失败不影响业务事务

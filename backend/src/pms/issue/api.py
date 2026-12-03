@@ -153,7 +153,9 @@ async def _notify_owner(
                 },
                 "operator": {"name": await mail_service.user_name(session, operator_id)},
                 "time": date.today().isoformat(),
-                "link": "/prod-issues" if is_prod else "/bugs",
+                "link": (
+                    f"/prod-issues/{issue.id}" if is_prod else f"/bugs/{issue.id}"
+                ),
             },
         )
     except Exception:  # noqa: BLE001 - 邮件失败不影响问题登记
