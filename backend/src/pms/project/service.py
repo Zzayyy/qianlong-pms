@@ -880,6 +880,7 @@ async def change_status(
         title="变更项目状态",
         reason=reason,
         operator_id=operator_id,
+        change_type="SCHEDULE",
         pairs=[("项目状态", _status_text(before_status), _status_text(project.status))],
     )
     await _notify_project(session, "PROJECT_STATUS_CHANGED", project, operator_id, reason)

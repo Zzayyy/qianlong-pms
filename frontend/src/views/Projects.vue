@@ -3551,17 +3551,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <div class="plan-title">
                   <h4>阶段</h4>
                   <span class="count-chip">{{ stages.length }}</span>
-                  <span class="plan-tip">按计划周期跟踪各阶段的负责人与进度</span>
-                </div>
-                <div class="plan-ops">
-                  <el-button
-                    size="small"
-                    type="primary"
-                    :disabled="!canManageNode"
-                    @click="openStage()"
-                  >
-                    新增阶段
-                  </el-button>
                 </div>
               </div>
               <el-table :data="stages" size="small" row-key="id" class="plan-table">
@@ -3633,7 +3622,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     </el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column label="操作" width="168" fixed="right">
+                <el-table-column label="操作" width="120" fixed="right">
                   <template #default="{ row }">
                     <div class="ops-cell">
                       <el-button
@@ -3647,19 +3636,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                       <el-button link type="primary" :disabled="!canManageNode" @click="openStage(row)">
                         编辑
                       </el-button>
-                      <el-button link type="danger" :disabled="!canManageNode" @click="removeStage(row)">
-                        删除
-                      </el-button>
                     </div>
                   </template>
                 </el-table-column>
               </el-table>
             </template>
-            <el-empty v-else description="还没有阶段，建议按「需求 / 开发 / 测试 / 上线」拆分" :image-size="64">
-              <el-button v-if="canManageNode" size="small" type="primary" @click="openStage()">
-                新增阶段
-              </el-button>
-            </el-empty>
+            <el-empty v-else description="当前项目暂无阶段" :image-size="64" />
           </el-tab-pane>
 
           <el-tab-pane

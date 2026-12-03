@@ -112,6 +112,10 @@ def _request_out(
         "submitterId": request.submitter_id,
         "pmId": request.pm_id,
         "submitTime": request.submit_time,
+        # 精确到分钟：编辑留痕的「变更时间」、审批变更的辅助时间都取这条
+        "createTime": request.create_time.strftime("%Y-%m-%d %H:%M")
+        if request.create_time
+        else "",
         "approveTime": request.approve_time,
         "closeTime": request.close_time,
         "baselineBefore": request.baseline_before,

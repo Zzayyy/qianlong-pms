@@ -183,6 +183,19 @@ const TABS = computed(() => {
 const tab = ref('ALL')
 const activeOrigin = computed(() => TABS.value.find((item) => item.key === tab.value)?.origin || '')
 
+/** 时间列：编辑留痕是实际变更时间，审批变更是提交时间。 */
+const timeColumnLabel = computed(() =>
+  activeOrigin.value === 'INLINE'
+    ? '变更时间'
+    : activeOrigin.value === 'APPROVAL'
+      ? '提交时间'
+      : '时间'
+)
+const rowTime = (row: any) =>
+  row.origin === 'INLINE'
+    ? row.createTime || row.submitTime || '—'
+    : row.submitTime || row.createTime || '—'
+
 /** 状态下拉：只在来源为「全部 / 审批变更」时出现，编辑留痕固定是已生效。 */
 const STATUS_OPTIONS = [
   'DRAFT',
@@ -880,6 +893,11 @@ watch(
             </div>
           </template>
         </el-table-column>
+        <el-table-column label="变更内容" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="change-content">{{ row.content || row.reason || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="类型" width="84">
           <template #default="{ row }">{{ typeText(row.changeType) }}</template>
         </el-table-column>
@@ -914,9 +932,9 @@ watch(
             <span class="num-cell">{{ Number(row.scheduleImpactDays || 0) }} 天</span>
           </template>
         </el-table-column>
-        <el-table-column label="提交时间" width="110" class-name="pms-mobile-hide">
+        <el-table-column :label="timeColumnLabel" width="150" class-name="pms-mobile-hide">
           <template #default="{ row }">
-            <span class="muted">{{ row.submitTime || '—' }}</span>
+            <span class="muted">{{ rowTime(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column v-if="showEmergencyColumn" label="标记" width="76">
@@ -1123,7 +1141,10 @@ watch(
               <p class="detail-meta">
                 {{ request.requestCode }} · {{ typeText(request.changeType) }}
                 <template v-if="request.projectName"> · {{ request.projectName }}</template>
-                <template v-if="request.submitTime"> · 提交于 {{ request.submitTime }}</template>
+                <template v-if="isInline">
+                  <template v-if="request.createTime"> · 变更于 {{ request.createTime }}</template>
+                </template>
+                <template v-else-if="request.submitTime"> · 提交于 {{ request.submitTime }}</template>
               </p>
             </div>
             <div class="detail-tags">
@@ -1641,6 +1662,10 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.change-content {
+  color: var(--pms-text-2);
 }
 
 .muted {
