@@ -3507,11 +3507,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
 
         <div class="metrics">
-          <div class="metric">
+          <div class="metric is-progress">
             <span>进度</span>
             <b>{{ Math.round(Number(detail.progress || 0)) }}%</b>
           </div>
-          <div class="metric">
+          <div class="metric is-hours">
             <el-tooltip
               content="预计工时 / 实际工时；预计工时在「编辑项目信息」里填，未填时取任务计划工时合计"
               placement="top"
@@ -3520,15 +3520,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </el-tooltip>
             <b>{{ hoursText(detail.planHours, detail.actualHours) }}</b>
           </div>
-          <div class="metric">
+          <div class="metric is-plan">
             <span>计划周期</span>
             <b>{{ detail.planStart || '—' }} ~ {{ detail.planEnd || '—' }}</b>
           </div>
-          <div v-if="canViewAmount" class="metric">
+          <div v-if="canViewAmount" class="metric is-amount">
             <span>合同额</span>
             <b>{{ money(detail.contractAmount) }}</b>
           </div>
-          <div class="metric">
+          <div class="metric" :class="`is-health-${healthMeta(detail.health).key}`">
             <span>健康度</span>
             <b>{{ healthMeta(detail.health).label }}</b>
           </div>
@@ -5869,6 +5869,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .metric {
+  --metric-tone: var(--pms-text-3);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -5879,9 +5880,68 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   background: #fafbfe;
 }
 
+.metric.is-progress {
+  --metric-tone: var(--pms-primary);
+  background: #f7faff;
+}
+
+.metric.is-hours {
+  --metric-tone: var(--pms-teal);
+  background: #f6fcfa;
+}
+
+.metric.is-plan {
+  --metric-tone: var(--pms-purple);
+  background: #faf8ff;
+}
+
+.metric.is-amount {
+  --metric-tone: var(--pms-warn);
+  background: #fffcf6;
+}
+
+.metric.is-health-green {
+  --metric-tone: var(--pms-teal);
+  background: #f6fcfa;
+}
+
+.metric.is-health-yellow {
+  --metric-tone: var(--pms-warn);
+  background: #fffcf4;
+}
+
+.metric.is-health-red {
+  --metric-tone: var(--pms-danger);
+  background: #fff8f8;
+}
+
+.metric.is-health-green b {
+  color: var(--pms-ok);
+}
+
+.metric.is-health-yellow b {
+  color: var(--pms-warn);
+}
+
+.metric.is-health-red b {
+  color: var(--pms-danger);
+}
+
 .metric span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11.5px;
   color: var(--pms-text-3);
+}
+
+.metric span::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--metric-tone);
+  content: '';
 }
 
 .metric b {

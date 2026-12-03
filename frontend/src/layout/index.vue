@@ -1542,7 +1542,7 @@ const markAllNotices = async () => {
   gap: 6px;
   height: 28px;
   padding: 0 8px 0 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--pms-line);
   border-radius: 7px;
   color: var(--pms-text-2);
   font-size: 12.5px;
