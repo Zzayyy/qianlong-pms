@@ -259,6 +259,11 @@ class ProjectBasicIn(BaseModel):
     `reason` 为必填的变更原因（字段确有变化时校验），用于生成变更留痕。
     """
 
+    projectName: str | None = Field(default=None, min_length=1, max_length=50)
+    #: 简要说明（一句话讲清项目做什么，限 200 字）
+    summary: str | None = Field(default=None, max_length=200)
+    #: 关联客户；传 0 表示解除关联
+    customerId: int | None = Field(default=None, ge=0)
     deptId: int | None = Field(default=None, ge=0)
     contractAmount: float | None = Field(default=None, ge=0)
     # 项目级预计工时（小时）：填了就用它，详情卡片按「预计 / 实际」展示
@@ -615,11 +620,11 @@ async def update_project(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
 ) -> object:
-    """维护立项后仍需调整的基础信息：所属部门、合同金额、计划周期、自动通知开关。
+    """维护立项后仍需调整的基础信息：名称、简要说明、关联客户、所属部门、合同金额、计划周期、自动通知开关。
 
     改金额时草稿态会同步重算审批层级，避免提交审批时阈值与表单不一致；
     计划日期未出现在请求体里表示「不修改」，显式传 null 表示清空。
-    其它字段（名称、编码、状态）仍走各自的专用接口。
+    其它字段（编码、状态、项目经理、总监）仍走各自的专用接口。
     """
     project = await service.get_project(session, project_id)
     await ensure_project_manager(session, context, project)
@@ -627,6 +632,9 @@ async def update_project(
     updated = await service.update_project_basic(
         session,
         project_id,
+        project_name=body.projectName,
+        summary=body.summary,
+        customer_id=body.customerId,
         dept_id=body.deptId,
         contract_amount=body.contractAmount,
         plan_hours=body.planHours,

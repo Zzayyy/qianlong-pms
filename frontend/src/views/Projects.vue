@@ -26,6 +26,7 @@ import {
   createProject,
   createRisk,
   createStage,
+  customerDetail,
   deleteProjectFile,
   deleteRisk,
   deleteStage,
@@ -707,6 +708,9 @@ const loadRisks = async () => {
 const alerts = ref<any[]>([])
 const alertsLoading = ref(false)
 const alertConverting = ref('')
+/** 列表默认只露 3 条，条数多时折叠，避免预警把风险台账挤出首屏 */
+const ALERT_PREVIEW_LIMIT = 3
+const alertExpanded = ref(false)
 
 const ALERT_LEVEL: Record<string, { label: string; type: 'danger' | 'warning' | 'info' }> = {
   HIGH: { label: '高', type: 'danger' },
@@ -714,6 +718,22 @@ const ALERT_LEVEL: Record<string, { label: string; type: 'danger' | 'warning' | 
   LOW: { label: '低', type: 'info' }
 }
 const alertLevel = (code: string) => ALERT_LEVEL[String(code || '')] || ALERT_LEVEL.MEDIUM
+
+/** 头部等级分布：如「高 4 · 中 2」，一眼看出严重程度而不用逐条看 */
+const alertLevelStats = computed(() =>
+  (['HIGH', 'MEDIUM', 'LOW'] as const)
+    .map((code) => ({
+      code,
+      ...ALERT_LEVEL[code],
+      count: alerts.value.filter((item) => item.level === code).length
+    }))
+    .filter((item) => item.count > 0)
+)
+/** 折叠态只展示优先级最高的前几条（后端已按等级排序） */
+const alertVisible = computed(() =>
+  alertExpanded.value ? alerts.value : alerts.value.slice(0, ALERT_PREVIEW_LIMIT)
+)
+const alertFoldable = computed(() => alerts.value.length > ALERT_PREVIEW_LIMIT)
 
 /** 风险来源：人工登记 / 日志自动生成 / 预警转正 */
 const RISK_SOURCE: Record<string, { label: string; type: 'info' | 'success' | 'warning' }> = {
@@ -1805,16 +1825,22 @@ const doChangePm = async (target: string) => {
   await load()
 }
 
-/* 基础信息（所属部门 / 合同金额 / 预计工时 / 计划周期）：立项后列表里不可改，详情顶部「编辑信息」维护 */
+/* 基础信息（名称 / 说明 / 客户 / 部门 / 合同金额 / 预计工时 / 计划周期）：立项后列表里不可改，详情顶部「编辑信息」维护 */
 const basicVisible = ref(false)
 const basicSaving = ref(false)
 const basicForm = ref<{
+  projectName: string
+  summary: string
+  customerId: string
   deptId: string | number
   contractAmount: number
   planHours: number
   planStart: string
   planEnd: string
 }>({
+  projectName: '',
+  summary: '',
+  customerId: '',
   deptId: '',
   contractAmount: 0,
   planHours: 0,
@@ -1841,8 +1867,11 @@ const toggleNotify = async (value: any) => {
   }
 }
 
-const openBasic = () => {
+const openBasic = async () => {
   basicForm.value = {
+    projectName: String(detail.value.projectName || ''),
+    summary: String(detail.value.summary || ''),
+    customerId: String(detail.value.customerId || ''),
     deptId: String(detail.value.deptId || ''),
     contractAmount: Number(detail.value.contractAmount || 0),
     planHours: Number(detail.value.planHours || 0),
@@ -1850,9 +1879,28 @@ const openBasic = () => {
     planEnd: String(detail.value.planEnd || '')
   }
   basicVisible.value = true
+  await loadCustomers()
+  // 客户列表可能分页截断或当前账号无 CRM 权限：补一条占位，避免把已关联客户显示成裸 ID
+  const customerId = basicForm.value.customerId
+  if (customerId && !customerOptions.value.some((item) => item.id === customerId)) {
+    try {
+      const data: any = await customerDetail(customerId)
+      customerOptions.value.unshift({
+        id: customerId,
+        label: `${data?.customerName || '未命名客户'}${data?.customerCode ? `（${data.customerCode}）` : ''}`
+      })
+    } catch {
+      customerOptions.value.unshift({ id: customerId, label: `客户 ${customerId}` })
+    }
+  }
 }
 const saveBasic = async () => {
-  const { deptId, contractAmount, planHours, planStart, planEnd } = basicForm.value
+  const { projectName, summary, customerId, deptId, contractAmount, planHours, planStart, planEnd } =
+    basicForm.value
+  if (!projectName.trim()) {
+    ElMessage.warning('项目名称不能为空')
+    return
+  }
   if (planStart && planEnd && planStart > planEnd) {
     ElMessage.warning('计划开始日期不能晚于计划结束日期')
     return
@@ -1862,6 +1910,10 @@ const saveBasic = async () => {
   basicSaving.value = true
   try {
     await updateProject(detail.value.id, {
+      projectName: projectName.trim(),
+      summary: summary.trim(),
+      // 0 表示清空关联客户
+      customerId: Number(customerId || 0),
       deptId: deptId || 0,
       contractAmount: Number(contractAmount || 0),
       planHours: Number(planHours || 0),
@@ -3162,13 +3214,50 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </template>
     </el-dialog>
 
-    <!-- 立项后仍可维护的基础信息：所属部门 / 合同金额 -->
-    <el-dialog v-model="basicVisible" title="编辑项目信息" width="min(460px, 92vw)" append-to-body>
-      <div class="basic-form">
+    <!-- 立项后仍可维护的基础信息：名称 / 说明 / 客户 / 部门 / 金额 / 工时 / 周期 -->
+    <el-dialog v-model="basicVisible" title="编辑项目信息" width="min(560px, 94vw)" append-to-body>
+      <div class="form-grid">
+        <div class="field span-2">
+          <label>项目名称 <em>*</em></label>
+          <el-input
+            v-model="basicForm.projectName"
+            maxlength="50"
+            show-word-limit
+            placeholder="如：XX 客户订单系统中台建设（50 字以内）"
+          />
+        </div>
+        <div class="field span-2">
+          <label>简要说明<span class="optional">200 字以内</span></label>
+          <el-input
+            v-model="basicForm.summary"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="一句话说清项目要解决什么问题、交付什么"
+          />
+        </div>
         <div class="field">
           <label>所属部门<span class="optional">默认总公司</span></label>
           <el-select v-model="basicForm.deptId" filterable clearable placeholder="默认总公司">
             <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>关联客户</label>
+          <el-select
+            v-model="basicForm.customerId"
+            filterable
+            clearable
+            :loading="customerLoading"
+            placeholder="不关联客户"
+          >
+            <el-option
+              v-for="item in customerOptions"
+              :key="item.id"
+              :label="item.label"
+              :value="item.id"
+            />
           </el-select>
         </div>
         <div class="field">
@@ -3184,7 +3273,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             controls-position="right"
           />
         </div>
-        <div class="field">
+        <div class="field span-2">
           <label>计划周期<span class="optional">清空即未排期</span></label>
           <div class="basic-range">
             <el-date-picker
@@ -3766,10 +3855,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-table-column>
             </el-table>
             <el-empty v-else description="该项目暂无 Bug / 生产问题" :image-size="64" />
-
-            <p class="issue-tip">
-              工时占比 = 问题工时 / 项目实际工时；问题工时需在日志中关联问题后统计（下一步接入）。
-            </p>
           </el-tab-pane>
 
           <el-tab-pane v-if="canViewTeamLogs" label="团队日志" name="logs" lazy>
@@ -3856,14 +3941,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <!-- 系统预警：进度延期、日志问题，确认后才进风险台账 -->
             <div v-if="alerts.length" class="alert-panel">
               <div class="alert-head">
-                <h4>待处理预警 <i>{{ alerts.length }}</i></h4>
-                <span class="block-tip">进度延期与日志问题自动推导，确认后才计入风险台账</span>
+                <h4 title="进度延期与日志问题自动推导，确认后才计入风险台账">
+                  待处理预警 <i>{{ alerts.length }}</i>
+                </h4>
+                <div class="alert-stats">
+                  <span
+                    v-for="item in alertLevelStats"
+                    :key="item.code"
+                    class="alert-stat"
+                    :class="`is-${item.type}`"
+                  >
+                    {{ item.label }} {{ item.count }}
+                  </span>
+                </div>
                 <span class="pane-spacer"></span>
+                <span v-if="!canManageRisk" class="alert-tip">仅项目经理 / PMO 可处理</span>
                 <el-button link type="primary" size="small" :loading="alertsLoading" @click="loadAlerts">
                   刷新
                 </el-button>
               </div>
-              <div v-for="item in alerts" :key="item.key" class="alert-item">
+              <div v-for="item in alertVisible" :key="item.key" class="alert-item">
                 <el-tag size="small" effect="plain" :type="alertLevel(item.level).type">
                   {{ alertLevel(item.level).label }}
                 </el-tag>
@@ -3874,25 +3971,24 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     {{ item.evidence }}
                   </div>
                 </div>
-                <div class="alert-ops">
+                <div v-if="canManageRisk" class="alert-ops">
                   <el-button
                     size="small"
                     type="primary"
                     plain
-                    :disabled="!canManageRisk"
                     :loading="alertConverting === item.key"
                     @click="convertAlert(item)"
                   >
                     转为风险
                   </el-button>
-                  <el-button size="small" link :disabled="!canManageRisk" @click="ignoreAlert(item)">
-                    忽略 7 天
-                  </el-button>
+                  <el-button size="small" link @click="ignoreAlert(item)"> 忽略 7 天 </el-button>
                 </div>
               </div>
-              <p v-if="!canManageRisk" class="alert-hint">
-                预警由系统自动推导，仅项目经理 / PMO 可转为风险或忽略
-              </p>
+              <div v-if="alertFoldable" class="alert-more">
+                <el-button link type="primary" size="small" @click="alertExpanded = !alertExpanded">
+                  {{ alertExpanded ? '收起' : `展开剩余 ${alerts.length - ALERT_PREVIEW_LIMIT} 条` }}
+                </el-button>
+              </div>
             </div>
 
             <div class="list-head risk-head">
@@ -5005,12 +5101,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text-2);
 }
 
-.basic-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .basic-range {
   display: flex;
   align-items: center;
@@ -5667,12 +5757,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text-3);
 }
 
-.issue-tip {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--pms-text-3);
-}
-
 /* ---------------- 头部操作两行 + 右侧项目动态 ---------------- */
 /* 头部操作区强制两行：状态/设置一行，业务按钮一行 */
 .ops-break {
@@ -5996,11 +6080,47 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-weight: 600;
 }
 
+.alert-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.alert-stat {
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  background: #f4f5f7;
+  color: var(--pms-text-3);
+}
+
+.alert-stat.is-danger {
+  background: #fef0f0;
+  color: #d93026;
+}
+
+.alert-stat.is-warning {
+  background: #fff4e5;
+  color: #b96a00;
+}
+
+.alert-stat.is-info {
+  background: #eef2f8;
+  color: #4a6382;
+}
+
+.alert-tip {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
 .alert-item {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 9px 0;
+  padding: 7px 0;
   border-top: 1px dashed #f0e0c8;
 }
 
@@ -6041,10 +6161,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   gap: 4px;
 }
 
-.alert-hint {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  color: var(--pms-text-3);
+/* 折叠入口：贴右侧，避免额外占一行高度 */
+.alert-more {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px dashed #f0e0c8;
 }
 
 .detail-head {

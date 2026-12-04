@@ -161,6 +161,18 @@ async def _dept_label(session: AsyncSession, dept_id: int) -> str:
     return row.dept_name if row is not None else str(dept_id)
 
 
+async def _customer_label(session: AsyncSession, customer_id: int | None) -> str:
+    """客户名称（留痕里不展示雪花 ID）；未关联或已删除时返回空串/ID。"""
+    if not customer_id:
+        return ""
+    from pms.crm.models import CrmCustomer
+
+    row = await session.get(CrmCustomer, customer_id)
+    if row is None or row.deleted:
+        return str(customer_id)
+    return row.customer_name or str(customer_id)
+
+
 async def _user_label(session: AsyncSession, user_id: int) -> str:
     """人员姓名（留痕里不展示雪花 ID）。"""
     if not user_id:
@@ -462,6 +474,9 @@ async def update_project_basic(
     session: AsyncSession,
     project_id: int,
     *,
+    project_name: str | None = None,
+    summary: str | None = None,
+    customer_id: int | None = None,
     dept_id: int | None = None,
     contract_amount: float | None = None,
     plan_hours: float | None = None,
@@ -471,9 +486,10 @@ async def update_project_basic(
     operator_id: int = 0,
     reason: str = "",
 ) -> PrjProject:
-    """编辑立项后仍可维护的基础信息（所属部门 / 合同金额 / 预计工时 / 计划周期 / 自动通知）。
+    """编辑立项后仍可维护的基础信息（名称 / 说明 / 客户 / 部门 / 金额 / 工时 / 周期 / 自动通知）。
 
-    约定：`dept_id` / `contract_amount` / `plan_hours` / `notify_enabled` 传 None 表示不修改；
+    约定：`project_name` / `summary` / `customer_id` / `dept_id` / `contract_amount` /
+    `plan_hours` / `notify_enabled` 传 None 表示不修改（`customer_id` 传 0 表示解除关联）；
     `plan_start` / `plan_end` 用 `UNSET` 表示不修改、传 None 表示清空，便于前端把日期
     改回「未排期」。部门传 0 视为「未选择」，回落到总公司；合同金额变化时草稿态同步
     重算审批层级。
@@ -481,6 +497,9 @@ async def update_project_basic(
     字段确有变化时写一条「编辑项目基础信息」变更留痕，`reason` 必填。
     """
     project = await _get_project(session, project_id)
+    before_name = project.project_name
+    before_summary = project.summary or ""
+    before_customer = await _customer_label(session, project.customer_id)
     before_dept = await _dept_label(session, project.dept_id)
     before_amount = _money_text(project.contract_amount)
     before_hours = _hours_text(project.plan_hours)
@@ -493,6 +512,15 @@ async def update_project_basic(
     next_end = project.plan_end if isinstance(plan_end, _UnsetType) else plan_end
     if next_start and next_end and str(next_start) > str(next_end):
         raise BizRuleError("计划开始日期不能晚于计划结束日期")
+    if project_name is not None:
+        name = project_name.strip()
+        if not name:
+            raise BizRuleError("项目名称不能为空")
+        project.project_name = name
+    if summary is not None:
+        project.summary = summary.strip()
+    if customer_id is not None:
+        project.customer_id = customer_id or None
     if dept_id is not None:
         project.dept_id = dept_id or await default_dept_id(session)
     if contract_amount is not None:
@@ -516,6 +544,9 @@ async def update_project_basic(
         reason=reason,
         operator_id=operator_id,
         pairs=[
+            ("项目名称", before_name, project.project_name),
+            ("简要说明", before_summary, project.summary or ""),
+            ("关联客户", before_customer, await _customer_label(session, project.customer_id)),
             ("所属部门", before_dept, await _dept_label(session, project.dept_id)),
             ("合同金额", before_amount, _money_text(project.contract_amount)),
             ("预计工时", before_hours, _hours_text(project.plan_hours)),
