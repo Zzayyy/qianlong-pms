@@ -66,6 +66,12 @@ def _group_of(key: str) -> str:
     return "DEFAULT"
 
 
+def _stored_group_of(key: str, stored: str) -> str:
+    """已入库参数的分组：空的或模型默认值 `DEFAULT` 都按 key 前缀重新归组。"""
+    group = (stored or "").strip()
+    return group if group and group != "DEFAULT" else _group_of(key)
+
+
 @router.get("/configs", summary="系统参数列表")
 async def list_configs(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -82,7 +88,7 @@ async def list_configs(
                 configKey=key,
                 configValue=row.config_value if row else default_value,
                 valueType=config_type(key),
-                groupName=(row.group_name or _group_of(key)) if row else _group_of(key),
+                groupName=_stored_group_of(key, row.group_name) if row else _group_of(key),
                 defaultValue=default_value,
                 remark=effective_remark(key, row.remark if row else ""),
                 builtin=row.builtin if row else 1,

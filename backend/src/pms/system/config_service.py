@@ -31,6 +31,7 @@ _OPTIONAL_EMPTY: Final[frozenset[str]] = frozenset(
         "notify.mail.smtpHost",
         "notify.mail.smtpUser",
         "notify.mail.smtpFrom",
+        "notify.mail.fromName",
         "notify.mail.password",
         "notify.mail.testTo",
     }
@@ -192,6 +193,10 @@ class ConfigService:
                 continue
             if remark and effective_remark(key, row.remark) != (row.remark or ""):
                 row.remark = remark
+                changed = True
+            # 早期保存的参数没写分组，会落到模型默认值 DEFAULT；按 key 前缀回填
+            if not (row.group_name or "").strip() or row.group_name == "DEFAULT":
+                row.group_name = _group_of(key)
                 changed = True
         if count or changed:
             await self._session.flush()

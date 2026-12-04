@@ -177,7 +177,7 @@ onMounted(load)
             class="mail-row"
             @click="openDetail(row)"
           >
-            <span class="mail-sender">PMS 项目管理</span>
+            <span class="mail-sender">{{ row.fromName || 'PMS 项目管理' }}</span>
             <span class="mail-subject">
               <b>{{ row.subject }}</b>
               <em>{{ row.eventName }}</em>
@@ -209,7 +209,7 @@ onMounted(load)
           <h3>{{ detail.subject }}</h3>
           <div class="mail-meta">
             <span>发件人</span>
-            <b>PMS 项目管理</b>
+            <b>{{ detail.fromName || 'PMS 项目管理' }}</b>
             <span>收件人</span>
             <b>{{ detail.recipient }}</b>
             <span>发送时间</span>

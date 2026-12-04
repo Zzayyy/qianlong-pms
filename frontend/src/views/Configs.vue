@@ -57,7 +57,7 @@ const isMuted = (row: Row) => {
   const enabler = HEALTH_ENABLER[row.configKey]
   if (!enabler) return false
   const target = rows.value.find((item) => item.configKey === enabler)
-  return Boolean(target) && !target.editValue
+  return Boolean(target && !target.editValue)
 }
 
 const dirtyRows = computed(() => rows.value.filter((row) => isDirty(row)))

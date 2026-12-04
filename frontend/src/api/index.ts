@@ -821,6 +821,8 @@ export interface MyMailItem {
   eventCode: string
   eventName: string
   subject: string
+  /** 发件人显示名，取系统参数 notify.mail.fromName */
+  fromName: string
   sentAt: string
 }
 

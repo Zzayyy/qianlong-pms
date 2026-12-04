@@ -548,6 +548,8 @@ async def my_inbox(
         .limit(pagination.page_size)
     )
     rows = list(result.scalars().all())
+    account = await mail.load_account(session)
+    sender_name = account.from_name or "PMS 项目管理"
     return paged(
         [
             {
@@ -555,6 +557,7 @@ async def my_inbox(
                 "eventCode": row.event_code,
                 "eventName": _event_name(row.event_code),
                 "subject": row.subject,
+                "fromName": sender_name,
                 "sentAt": row.sent_at.isoformat(sep=" ") if row.sent_at else "",
             }
             for row in rows
@@ -600,6 +603,7 @@ async def my_inbox_detail(
             "subject": row.subject,
             "body": row.body,
             "recipient": row.recipient,
+            "fromName": (await mail.load_account(session)).from_name or "PMS 项目管理",
             "bizType": row.biz_type,
             "bizId": row.biz_id,
             "targetPath": target_path,
