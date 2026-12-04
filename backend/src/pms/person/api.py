@@ -63,10 +63,12 @@ async def profile(
     ],
     dateFrom: Annotated[str, Query()] = "",
     dateTo: Annotated[str, Query()] = "",
+    trendMonths: Annotated[int, Query(ge=6, le=12)] = 6,
 ) -> object:
     """某人区间内的项目、任务、Bug、生产问题、工时与日志情况。
 
-    默认最近 30 天；仅本人、管理范围内人员与直属上级可查看。
+    默认最近 30 天；`trendMonths` 控制趋势图月数（6 或 12）。
+    仅本人、管理范围内人员与直属上级可查看。
     """
     return ok(
         await service.profile(
@@ -75,5 +77,6 @@ async def profile(
             user_id,
             date_from=dateFrom,
             date_to=dateTo,
+            trend_months=trendMonths,
         )
     )

@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import cast
 
 from sqlalchemy import and_, case, func, or_, select
@@ -41,6 +41,8 @@ def _as_date(value: object) -> date | None:
     """把数据库日期 / 字符串统一成 `date`，空值返回 None。"""
     if value is None:
         return None
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     text = str(value).strip()
@@ -383,36 +385,98 @@ async def _log_quality(
     }
 
 
+def _month_start_offset(day: date, months_back: int) -> date:
+    """返回 `day` 所在月份往前 N 个月的月初。"""
+    year = day.year
+    month = day.month - months_back
+    while month <= 0:
+        month += 12
+        year -= 1
+    return date(year, month, 1)
+
+
+def _month_end(day: date) -> date:
+    """返回 `day` 所在月份的最后一天。"""
+    next_month = (
+        date(day.year + 1, 1, 1)
+        if day.month == 12
+        else date(day.year, day.month + 1, 1)
+    )
+    return next_month - timedelta(days=1)
+
+
 def _trend(
-    logs: list[tuple[object, float]],
-    issues: list[IssIssue],
+    owned_issues: list[IssIssue],
+    resolved_issues: list[IssIssue],
     start: date,
     end: date,
 ) -> list[dict[str, object]]:
-    """近 6 个月（或区间内）的工时与问题关闭趋势，按月聚合。"""
-    buckets: dict[str, dict[str, float]] = {}
-    for log_date, hours in logs:
-        parsed = _as_date(log_date)
-        if parsed is None or not (start <= parsed <= end):
+    """按自然月汇总新增、解决与期末未完成；缺失月份补 0。
+
+    口径说明：
+    - 新增：当期创建（缺少创建时间时回落到发现日期）且当前负责人是本人；
+    - 解决：当期由本人解决（`resolved_by` / `resolved_at`）；
+    - 未完成：期末仍未关闭且当前负责人是本人的问题（按当前状态与关闭日期近似）。
+    """
+    buckets: dict[str, dict[str, int]] = {}
+    cursor = date(start.year, start.month, 1)
+    while cursor <= end:
+        key = cursor.strftime("%Y-%m")
+        buckets[key] = {
+            "bugNew": 0,
+            "prodNew": 0,
+            "bugResolved": 0,
+            "prodResolved": 0,
+            "bugOpenEnd": 0,
+            "prodOpenEnd": 0,
+        }
+        cursor = (
+            date(cursor.year + 1, 1, 1)
+            if cursor.month == 12
+            else date(cursor.year, cursor.month + 1, 1)
+        )
+    for issue in owned_issues:
+        created = _as_date(issue.create_time) or _as_date(issue.found_date)
+        if created is None or not (start <= created <= end):
             continue
-        key = parsed.strftime("%Y-%m")
-        bucket = buckets.setdefault(key, {"hours": 0.0, "bugClosed": 0.0, "prodClosed": 0.0})
-        bucket["hours"] += hours
-    for issue in issues:
-        close_date = _as_date(issue.close_date)
-        if issue.status != IssueStatus.CLOSED or close_date is None:
+        key = created.strftime("%Y-%m")
+        bucket = buckets.get(key)
+        if bucket is not None:
+            bucket[
+                "prodNew" if issue.issue_type == IssueType.PROD else "bugNew"
+            ] += 1
+    for key, bucket in buckets.items():
+        year_text, month_text = key.split("-")
+        month_end = _month_end(date(int(year_text), int(month_text), 1))
+        for issue in owned_issues:
+            created = _as_date(issue.create_time) or _as_date(issue.found_date)
+            if created is None or created > month_end:
+                continue
+            closed = _as_date(issue.close_date)
+            if closed is not None and closed <= month_end:
+                continue
+            bucket[
+                "prodOpenEnd" if issue.issue_type == IssueType.PROD else "bugOpenEnd"
+            ] += 1
+    for issue in resolved_issues:
+        resolved_at = _as_date(issue.resolved_at)
+        if resolved_at is None or not (start <= resolved_at <= end):
             continue
-        if not (start <= close_date <= end):
-            continue
-        key = close_date.strftime("%Y-%m")
-        bucket = buckets.setdefault(key, {"hours": 0.0, "bugClosed": 0.0, "prodClosed": 0.0})
-        bucket["prodClosed" if issue.issue_type == IssueType.PROD else "bugClosed"] += 1
+        key = resolved_at.strftime("%Y-%m")
+        bucket = buckets.get(key)
+        if bucket is not None:
+            bucket[
+                "prodResolved" if issue.issue_type == IssueType.PROD else "bugResolved"
+            ] += 1
     return [
         {
             "month": key,
-            "hours": round(values["hours"], 2),
-            "bugClosed": int(values["bugClosed"]),
-            "prodClosed": int(values["prodClosed"]),
+            "bugNew": values["bugNew"],
+            "prodNew": values["prodNew"],
+            "bugResolved": values["bugResolved"],
+            "prodResolved": values["prodResolved"],
+            "bugOpenEnd": values["bugOpenEnd"],
+            "prodOpenEnd": values["prodOpenEnd"],
         }
         for key, values in sorted(buckets.items())
     ]
@@ -746,6 +810,7 @@ async def profile(
     user_id: int,
     date_from: str = "",
     date_to: str = "",
+    trend_months: int = 6,
 ) -> dict[str, object]:
     """人员工作画像主入口。"""
     user = await session.get(SysUser, user_id)
@@ -755,6 +820,7 @@ async def profile(
 
     start, end = _resolve_range(date_from, date_to)
     today = date.today()
+    trend_start = _month_start_offset(end, max(int(trend_months), 1) - 1)
 
     hour_rows = await _hour_rows(session, user_id, start, end)
     hours_by_project: dict[int, float] = {}
@@ -831,21 +897,6 @@ async def profile(
     tasks = await _task_block(session, user_id, today)
     quality = await _log_quality(session, user_id, start, end)
 
-    log_rows: list[tuple[object, float]] = [
-        (log_date, float(hours or 0))
-        for log_date, hours in (
-            await session.execute(
-                select(WlWorklog.log_date, WlWorklog.total_hours).where(
-                    WlWorklog.deleted == 0,
-                    WlWorklog.user_id == user_id,
-                    WlWorklog.status == WorklogStatus.CONFIRMED,
-                    WlWorklog.log_date >= start.isoformat(),
-                    WlWorklog.log_date <= end.isoformat(),
-                )
-            )
-        ).all()
-    ]
-
     confirmed_projects = sum(1 for item in projects if item["status"] == ProjectStatus.IN_PROGRESS)
     return {
         "user": await _user_card(session, user),
@@ -881,5 +932,10 @@ async def profile(
         "prodIssues": prod_block,
         "tasks": tasks,
         "logQuality": quality,
-        "trend": _trend(log_rows, issues, start, end),
+        "trend": _trend(issues, resolved_issues, trend_start, end),
+        "trendRange": {
+            "dateFrom": trend_start.isoformat(),
+            "dateTo": end.isoformat(),
+            "months": max(int(trend_months), 1),
+        },
     }

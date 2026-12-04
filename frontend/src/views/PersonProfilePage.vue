@@ -47,7 +47,6 @@ const onDaysChange = () => {
   const span = rangeOfDays(days.value)
   dateFrom.value = span.from
   dateTo.value = span.to
-  refreshKey.value += 1
   void router.replace({
     query: { ...route.query, dateFrom: span.from, dateTo: span.to }
   })
@@ -96,10 +95,10 @@ const goBack = () => {
 
     <div class="pms-card">
       <PersonProfilePanel
-        :key="refreshKey"
         :user-id="userId"
         :date-from="dateFrom"
         :date-to="dateTo"
+        :refresh-token="refreshKey"
         @loaded="onLoaded"
       />
     </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { personProfile } from '@/api'
+import ChartBox from '@/components/ChartBox.vue'
 import { HEALTH_STATUS, PROJECT_STATUS, dictOf } from '@/utils/dict'
 
 interface PersonUser {
@@ -91,7 +92,16 @@ interface PersonProfile {
     onTimeRate: number
     confirmedRatio: number
   }
-  trend: { month: string; hours: number; bugClosed: number; prodClosed: number }[]
+  trend: {
+    month: string
+    bugNew: number
+    prodNew: number
+    bugResolved: number
+    prodResolved: number
+    bugOpenEnd: number
+    prodOpenEnd: number
+  }[]
+  trendRange: { dateFrom: string; dateTo: string; months: number }
 }
 
 type IssueSection = { key: string; label: string; block: PersonIssueBlock }
@@ -104,14 +114,18 @@ const props = withDefaults(
     dateTo: string
     /** 抽屉摘要模式：只保留指标卡与最近问题 */
     compact?: boolean
+    /** 外部刷新令牌：变化时重新拉取，但保留图表口径选择 */
+    refreshToken?: number
   }>(),
-  { compact: false }
+  { compact: false, refreshToken: 0 }
 )
 
 const emit = defineEmits<{ loaded: [name: string] }>()
 
 const loading = ref(false)
 const data = ref<PersonProfile | null>(null)
+const trendScope = ref<'ALL' | 'BUG' | 'PROD'>('ALL')
+const trendMonths = ref(6)
 let requestSeq = 0
 
 const ISSUE_STATUS_META: Record<
@@ -159,7 +173,8 @@ const load = async () => {
   try {
     const result = (await personProfile(props.userId, {
       dateFrom: props.dateFrom,
-      dateTo: props.dateTo
+      dateTo: props.dateTo,
+      trendMonths: trendMonths.value
     })) as unknown as PersonProfile
     if (current === requestSeq) {
       data.value = result
@@ -179,6 +194,17 @@ watch(
   },
   { immediate: true }
 )
+
+watch(
+  () => props.refreshToken,
+  () => {
+    if (props.userId) load()
+  }
+)
+
+const onTrendMonthsChange = () => {
+  if (props.userId) load()
+}
 
 const metrics = computed(() => {
   const current = data.value
@@ -257,6 +283,239 @@ const recentIssues = computed<RecentIssue[]>(() => {
       String(b.foundDate || '').localeCompare(String(a.foundDate || ''))
     )
     .slice(0, 5)
+})
+
+type TrendRow = PersonProfile['trend'][number]
+
+const trendSeries = computed(() => {
+  const items = data.value?.trend ?? []
+  const labels = items.map((item) => `${Number(item.month.slice(5))}月`)
+  const pick = (item: TrendRow, bug: number, prod: number) =>
+    trendScope.value === 'BUG'
+      ? bug
+      : trendScope.value === 'PROD'
+        ? prod
+        : bug + prod
+  return {
+    items,
+    labels,
+    created: items.map((item) => pick(item, item.bugNew, item.prodNew)),
+    resolved: items.map((item) =>
+      pick(item, item.bugResolved, item.prodResolved)
+    ),
+    openEnd: items.map((item) =>
+      pick(item, item.bugOpenEnd, item.prodOpenEnd)
+    )
+  }
+})
+
+const trendHasData = computed(() => {
+  const { created, resolved, openEnd } = trendSeries.value
+  return [...created, ...resolved, ...openEnd].some((value) => value > 0)
+})
+
+/** 工作趋势：柱＝新增 / 解决，线＝期末未完成。 */
+const trendOption = computed(() => {
+  const { items, labels, created, resolved, openEnd } = trendSeries.value
+  return {
+    grid: { left: 4, right: 8, top: 34, bottom: 2, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      axisPointer: {
+        type: 'shadow',
+        shadowStyle: { color: 'rgba(51,112,255,0.05)' }
+      },
+      formatter: (params: any) => {
+        const list = Array.isArray(params) ? params : [params]
+        const index = list[0]?.dataIndex ?? 0
+        const item = items[index]
+        const rows = list.map(
+          (entry: any) =>
+            `${entry.marker}${entry.seriesName}　<b>${Number(entry.value || 0)} 个</b>`
+        )
+        const breakdown =
+          trendScope.value === 'ALL' && item
+            ? `Bug 新增 ${item.bugNew} · 解决 ${item.bugResolved} · 未完成 ${item.bugOpenEnd}<br/>` +
+              `生产 新增 ${item.prodNew} · 解决 ${item.prodResolved} · 未完成 ${item.prodOpenEnd}`
+            : ''
+        return [labels[index], ...rows, breakdown].filter(Boolean).join('<br/>')
+      }
+    },
+    legend: {
+      top: 0,
+      right: 0,
+      itemWidth: 10,
+      itemHeight: 10,
+      itemGap: 12,
+      textStyle: { fontSize: 11, color: '#64748b' }
+    },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisTick: { show: false },
+      axisLine: { lineStyle: { color: '#e5eaf3' } },
+      axisLabel: { fontSize: 10, color: '#7c8da6' }
+    },
+    yAxis: [
+      {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { fontSize: 10, color: '#7c8da6' },
+        splitLine: { lineStyle: { color: '#eef2f8' } }
+      },
+      {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { fontSize: 10, color: '#7c8da6' },
+        splitLine: { show: false }
+      }
+    ],
+    series: [
+      {
+        name: '新增',
+        type: 'bar',
+        barWidth: '24%',
+        data: created,
+        itemStyle: {
+          borderRadius: [4, 4, 0, 0],
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: '#6f96ff' },
+              { offset: 1, color: '#c8d8ff' }
+            ]
+          }
+        },
+        emphasis: { itemStyle: { color: '#356df3' } }
+      },
+      {
+        name: '解决',
+        type: 'bar',
+        barWidth: '24%',
+        data: resolved,
+        itemStyle: {
+          borderRadius: [4, 4, 0, 0],
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: '#57c99b' },
+              { offset: 1, color: '#c9f0df' }
+            ]
+          }
+        },
+        emphasis: { itemStyle: { color: '#2bb673' } }
+      },
+      {
+        name: '未完成',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 6,
+        data: openEnd,
+        lineStyle: { width: 2, color: '#f59e0b' },
+        itemStyle: {
+          color: '#f59e0b',
+          borderColor: '#fff',
+          borderWidth: 1.5
+        }
+      }
+    ]
+  }
+})
+
+type ProjectChartRow = { name: string; hours: number; ratio: number }
+
+/** 项目投入：按工时取 Top 5，剩余合并为「其他」。 */
+const projectChartRows = computed<ProjectChartRow[]>(() => {
+  const source = (data.value?.projects ?? [])
+    .filter((project) => Number(project.hours) > 0)
+    .sort((a, b) => Number(b.hours) - Number(a.hours))
+  const rows = source.slice(0, 5).map((project) => ({
+    name: project.projectName,
+    hours: Number(project.hours),
+    ratio: Number(project.ratio)
+  }))
+  const rest = source.slice(5)
+  if (rest.length) {
+    rows.push({
+      name: '其他',
+      hours: rest.reduce((sum, project) => sum + Number(project.hours), 0),
+      ratio: rest.reduce((sum, project) => sum + Number(project.ratio), 0)
+    })
+  }
+  return rows
+})
+
+const projectOption = computed(() => {
+  const rows = projectChartRows.value
+  const max = Math.max(...rows.map((row) => row.hours), 1)
+  return {
+    grid: { left: 0, right: 44, top: 6, bottom: 0, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      confine: true,
+      formatter: (params: any) => {
+        const list = Array.isArray(params) ? params : [params]
+        const row = rows[list[0]?.dataIndex ?? 0]
+        if (!row) return ''
+        return `${row.name}<br/>已确认工时 <b>${row.hours.toFixed(1)}h</b> · 占比 ${row.ratio}%`
+      }
+    },
+    xAxis: { type: 'value', show: false, max: max * 1.18 },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: rows.map((row) => row.name),
+      axisTick: { show: false },
+      axisLine: { show: false },
+      axisLabel: {
+        fontSize: 11,
+        color: '#5b6b80',
+        width: 96,
+        overflow: 'truncate'
+      }
+    },
+    series: [
+      {
+        type: 'bar',
+        data: rows.map((row) => row.hours),
+        barWidth: 14,
+        itemStyle: {
+          borderRadius: [0, 7, 7, 0],
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 1,
+            y2: 0,
+            colorStops: [
+              { offset: 0, color: '#a8c1ff' },
+              { offset: 1, color: '#356df3' }
+            ]
+          }
+        },
+        label: {
+          show: true,
+          position: 'right',
+          formatter: (params: any) =>
+            `${Number(params.value || 0).toFixed(1)}h`,
+          fontSize: 10,
+          color: '#7c8da6'
+        }
+      }
+    ]
+  }
 })
 </script>
 
@@ -353,6 +612,61 @@ const recentIssues = computed<RecentIssue[]>(() => {
       </template>
 
       <template v-else>
+        <div class="profile-charts">
+          <section class="chart-card">
+            <header class="chart-head">
+              <div>
+                <h4>工作趋势</h4>
+                <p>按自然月 · 新增 / 解决 / 期末未完成</p>
+              </div>
+              <div class="chart-controls">
+                <el-radio-group
+                  v-model="trendScope"
+                  size="small"
+                  class="chart-scope"
+                >
+                  <el-radio-button value="ALL">全部</el-radio-button>
+                  <el-radio-button value="BUG">Bug</el-radio-button>
+                  <el-radio-button value="PROD">生产</el-radio-button>
+                </el-radio-group>
+                <el-select
+                  v-model="trendMonths"
+                  size="small"
+                  class="trend-months"
+                  @change="onTrendMonthsChange"
+                >
+                  <el-option :value="6" label="近 6 个月" />
+                  <el-option :value="12" label="近 12 个月" />
+                </el-select>
+              </div>
+            </header>
+            <div class="chart-body">
+              <ChartBox v-if="trendHasData" :option="trendOption" height="220px" />
+              <el-empty
+                v-else
+                description="当前口径暂无趋势数据"
+                :image-size="50"
+              />
+            </div>
+          </section>
+          <section class="chart-card">
+            <header class="chart-head">
+              <div>
+                <h4>项目投入分布</h4>
+                <p>按已确认工时 · Top 5</p>
+              </div>
+            </header>
+            <div class="chart-body">
+              <ChartBox
+                v-if="projectChartRows.length"
+                :option="projectOption"
+                height="220px"
+              />
+              <el-empty v-else description="区间内暂无已确认工时" :image-size="50" />
+            </div>
+          </section>
+        </div>
+
         <div class="profile-split">
           <section class="profile-block block-project">
             <header class="block-head">
@@ -454,7 +768,7 @@ const recentIssues = computed<RecentIssue[]>(() => {
 
         <p class="profile-note">
           提示：工时仅统计已确认日志；负责 / 未关闭为当前快照；解决按关闭时负责人归集
-          （历史取关闭操作人），重开清除；填写率不含请假。
+          （历史取关闭操作人），重开清除；趋势未完成按期末近似；填写率不含请假。
         </p>
       </template>
     </template>
@@ -583,6 +897,71 @@ const recentIssues = computed<RecentIssue[]>(() => {
   margin-top: 2px;
   font-size: 11px;
   color: var(--pms-text-3);
+}
+
+/* ---------------- 概览图表 ---------------- */
+.profile-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.chart-card {
+  min-width: 0;
+  padding: 13px 14px 4px;
+  border: 1px solid #e8eef8;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fbfdff 0%, #ffffff 72%);
+}
+
+.chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.chart-head h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.chart-head p {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--pms-text-3);
+}
+
+.chart-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.chart-scope :deep(.el-radio-button__inner) {
+  padding: 4px 7px;
+  font-size: 11px;
+}
+
+.trend-months {
+  width: 108px;
+}
+
+.chart-body {
+  height: 220px;
+}
+
+.chart-body :deep(.el-empty) {
+  height: 100%;
+  padding: 0;
 }
 
 /* ---------------- 三栏：项目投入 / Bug / 生产问题 ---------------- */
@@ -766,6 +1145,7 @@ const recentIssues = computed<RecentIssue[]>(() => {
 }
 
 @media (max-width: 900px) {
+  .profile-charts,
   .profile-split {
     grid-template-columns: 1fr;
   }
