@@ -11,7 +11,7 @@ import {
   Timer,
   TriangleAlert
 } from 'lucide-vue-next'
-import { deptBoard, deptMembers, deptTrend, projectBoard, reportDepts } from '@/api'
+import { deptBoard, deptMembers, projectBoard, reportDepts } from '@/api'
 import ChartBox from '@/components/ChartBox.vue'
 import PersonProfileDrawer from '@/components/PersonProfileDrawer.vue'
 import { useUserStore } from '@/stores/user'
@@ -95,17 +95,6 @@ interface ProjectBoardData {
   stages: StageItem[]
 }
 
-interface TrendPoint {
-  date: string
-  projectCount: number
-  avgProgress: number
-  avgSpi: number
-  redCount: number
-  yellowCount: number
-  avgDelayDays: number
-  actualHours: number
-}
-
 interface MemberLoad {
   userId: string
   realName: string
@@ -175,121 +164,26 @@ const toggleFilter = (key?: string) => {
   filterKey.value = filterKey.value === key ? '' : key
 }
 
-/* ------------------------------ 趋势与成员负载 ------------------------------ */
+/* ------------------------------ 成员负载 ------------------------------ */
 const trendDays = ref(30)
-const trend = ref<TrendPoint[]>([])
 const memberLoad = ref<MemberLoad[]>([])
-/**
- * 趋势图配置：平均进度折线（左轴 0~100）+ 健康度「风险」项目数柱（右轴）。
- * 配色统一到系统主色的深浅两档，柱状用极浅的蓝，避免抢折线的视觉。
- */
-const trendOption = computed(() => {
-  const items = trend.value
-  const axisText = { fontSize: 10, color: '#7c8da6' }
-  return {
-    grid: { left: 4, right: 4, top: 28, bottom: 2, containLabel: true },
-    tooltip: {
-      trigger: 'axis',
-      confine: true,
-      axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(51,112,255,0.06)' } },
-      formatter: (params: any) => {
-        const list = Array.isArray(params) ? params : [params]
-        const head = list[0]?.axisValueLabel || list[0]?.name || ''
-        const rows = list.map((item: any) => {
-          const isProgress = item.seriesName === '平均进度'
-          const value = isProgress
-            ? `${Number(item.value || 0).toFixed(1)}%`
-            : `${Number(item.value || 0)} 个`
-          return `${item.marker}${item.seriesName}　<b>${value}</b>`
-        })
-        return [head, ...rows].join('<br/>')
-      }
-    },
-    legend: {
-      top: 0,
-      right: 0,
-      itemWidth: 10,
-      itemHeight: 10,
-      itemGap: 14,
-      textStyle: { fontSize: 11, color: '#64748b' }
-    },
-    xAxis: {
-      type: 'category',
-      data: items.map((point) => String(point.date || '').slice(5)),
-      axisTick: { show: false },
-      axisLine: { lineStyle: { color: '#e5eaf3' } },
-      axisLabel: axisText
-    },
-    yAxis: [
-      {
-        // 轴名会与右上角图例重叠，单位已由 tooltip 与图例表达，这里不再重复
-        type: 'value',
-        max: 100,
-        splitNumber: 2,
-        axisLabel: { ...axisText, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: '#eef2f8' } }
-      },
-      {
-        type: 'value',
-        minInterval: 1,
-        axisLabel: axisText,
-        splitLine: { show: false }
-      }
-    ],
-    series: [
-      {
-        name: '平均进度',
-        type: 'line',
-        smooth: true,
-        symbol: 'circle',
-        symbolSize: 4,
-        showSymbol: false,
-        data: items.map((point) => Number(point.avgProgress || 0)),
-        lineStyle: { width: 2, color: '#356df3' },
-        itemStyle: { color: '#356df3', borderColor: '#fff', borderWidth: 1.5 },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(51,112,255,0.16)' },
-              { offset: 1, color: 'rgba(51,112,255,0)' }
-            ]
-          }
-        }
-      },
-      {
-        name: '风险项目',
-        type: 'bar',
-        yAxisIndex: 1,
-        barWidth: '34%',
-        data: items.map((point) => Number(point.redCount || 0)),
-        itemStyle: { color: '#d8e4ff', borderRadius: [4, 4, 0, 0] },
-        emphasis: { itemStyle: { color: '#c2d3fb' } }
-      }
-    ]
-  }
+const memberAllVisible = ref(false)
+const visibleMemberLoad = computed(() => memberLoad.value.slice(0, 5))
+const memberTotalHours = computed(() =>
+  memberLoad.value.reduce((sum, item) => sum + Number(item.hours || 0), 0)
+)
+const memberAvgFillRate = computed(() => {
+  if (!memberLoad.value.length) return 0
+  return (
+    memberLoad.value.reduce((sum, item) => sum + Number(item.fillRate || 0), 0) /
+    memberLoad.value.length
+  )
 })
 
-const trendLatest = computed(() => trend.value[trend.value.length - 1] || null)
-const trendRange = computed(() => {
-  if (!trend.value.length) return ''
-  const first = String(trend.value[0].date || '').slice(5)
-  const last = String(trend.value[trend.value.length - 1].date || '').slice(5)
-  return `${first} → ${last}`
-})
-
-const loadInsights = async () => {
+const loadMemberLoad = async () => {
   const ids = selectedDeptIds()
   if (!ids.length) return
-  const [trendData, memberData] = await Promise.all([
-    deptTrend(ids, includeSub.value, trendDays.value).catch(() => null),
-    deptMembers(ids, includeSub.value, trendDays.value).catch(() => null)
-  ])
-  trend.value = ((trendData?.points as unknown as TrendPoint[]) || []).slice()
+  const memberData = await deptMembers(ids, includeSub.value, trendDays.value).catch(() => null)
   memberLoad.value = ((memberData?.members as unknown as MemberLoad[]) || []).slice()
 }
 
@@ -372,11 +266,114 @@ const healthList = computed(() => {
   })
 })
 
+/** 项目进度分段：低进度在前，100% 单独成段，避免边界重复计数。 */
+const PROGRESS_BANDS = [
+  { label: '0–25%', from: 0, to: 25 },
+  { label: '25–50%', from: 25, to: 50 },
+  { label: '50–75%', from: 50, to: 75 },
+  { label: '75–99%', from: 75, to: 100 },
+  { label: '100%', from: 100, to: 101 }
+] as const
+
+const progressBuckets = computed(() => {
+  const total = projects.value.length
+  return PROGRESS_BANDS.map((band) => {
+    const rows = projects.value.filter((row) => {
+      const progress = Math.min(Math.max(Number(row.progress) || 0, 0), 100)
+      return progress >= band.from && progress < band.to
+    })
+    const risk = rows.filter((row) => row.health === 'RED').length
+    return {
+      label: band.label,
+      count: rows.length,
+      risk,
+      percent: total ? Math.round((rows.length / total) * 100) : 0
+    }
+  })
+})
+
+/** 横向条形图：条形长度表示项目数，右侧红色胶囊单独提示风险项目数。 */
+const progressOption = computed(() => {
+  const items = progressBuckets.value
+  return {
+    animationDuration: 360,
+    grid: { left: 2, right: 100, top: 4, bottom: 2, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(51,112,255,0.06)' } },
+      formatter: (params: any) => {
+        const list = Array.isArray(params) ? params : [params]
+        const item = items[Number(list[0]?.dataIndex ?? 0)]
+        if (!item) return ''
+        const rows = [`${item.label} · ${item.count} 个项目`, `占全部项目 ${item.percent}%`]
+        if (item.risk) rows.push(`<span style="color:#b42318">风险项目 ${item.risk} 个</span>`)
+        return rows.join('<br/>')
+      }
+    },
+    xAxis: {
+      type: 'value',
+      show: false,
+      min: 0,
+      minInterval: 1
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: items.map((item) => item.label),
+      axisTick: { show: false },
+      axisLine: { show: false },
+      axisLabel: { fontSize: 11, color: '#5b6b82' }
+    },
+    series: [
+      {
+        type: 'bar',
+        data: items.map((item) => item.count),
+        barWidth: 18,
+        showBackground: true,
+        backgroundStyle: { color: '#f2f5fb', borderRadius: 9 },
+        itemStyle: { color: '#356df3', borderRadius: [0, 9, 9, 0] },
+        label: {
+          show: true,
+          position: 'right',
+          distance: 8,
+          formatter: (params: any) => {
+            const item = items[params.dataIndex]
+            if (!item) return ''
+            return item.risk
+              ? `{count|${item.count} 个}{risk|风险 ${item.risk}}`
+              : `{count|${item.count} 个}`
+          },
+          rich: {
+            count: { color: '#5b6b82', fontSize: 11, fontWeight: 600, padding: [0, 6, 0, 0] },
+            risk: {
+              color: '#b42318',
+              fontSize: 10,
+              backgroundColor: '#fdeeef',
+              borderRadius: 4,
+              padding: [2, 5, 2, 5]
+            }
+          }
+        },
+        emphasis: { itemStyle: { color: '#285edb' } }
+      }
+    ]
+  }
+})
+
 const plannedHours = computed(() => Number(summary.value.plannedHours || 0))
 const actualHours = computed(() => Number(summary.value.actualHours || 0))
-const execPercent = computed(() =>
-  plannedHours.value > 0 ? Math.min((actualHours.value / plannedHours.value) * 100, 100) : 0
+/** 实际 / 计划 的真实比例（不截断，超支时大于 100）。 */
+const execRatio = computed(() =>
+  plannedHours.value > 0 ? (actualHours.value / plannedHours.value) * 100 : 0
 )
+/** 两条对比条按同一基准缩放，超支时计划条会明显短于实际条。 */
+const execScale = computed(() => Math.max(actualHours.value, plannedHours.value, 1))
+const actualBarWidth = computed(() => (actualHours.value / execScale.value) * 100)
+const plannedBarWidth = computed(() => (plannedHours.value / execScale.value) * 100)
+const execOver = computed(() => plannedHours.value > 0 && actualHours.value > plannedHours.value)
+const execDelta = computed(() => Math.abs(plannedHours.value - actualHours.value))
+const execTone = computed(() => (execOver.value ? 'is-over' : ''))
 
 interface KpiItem {
   key: string
@@ -477,7 +474,7 @@ const loadBoard = async () => {
         Number(b.delayDays || 0) - Number(a.delayDays || 0)
     )
     projects.value = rows
-    await loadInsights()
+    await loadMemberLoad()
   } catch {
     projects.value = []
   } finally {
@@ -526,6 +523,13 @@ const openPerson = (row: any) => {
   personDateFrom.value = isoDate(start)
   personDateTo.value = isoDate(end)
   personVisible.value = true
+}
+
+/** 从「查看全部」抽屉进入画像时，先收起成员列表抽屉，避免两层抽屉叠加。 */
+const openMemberProfile = (member: MemberLoad) => {
+  if (!canViewPerson.value) return
+  memberAllVisible.value = false
+  openPerson(member)
 }
 
 const indexTone = (value: number) => {
@@ -591,7 +595,7 @@ onMounted(async () => {
     </section>
 
     <div class="insight-grid">
-      <div class="pms-card">
+      <article class="pms-card insight-card health-card">
         <h3>
           健康度分布
           <span class="card-note">{{ deptLabel }} · {{ summary.projectCount ?? 0 }} 个项目</span>
@@ -604,185 +608,166 @@ onMounted(async () => {
             :style="{ width: `${item.percent}%` }"
           ></span>
         </div>
-        <div class="health-list">
-          <div v-for="item in healthList" :key="item.key" class="health-item">
-            <span class="health-dot" :class="`dot-${item.dot}`"></span>
-            <span class="health-label">{{ item.label }}</span>
-            <span class="health-value">{{ item.count }}</span>
-            <span class="health-pct">{{ item.percent }}%</span>
+        <div class="health-grid">
+          <div v-for="item in healthList" :key="item.key" class="metric-tile health-item">
+            <span class="metric-label">
+              <span class="health-dot" :class="`dot-${item.dot}`"></span>
+              {{ item.label }}
+            </span>
+            <span class="metric-value">
+              {{ item.count }}<small>{{ item.percent }}%</small>
+            </span>
           </div>
         </div>
-      </div>
-
-      <div class="pms-card">
-        <h3>
-          工时与执行
-          <span class="card-note">计划 / 实际</span>
-        </h3>
-        <div class="hours-summary">
-          <span>计划工时 <b>{{ num(plannedHours, 1) }}h</b></span>
-          <span>实际工时 <b>{{ num(actualHours, 1) }}h</b></span>
-          <span class="hours-ratio">{{ num(execPercent, 0) }}%</span>
-        </div>
-        <div class="hours-track">
-          <span class="hours-fill" :style="{ width: `${execPercent}%` }"></span>
-        </div>
-        <div class="mini-stats">
-          <div class="mini-stat">
-            <span>日志填写率</span>
-            <b>{{ num(summary.avgLogFillRate, 1) }}%</b>
-          </div>
-          <div class="mini-stat">
-            <span>变更数量</span>
-            <b>{{ num(summary.changeCount) }}</b>
-          </div>
-          <div class="mini-stat">
-            <span>未关闭问题</span>
-            <b>{{ num(summary.issueOpen) }}</b>
-          </div>
-          <div class="mini-stat">
-            <span>风险项</span>
-            <b class="danger-text">{{ num(summary.riskOpen) }}</b>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="pms-card meeting-card">
-      <h3>
-        会议日志
-        <span class="card-note">近 {{ meeting.days }} 天 · 已生效日志</span>
-      </h3>
-      <div class="meeting-body">
-        <div class="meeting-main">
-          <div class="mini-stats meeting-stats">
-            <div class="mini-stat">
-              <span>会议日志</span>
-              <b>{{ num(meeting.logCount) }} 条</b>
-            </div>
-            <div class="mini-stat">
-              <span>会议工时</span>
-              <b>{{ num(meeting.hours, 1) }}h</b>
-            </div>
-            <div class="mini-stat">
-              <span>参与人数</span>
-              <b>{{ num(meeting.userCount) }} 人</b>
-            </div>
-            <div class="mini-stat">
-              <span>场均工时</span>
-              <b>{{ num(meeting.avgHours, 1) }}h</b>
-            </div>
-          </div>
-          <div class="ratio-row">
-            <span>会议工时占日志工时</span>
-            <b class="ratio-value">{{ num(meeting.hourRatio, 1) }}%</b>
-          </div>
-          <div class="hours-track">
-            <span
-              class="hours-fill"
-              :style="{ width: `${Math.min(Number(meeting.hourRatio) || 0, 100)}%` }"
-            ></span>
-          </div>
-        </div>
-        <div class="meeting-recent">
-          <h4>最近会议记录</h4>
-          <ul v-if="meeting.recent.length">
-            <li v-for="(item, index) in meeting.recent" :key="index">
-              <span class="recent-date">{{ formatDate(item.logDate).slice(5) }}</span>
-              <span class="recent-user">{{ item.userName || '—' }}</span>
-              <span class="recent-content">{{ item.content || '（无内容）' }}</span>
-              <b class="recent-hours">{{ num(item.hours, 1) }}h</b>
-            </li>
-          </ul>
-          <el-empty v-else description="该范围暂无会议日志" :image-size="54" />
-        </div>
-      </div>
-    </div>
-
-    <div class="insight-grid">
-    <div class="pms-card">
-      <div class="card-head">
-        <h3>
-          近 {{ trendDays }} 天趋势
-          <span class="card-note">折线＝平均进度，柱＝当天健康度为「风险」的项目数</span>
-        </h3>
-        <el-select v-model="trendDays" size="small" class="days-select" @change="loadInsights">
-          <el-option :value="7" label="近 7 天" />
-          <el-option :value="30" label="近 30 天" />
-          <el-option :value="90" label="近 90 天" />
-        </el-select>
-      </div>
-      <template v-if="trend.length >= 2">
-        <ChartBox :option="trendOption" height="176px" />
-        <div class="trend-meta">
-          <span class="card-note">{{ trendRange }}</span>
-          <span v-if="trendLatest">
-            最新：平均进度 <b>{{ num(trendLatest.avgProgress, 1) }}%</b>
-            · 风险项目 <b>{{ trendLatest.redCount }}</b>
-            · 预警项目 <b>{{ trendLatest.yellowCount }}</b>
-            · 实际工时 <b>{{ num(trendLatest.actualHours, 1) }}h</b>
+        <div class="health-foot">
+          <span>预警 + 风险</span>
+          <b>{{ healthList[1].count + healthList[2].count }} 个</b>
+          <span class="health-foot-pct">
+            占 {{ healthList[1].percent + healthList[2].percent }}%
           </span>
         </div>
-      </template>
-      <el-empty
-        v-else
-        description="暂无日聚合快照：执行一次「日预聚合」后即可看到趋势"
-        :image-size="60"
-      />
-    </div>
+      </article>
 
-    <div class="pms-card">
-      <h3>
-        成员负载
-        <span class="card-note">近 {{ trendDays }} 天 · {{ memberLoad.length }} 人</span>
-      </h3>
-      <el-table
-        :data="memberLoad"
-        size="small"
-        max-height="264"
-        class="member-table"
-        @row-click="openPerson"
-      >
-        <template #empty>
-          <el-empty description="该范围内暂无在职成员，或还没有已确认的工时" :image-size="60" />
+      <article class="pms-card insight-card exec-card">
+        <h3>
+          工时与执行
+          <span class="card-note">计划 / 实际对比</span>
+        </h3>
+        <div class="exec-head">
+          <div class="exec-figure">
+            <b class="exec-percent" :class="execTone">{{ num(execRatio, 0) }}%</b>
+            <span class="exec-caption">工时执行率</span>
+          </div>
+          <span class="exec-delta" :class="execTone">
+            {{ execOver ? `超支 ${num(execDelta, 1)}h` : `剩余 ${num(execDelta, 1)}h` }}
+          </span>
+        </div>
+        <div class="exec-bars">
+          <div class="exec-row">
+            <span class="exec-name">实际</span>
+            <div class="exec-track">
+              <i
+                class="exec-fill"
+                :class="execTone"
+                :style="{ width: `${actualBarWidth}%` }"
+              ></i>
+            </div>
+            <b class="exec-hours">{{ num(actualHours, 1) }}h</b>
+          </div>
+          <div class="exec-row">
+            <span class="exec-name">计划</span>
+            <div class="exec-track">
+              <i class="exec-fill is-plan" :style="{ width: `${plannedBarWidth}%` }"></i>
+            </div>
+            <b class="exec-hours">{{ num(plannedHours, 1) }}h</b>
+          </div>
+        </div>
+        <div class="mini-stats exec-stats">
+          <div class="metric-tile">
+            <span class="metric-label">变更数量</span>
+            <span class="metric-value">{{ num(summary.changeCount) }}</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-label">未关闭问题</span>
+            <span class="metric-value">{{ num(summary.issueOpen) }}</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="pms-card insight-card progress-card">
+        <h3>
+          项目进度分布
+          <span class="card-note">按当前进度分段 · 红色为风险项目</span>
+        </h3>
+        <template v-if="projects.length">
+          <ChartBox :option="progressOption" height="190px" />
+          <div class="progress-legend">
+            <span><i class="progress-dot is-primary"></i>项目数</span>
+            <span><i class="progress-dot is-danger"></i>风险项目数</span>
+            <span class="progress-total">共 {{ projects.length }} 个项目</span>
+          </div>
         </template>
-        <el-table-column label="成员" min-width="120">
-          <template #default="{ row }">{{ row.realName || row.userId }}</template>
-        </el-table-column>
-        <el-table-column label="工时" width="88" align="right">
-          <template #default="{ row }">
-            <b class="num-cell">{{ num(row.hours, 1) }}h</b>
-          </template>
-        </el-table-column>
-        <el-table-column label="项目" width="80" align="right">
-          <template #default="{ row }">{{ row.projects }}</template>
-        </el-table-column>
-        <el-table-column label="日志" width="80" align="right" class-name="pms-mobile-hide">
-          <template #default="{ row }">{{ row.logDays }}</template>
-        </el-table-column>
-        <el-table-column label="填写率" min-width="140">
-          <template #default="{ row }">
-            <div class="progress-cell">
+        <el-empty v-else description="当前部门暂无可统计项目" :image-size="60" />
+      </article>
+
+      <article class="pms-card insight-card member-card">
+        <div class="card-head">
+          <h3>
+            成员负载
+            <span class="card-note">
+              {{ memberLoad.length }} 人 · {{ canViewPerson ? '点击查看画像' : '按工时排序' }}
+            </span>
+          </h3>
+          <el-select
+            v-model="trendDays"
+            size="small"
+            class="days-select"
+            @change="loadMemberLoad"
+          >
+            <el-option :value="7" label="近 7 天" />
+            <el-option :value="30" label="近 30 天" />
+            <el-option :value="90" label="近 90 天" />
+          </el-select>
+        </div>
+        <div
+          v-if="memberLoad.length"
+          class="member-list"
+          :class="{ 'is-sparse': visibleMemberLoad.length < 5 }"
+        >
+          <div
+            v-for="member in visibleMemberLoad"
+            :key="member.userId"
+            class="member-row"
+            :class="{ 'is-clickable': canViewPerson }"
+            @click="openPerson(member)"
+          >
+            <span class="member-avatar">
+              {{ (member.realName || member.userId || '?').slice(0, 1) }}
+            </span>
+            <div class="member-main">
+              <span class="member-name">{{ member.realName || member.userId }}</span>
+              <span class="member-meta">
+                {{ member.projects }} 个项目 · {{ member.logDays }} 天日志
+              </span>
+            </div>
+            <div class="member-hours" title="工时">
+              <b>{{ num(member.hours, 1) }}<small>h</small></b>
+            </div>
+            <div class="member-fill">
+              <div class="member-fill-head">
+                <span>填写率</span>
+                <b :class="{ 'danger-text': Number(member.fillRate) < 60 }">
+                  {{ num(member.fillRate, 0) }}%
+                </b>
+              </div>
               <el-progress
-                :percentage="Math.min(Math.max(Number(row.fillRate) || 0, 0), 100)"
+                :percentage="Math.min(Math.max(Number(member.fillRate) || 0, 0), 100)"
                 :stroke-width="6"
                 :show-text="false"
               />
-              <span class="progress-text" :class="{ 'danger-text': Number(row.fillRate) < 60 }">
-                {{ num(row.fillRate, 0) }}%
-              </span>
             </div>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canViewPerson" label="画像" width="76" align="right">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click.stop="openPerson(row)">
-              查看
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
+          </div>
+        </div>
+        <el-empty
+          v-else
+          description="该范围内暂无在职成员，或还没有已确认的工时"
+          :image-size="60"
+        />
+        <div v-if="memberLoad.length" class="member-footer">
+          <span>总工时 <b>{{ num(memberTotalHours, 1) }}h</b></span>
+          <span>平均填写率 <b>{{ num(memberAvgFillRate, 0) }}%</b></span>
+          <el-button
+            v-if="memberLoad.length > 5"
+            link
+            type="primary"
+            size="small"
+            class="member-more"
+            @click="memberAllVisible = true"
+          >
+            查看全部 {{ memberLoad.length }} 人
+          </el-button>
+        </div>
+      </article>
     </div>
 
     <div class="pms-card">
@@ -963,6 +948,53 @@ onMounted(async () => {
       </template>
     </el-drawer>
 
+    <el-drawer v-model="memberAllVisible" title="成员负载" size="min(560px, 94vw)">
+      <div class="member-drawer">
+        <div class="member-drawer-head">
+          <span>近 {{ trendDays }} 天 · 共 {{ memberLoad.length }} 人</span>
+          <span>{{ canViewPerson ? '点击成员查看画像' : '按工时排序' }}</span>
+        </div>
+        <div class="member-list is-all">
+          <div
+            v-for="member in memberLoad"
+            :key="member.userId"
+            class="member-row"
+            :class="{ 'is-clickable': canViewPerson }"
+            @click="openMemberProfile(member)"
+          >
+            <span class="member-avatar">
+              {{ (member.realName || member.userId || '?').slice(0, 1) }}
+            </span>
+            <div class="member-main">
+              <span class="member-name">{{ member.realName || member.userId }}</span>
+              <span class="member-meta">
+                {{ member.projects }} 个项目 · {{ member.logDays }} 天日志
+              </span>
+            </div>
+            <div class="member-hours" title="工时">
+              <b>{{ num(member.hours, 1) }}<small>h</small></b>
+            </div>
+            <div class="member-fill">
+              <div class="member-fill-head">
+                <span>填写率</span>
+                <b :class="{ 'danger-text': Number(member.fillRate) < 60 }">
+                  {{ num(member.fillRate, 0) }}%
+                </b>
+              </div>
+              <el-progress
+                :percentage="Math.min(Math.max(Number(member.fillRate) || 0, 0), 100)"
+                :stroke-width="6"
+                :show-text="false"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="memberAllVisible = false">关闭</el-button>
+      </template>
+    </el-drawer>
+
     <PersonProfileDrawer
       v-model="personVisible"
       :user-id="personUserId"
@@ -1036,25 +1068,28 @@ onMounted(async () => {
 .kpi-board {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
+  gap: 12px;
   margin-bottom: 14px;
-  background: var(--pms-line);
-  border: 1px solid var(--pms-line);
-  border-radius: var(--pms-radius);
-  overflow: hidden;
 }
 
 .kpi {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 16px 18px 17px;
+  padding: 15px 18px 16px;
   background: var(--pms-surface);
-  transition: background-color 0.18s ease;
+  border: 1px solid var(--pms-line);
+  border-radius: var(--pms-radius);
+  box-shadow: 0 1px 2px rgba(16, 35, 70, 0.03);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
 }
 
 .kpi:hover {
-  background: #fbfcff;
+  border-color: #d6e0f1;
+  box-shadow: 0 4px 12px rgba(16, 35, 70, 0.06);
 }
 
 /* 可点击的 KPI（进行中 / 延期 / 开放风险）→ 联动下方项目明细 */
@@ -1064,7 +1099,8 @@ onMounted(async () => {
 
 .kpi.is-active {
   background: #f2f7ff;
-  box-shadow: inset 0 0 0 1.5px var(--pms-primary);
+  border-color: var(--pms-primary);
+  box-shadow: inset 0 0 0 1px var(--pms-primary);
 }
 
 /* ---------------- 项目明细工具栏 ---------------- */
@@ -1167,8 +1203,52 @@ onMounted(async () => {
   margin-bottom: 0;
 }
 
+.insight-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 216px;
+}
+
 .insight-grid h3 {
   margin-bottom: 14px;
+}
+
+/* 四个卡片共用的内层指标块 */
+.metric-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--pms-line);
+  border-radius: var(--pms-radius-sm);
+  background: #fafbfe;
+}
+
+.metric-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--pms-text-3);
+}
+
+.metric-value {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-value small {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--pms-text-3);
 }
 
 .card-note {
@@ -1178,7 +1258,7 @@ onMounted(async () => {
   color: var(--pms-text-3);
 }
 
-/* ---------------- 趋势卡片 ---------------- */
+/* ---------------- 卡片头（带周期选择器的成员负载） ---------------- */
 .card-head {
   display: flex;
   align-items: center;
@@ -1203,34 +1283,23 @@ onMounted(async () => {
 }
 
 .days-select {
+  flex: none;
   width: 112px;
-}
-
-.trend-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--pms-text-2);
-}
-
-.num-cell {
-  font-variant-numeric: tabular-nums;
 }
 
 .health-bar {
   display: flex;
+  gap: 2px;
   height: 10px;
   margin-bottom: 14px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 5px;
   background: #eef2f8;
 }
 
 .health-bar span {
   height: 100%;
+  min-width: 0;
   transition: width 0.2s ease;
 }
 
@@ -1246,19 +1315,23 @@ onMounted(async () => {
   background: var(--pms-red);
 }
 
-.health-list {
+.health-card {
+  min-height: 216px;
+}
+
+.health-card > h3 {
+  margin-bottom: 14px;
+}
+
+.health-grid {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
 .health-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fbfcff;
+  justify-content: center;
+  min-height: 62px;
 }
 
 .health-dot {
@@ -1280,60 +1353,136 @@ onMounted(async () => {
   background: var(--pms-red);
 }
 
-.health-label {
-  font-size: 13px;
-  color: var(--pms-text-2);
-}
-
-.health-value {
-  margin-left: auto;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--pms-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.health-pct {
-  width: 40px;
+.health-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--pms-line-soft);
   font-size: 11.5px;
   color: var(--pms-text-3);
-  text-align: right;
 }
 
-.hours-summary {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 8px;
-  font-size: 12.5px;
-  color: var(--pms-text-3);
-}
-
-.hours-summary b {
+.health-foot b {
+  font-size: 15px;
+  font-weight: 600;
   color: var(--pms-text);
   font-variant-numeric: tabular-nums;
 }
 
-.hours-ratio {
+.health-foot-pct {
   margin-left: auto;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--pms-primary-deep);
+  font-variant-numeric: tabular-nums;
 }
 
-.hours-track {
-  height: 10px;
+/* ---------------- 工时与执行 ---------------- */
+.exec-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.exec-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exec-percent {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-percent.is-over {
+  color: var(--pms-warn);
+}
+
+.exec-caption {
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.exec-delta {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--pms-line);
+  border-radius: 999px;
+  background: #f5f7fb;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-delta.is-over {
+  border-color: var(--pms-warn-line);
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.exec-bars {
+  display: grid;
+  gap: 8px;
   margin-bottom: 14px;
+}
+
+.exec-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.exec-name {
+  flex: none;
+  width: 28px;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.exec-track {
+  flex: 1 1 auto;
+  height: 8px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 4px;
   background: #eef2f8;
 }
 
-.hours-fill {
+.exec-fill {
   display: block;
   height: 100%;
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--pms-primary);
+  transition: width 0.24s ease;
+}
+
+.exec-fill.is-plan {
+  background: #cfd9ea;
+}
+
+.exec-fill.is-over {
+  background: var(--pms-orange);
+}
+
+.exec-hours {
+  flex: none;
+  width: 64px;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .mini-stats {
@@ -1342,111 +1491,237 @@ onMounted(async () => {
   gap: 8px;
 }
 
-.mini-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fafbfe;
+.mini-stats .metric-value {
+  font-size: 16px;
 }
 
-.mini-stat span {
+/* ---------------- 项目进度分布 ---------------- */
+.progress-card {
+  min-height: 292px;
+}
+
+.progress-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--pms-line-soft);
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.progress-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.progress-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.progress-dot.is-primary {
+  background: var(--pms-primary);
+}
+
+.progress-dot.is-danger {
+  background: var(--pms-danger);
+}
+
+.progress-total {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 成员负载 ---------------- */
+.member-card {
+  min-height: 292px;
+}
+
+.member-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  max-height: 190px;
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+}
+
+.member-list.is-sparse {
+  justify-content: center;
+}
+
+.member-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 50px 124px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px;
+  border-bottom: 1px solid var(--pms-line-soft);
+}
+
+.member-row:last-child {
+  border-bottom: 0;
+}
+
+.member-row.is-clickable {
+  border-radius: var(--pms-radius-sm);
+  cursor: pointer;
+}
+
+.member-row.is-clickable:hover {
+  background: #f8faff;
+}
+
+.member-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.member-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.member-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-hours {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.member-hours b {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--pms-text);
+}
+
+.member-hours b small {
+  margin-left: 1px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pms-text-3);
+}
+
+.member-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.member-fill-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--pms-text-3);
+}
+
+.member-fill-head b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.member-fill :deep(.el-progress-bar__outer) {
+  background: #eef2f8;
+}
+
+.member-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pms-line-soft);
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.member-footer b {
+  margin-left: 3px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--pms-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.member-more {
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 成员负载抽屉 ---------------- */
+.member-drawer {
+  padding: 0 20px 24px;
+}
+
+.member-drawer-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 8px;
   font-size: 11.5px;
   color: var(--pms-text-3);
 }
 
-.mini-stat b {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--pms-text);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------------- 会议日志卡 ---------------- */
-.meeting-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 16px;
-}
-
-.meeting-stats {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.ratio-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 14px 0 8px;
-  font-size: 12.5px;
-  color: var(--pms-text-3);
-}
-
-.ratio-value {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--pms-primary-deep);
-  font-variant-numeric: tabular-nums;
-}
-
-.meeting-recent h4 {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pms-text-2);
-}
-
-.meeting-recent ul {
-  display: grid;
-  gap: 8px;
+.member-list.is-all {
+  max-height: none;
   margin: 0;
   padding: 0;
-  list-style: none;
+  overflow: visible;
 }
 
-.meeting-recent li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fafbfe;
-  font-size: 12.5px;
-  color: var(--pms-text-2);
-}
-
-.recent-date {
-  flex: none;
-  width: 38px;
-  color: var(--pms-text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.recent-user {
-  flex: none;
-  max-width: 84px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--pms-text);
-}
-
-.recent-content {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recent-hours {
-  flex: none;
-  color: var(--pms-primary-deep);
-  font-variant-numeric: tabular-nums;
+.member-list.is-all .member-row {
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
 /* ---------------- 项目表 ---------------- */
@@ -1599,9 +1874,6 @@ onMounted(async () => {
 }
 
 /* ---------------- 人员画像入口 ---------------- */
-.member-table :deep(.el-table__row) {
-  cursor: pointer;
-}
 
 @media (max-width: 1024px) {
   .kpi-board {
@@ -1614,12 +1886,8 @@ onMounted(async () => {
     grid-template-columns: 1fr;
   }
 
-  .meeting-body {
-    grid-template-columns: 1fr;
-  }
-
-  .meeting-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .insight-card {
+    min-height: 0;
   }
 }
 
@@ -1650,6 +1918,10 @@ onMounted(async () => {
     display: none;
   }
 
+  .insight-card {
+    padding: 16px;
+  }
+
   .project-detail {
     padding: 4px 14px 20px;
   }
@@ -1664,7 +1936,7 @@ onMounted(async () => {
   }
 
   .days-select {
-    width: 100%;
+    width: 108px;
   }
 
   .card-head {
@@ -1673,6 +1945,35 @@ onMounted(async () => {
 
   .card-head h3 {
     font-size: 14px;
+  }
+
+  .member-list {
+    max-height: 260px;
+  }
+}
+
+@media (max-width: 600px) {
+  .health-grid {
+    gap: 6px;
+  }
+
+  .health-item {
+    min-height: 58px;
+    padding: 8px 10px;
+  }
+
+  .metric-value {
+    font-size: 16px;
+  }
+
+  .member-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 6px 8px;
+  }
+
+  .member-fill {
+    grid-column: 1 / -1;
+    padding-left: 36px;
   }
 }
 </style>

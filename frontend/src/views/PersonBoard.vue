@@ -26,11 +26,7 @@ interface PersonRow {
   username: string
   deptId: number
   deptName: string
-  postName: string
   projectCount: number
-  taskTotal: number
-  taskDone: number
-  taskOverdue: number
   bugOwned: number
   bugOpen: number
   bugClosed: number
@@ -281,7 +277,12 @@ onMounted(async () => {
     </div>
 
     <section class="kpi-board">
-      <article v-for="item in kpis" :key="item.key" class="kpi">
+      <article
+        v-for="item in kpis"
+        :key="item.key"
+        class="kpi"
+        :class="`kpi-${item.key}`"
+      >
         <span class="kpi-icon">
           <component :is="item.icon" :size="16" :stroke-width="1.75" />
         </span>
@@ -313,33 +314,68 @@ onMounted(async () => {
             <div class="member-meta">{{ row.username }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="部门 / 岗位" min-width="150" class-name="pms-mobile-hide">
+        <el-table-column label="部门" min-width="130" class-name="pms-mobile-hide">
           <template #default="{ row }">
             <div>{{ row.deptName || '—' }}</div>
-            <div class="member-meta">{{ row.postName || '—' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="参与项目" width="90" align="right">
           <template #default="{ row }">{{ row.projectCount }}</template>
         </el-table-column>
-        <el-table-column label="Bug 负责/解决" width="124" align="right">
+        <el-table-column width="140" align="right">
+          <template #header>
+            <div class="issue-head">
+              <span class="issue-head-main">Bug</span>
+              <span class="issue-head-sub">负责 / 解决</span>
+            </div>
+          </template>
           <template #default="{ row }">
-            <b class="num-cell">{{ row.bugOwned }}</b>
-            <span class="member-meta"> / {{ row.bugResolved }}</span>
-            <div class="member-meta">未闭 {{ row.bugOpen }}</div>
+            <div class="issue-cell">
+              <div class="issue-nums">
+                <b class="issue-own">{{ row.bugOwned }}</b>
+                <span class="issue-slash">/</span>
+                <span
+                  class="issue-resolved"
+                  :class="{ 'is-zero': Number(row.bugResolved) === 0 }"
+                >
+                  {{ row.bugResolved }}
+                </span>
+              </div>
+              <span
+                class="issue-open"
+                :class="{ 'is-clear': Number(row.bugOpen) === 0 }"
+              >
+                未闭 {{ row.bugOpen }}
+              </span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="生产问题 负责/解决" width="140" align="right">
-          <template #default="{ row }">
-            <b class="num-cell">{{ row.prodOwned }}</b>
-            <span class="member-meta"> / {{ row.prodResolved }}</span>
-            <div class="member-meta">未闭 {{ row.prodOpen }}</div>
+        <el-table-column width="148" align="right">
+          <template #header>
+            <div class="issue-head">
+              <span class="issue-head-main">生产问题</span>
+              <span class="issue-head-sub">负责 / 解决</span>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column label="任务" width="96" align="right">
           <template #default="{ row }">
-            <b class="num-cell">{{ row.taskTotal }}</b>
-            <span v-if="row.taskOverdue" class="danger-text"> 逾期 {{ row.taskOverdue }}</span>
+            <div class="issue-cell">
+              <div class="issue-nums">
+                <b class="issue-own">{{ row.prodOwned }}</b>
+                <span class="issue-slash">/</span>
+                <span
+                  class="issue-resolved"
+                  :class="{ 'is-zero': Number(row.prodResolved) === 0 }"
+                >
+                  {{ row.prodResolved }}
+                </span>
+              </div>
+              <span
+                class="issue-open"
+                :class="{ 'is-clear': Number(row.prodOpen) === 0 }"
+              >
+                未闭 {{ row.prodOpen }}
+              </span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="工时" width="90" align="right">
@@ -347,7 +383,7 @@ onMounted(async () => {
             <b class="num-cell">{{ num(row.hours, 1) }}h</b>
           </template>
         </el-table-column>
-        <el-table-column label="填写率" min-width="130">
+        <el-table-column label="日志填写率" min-width="140">
           <template #default="{ row }">
             <div class="progress-cell">
               <el-progress
@@ -388,7 +424,7 @@ onMounted(async () => {
 <style scoped>
 .page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px;
@@ -433,20 +469,27 @@ onMounted(async () => {
 .kpi-board {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
+  gap: 12px;
   margin-bottom: 14px;
-  background: var(--pms-line);
-  border: 1px solid var(--pms-line);
-  border-radius: var(--pms-radius);
-  overflow: hidden;
 }
 
 .kpi {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 16px 18px 17px;
+  padding: 15px 18px 16px;
   background: var(--pms-surface);
+  border: 1px solid var(--pms-line);
+  border-radius: var(--pms-radius);
+  box-shadow: 0 1px 2px rgba(16, 35, 70, 0.03);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.kpi:hover {
+  border-color: #d6e0f1;
+  box-shadow: 0 4px 12px rgba(16, 35, 70, 0.06);
 }
 
 .kpi-icon {
@@ -474,6 +517,26 @@ onMounted(async () => {
   color: var(--pms-text-3);
 }
 
+.kpi-members .kpi-icon {
+  background: #e8f0ff;
+  color: #356df3;
+}
+
+.kpi-hours .kpi-icon {
+  background: #e4f7ef;
+  color: #1f9d6b;
+}
+
+.kpi-issues .kpi-icon {
+  background: #ffeedd;
+  color: #d97706;
+}
+
+.kpi-resolved .kpi-icon {
+  background: #eee9ff;
+  color: #7c5cf0;
+}
+
 .member-table :deep(.el-table__row) {
   cursor: pointer;
 }
@@ -491,6 +554,80 @@ onMounted(async () => {
 
 .num-cell {
   font-variant-numeric: tabular-nums;
+}
+
+.issue-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  line-height: 1.25;
+}
+
+.issue-head-main {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-text-2);
+}
+
+.issue-head-sub {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--pms-text-3);
+}
+
+.issue-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.issue-nums {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-own {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.issue-slash {
+  font-size: 11px;
+  color: var(--pms-text-3);
+}
+
+.issue-resolved {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f9d6b;
+}
+
+.issue-resolved.is-zero {
+  font-weight: 500;
+  color: var(--pms-text-3);
+}
+
+.issue-open {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fff2e2;
+  color: #b9680a;
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.issue-open.is-clear {
+  background: transparent;
+  color: var(--pms-text-3);
 }
 
 .progress-cell {
