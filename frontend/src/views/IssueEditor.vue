@@ -39,8 +39,21 @@ const listPath = computed(() => (isProd.value ? '/prod-issues' : '/bugs'))
 const kindLabel = computed(() => (isProd.value ? '生产问题' : 'Bug'))
 const detailPath = (id: string) => `${listPath.value}/${id}`
 
-const SEVERITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' }
-const PRIORITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
+type Tone = 'info' | 'success' | 'warning' | 'danger'
+/** 严重程度 / 优先级：颜色与列表页的标签口径保持一致 */
+const SEVERITY: Record<string, { label: string; tone: Tone }> = {
+  LOW: { label: '低', tone: 'info' },
+  MEDIUM: { label: '中', tone: 'warning' },
+  HIGH: { label: '高', tone: 'danger' },
+  URGENT: { label: '紧急', tone: 'danger' }
+}
+const PRIORITY: Record<string, { label: string; tone: Tone }> = {
+  LOW: { label: '低', tone: 'info' },
+  MEDIUM: { label: '中', tone: 'warning' },
+  HIGH: { label: '高', tone: 'danger' }
+}
+const severityTone = (value: string) => (SEVERITY[value] || SEVERITY.MEDIUM).tone
+const priorityTone = (value: string) => (PRIORITY[value] || PRIORITY.MEDIUM).tone
 const CLOSED_STATUSES = new Set(['CLOSED', 'TERMINATED'])
 
 const editorRef = ref<InstanceType<typeof RichTextEditor>>()
@@ -515,24 +528,42 @@ onBeforeUnmount(revokePendingUrls)
         </div>
         <div class="field">
           <label>严重程度</label>
-          <el-select v-model="form.severity" :disabled="!canEditContent">
+          <el-select v-model="form.severity" :disabled="!canEditContent" class="tone-select">
+            <template #label="{ label }">
+              <span class="tone-value" :class="`is-${severityTone(form.severity)}`">
+                <i class="tone-dot"></i>{{ label }}
+              </span>
+            </template>
             <el-option
-              v-for="(label, value) in SEVERITY"
+              v-for="(meta, value) in SEVERITY"
               :key="value"
-              :label="label"
+              :label="meta.label"
               :value="value"
-            />
+            >
+              <span class="tone-value" :class="`is-${meta.tone}`">
+                <i class="tone-dot"></i>{{ meta.label }}
+              </span>
+            </el-option>
           </el-select>
         </div>
         <div class="field">
           <label>优先级</label>
-          <el-select v-model="form.priority">
+          <el-select v-model="form.priority" class="tone-select">
+            <template #label="{ label }">
+              <span class="tone-value" :class="`is-${priorityTone(form.priority)}`">
+                <i class="tone-dot"></i>{{ label }}
+              </span>
+            </template>
             <el-option
-              v-for="(label, value) in PRIORITY"
+              v-for="(meta, value) in PRIORITY"
               :key="value"
-              :label="label"
+              :label="meta.label"
               :value="value"
-            />
+            >
+              <span class="tone-value" :class="`is-${meta.tone}`">
+                <i class="tone-dot"></i>{{ meta.label }}
+              </span>
+            </el-option>
           </el-select>
         </div>
         <div class="field">
@@ -715,6 +746,37 @@ onBeforeUnmount(revokePendingUrls)
   font-size: 11.5px;
   font-weight: 400;
   color: var(--pms-text-3);
+}
+
+/* 严重程度 / 优先级：下拉项与已选值用同一套语义色 */
+.tone-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tone-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tone-value.is-info {
+  color: #6b7c93;
+}
+
+.tone-value.is-success {
+  color: #2f9e6e;
+}
+
+.tone-value.is-warning {
+  color: #c47f17;
+}
+
+.tone-value.is-danger {
+  color: #d93026;
 }
 
 .field-tip {

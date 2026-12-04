@@ -120,6 +120,7 @@ LOG_TYPE_META: Final[dict[str, LogTypeMeta]] = {
     "MEETING": LogTypeMeta("会议"),
     "MEETING_COMPANY": LogTypeMeta("公司会议"),
     "MEETING_DEPT": LogTypeMeta("部门会议"),
+    "MEETING_EXTERNAL": LogTypeMeta("对外会议"),
     "MEETING_PROJECT": LogTypeMeta("项目会议"),
 }
 

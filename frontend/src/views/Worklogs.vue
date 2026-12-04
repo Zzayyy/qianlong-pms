@@ -238,6 +238,7 @@ const LOG_TYPE_TONE: Record<string, string> = {
   MEETING: 'is-meeting',
   MEETING_COMPANY: 'is-meeting',
   MEETING_DEPT: 'is-meeting',
+  MEETING_EXTERNAL: 'is-meeting',
   MEETING_PROJECT: 'is-meeting'
 }
 const logTypeTone = (value: string | undefined) =>
@@ -727,7 +728,7 @@ const onRangePicked = () => {
 }
 
 /** 会议日志四类（含历史类型）合并查询；列表只回已生效状态。 */
-const MEETING_LOG_TYPES = 'MEETING,MEETING_COMPANY,MEETING_DEPT,MEETING_PROJECT'
+const MEETING_LOG_TYPES = 'MEETING,MEETING_COMPANY,MEETING_DEPT,MEETING_EXTERNAL,MEETING_PROJECT'
 const EFFECTIVE_STATUS = 'SUBMITTED,PENDING_APPROVE,CONFIRMED'
 
 const loadLogs = async () => {
@@ -938,7 +939,7 @@ const railRows = computed<RailRow[]>(() => {
     !keyword || values.join(' ').toLowerCase().includes(keyword)
   const rows: RailRow[] = []
   if (match('会议', 'meeting')) {
-    rows.push({ key: 'MEETING', kind: 'MEETING', title: '会议', sub: '部门会议 / 公司会议' })
+    rows.push({ key: 'MEETING', kind: 'MEETING', title: '会议', sub: '部门 / 公司 / 对外会议' })
   }
   // 只列在办对象：进行中的项目（已完成 / 已验收 / 已终止的项目留给项目页与历史台账）
   options.value.projects
@@ -1197,6 +1198,7 @@ const LOG_TYPE_LABELS: Record<string, string> = {
   MEETING: '部门会议',
   MEETING_COMPANY: '公司会议',
   MEETING_DEPT: '部门会议',
+  MEETING_EXTERNAL: '对外会议',
   MEETING_PROJECT: '项目会议'
 }
 
@@ -1206,9 +1208,11 @@ const isProjectType = (value: string | undefined) => !value || value === 'PROJEC
 /** 会议类日志：不绑项目、不写明日计划，但可以标记风险。 */
 const isMeetingType = (value: string | undefined) =>
   String(value || '').toUpperCase().startsWith('MEETING')
-/** 历史通用会议与项目会议统一归到部门会议；公司会议保留原分类。 */
-const normalizeMeetingType = (value: string | undefined) =>
-  String(value || '').toUpperCase() === 'MEETING_COMPANY' ? 'MEETING_COMPANY' : 'MEETING_DEPT'
+/** 历史通用会议与项目会议统一归到部门会议；公司会议 / 对外会议保留原分类。 */
+const normalizeMeetingType = (value: string | undefined) => {
+  const code = String(value || '').toUpperCase()
+  return code === 'MEETING_COMPANY' || code === 'MEETING_EXTERNAL' ? code : 'MEETING_DEPT'
+}
 
 const editorRef = ref<HTMLElement>()
 const formMode = ref<'create' | 'edit'>('create')
@@ -2041,6 +2045,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-radio-group v-model="form.logType" size="small">
                 <el-radio-button value="MEETING_DEPT">部门会议</el-radio-button>
                 <el-radio-button value="MEETING_COMPANY">公司会议</el-radio-button>
+                <el-radio-button value="MEETING_EXTERNAL">对外会议</el-radio-button>
               </el-radio-group>
             </div>
             <div v-if="isProjectType(form.logType) || isMeetingType(form.logType)" class="field meta-risk">

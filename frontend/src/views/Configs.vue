@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listConfigs, resetConfigs, updateConfigs, type ConfigItem } from '@/api'
 import { useUserStore } from '@/stores/user'
@@ -84,6 +84,31 @@ const groups = computed(() => {
   }
   return [...map.entries()].map(([name, items]) => ({ name, items }))
 })
+
+/** 分组导航：平时只渲染当前分组，搜索时跨分组展示全部命中项 */
+const activeGroup = ref('')
+const keywordActive = computed(() => Boolean(keyword.value.trim()))
+watch(
+  groups,
+  (list) => {
+    if (!list.length) {
+      activeGroup.value = ''
+      return
+    }
+    if (!list.some((group) => group.name === activeGroup.value)) {
+      activeGroup.value = list[0].name
+    }
+  },
+  { immediate: true }
+)
+const currentGroup = computed(
+  () => groups.value.find((group) => group.name === activeGroup.value) ?? null
+)
+const visibleGroups = computed(() => {
+  if (keywordActive.value) return groups.value
+  return currentGroup.value ? [currentGroup.value] : []
+})
+const groupDirty = (group: { items: Row[] }) => group.items.some((row) => isDirty(row))
 
 const load = async () => {
   loading.value = true
@@ -172,6 +197,7 @@ onMounted(load)
         />
         <span class="config-stats">
           共 {{ total }} 项
+          <template v-if="keywordActive"> · 匹配 {{ filteredRows.length }} 项</template>
           <template v-if="dirtyCount">
             · <b class="dirty-count">{{ dirtyCount }} 项未保存</b>
           </template>
@@ -195,75 +221,95 @@ onMounted(load)
 
     <el-empty v-if="!groups.length" description="没有匹配的参数" />
 
-    <div v-for="group in groups" :key="group.name" class="pms-card config-group">
-      <div class="group-head">
-        <h3>{{ group.name }}</h3>
-        <span class="group-count">{{ group.items.length }} 项</span>
-      </div>
-
-      <div class="config-list">
-        <div
-          v-for="row in group.items"
-          :key="row.configKey"
-          class="config-row"
-          :class="{ 'is-dirty': isDirty(row), 'is-muted': isMuted(row) }"
+    <div v-else class="config-layout" :class="{ 'is-search': keywordActive }">
+      <!-- 平时只显示选中的分组；搜索时隐藏导航，直接列出全部命中分组 -->
+      <aside v-if="!keywordActive" class="config-nav">
+        <button
+          v-for="group in groups"
+          :key="group.name"
+          type="button"
+          class="config-nav-item"
+          :class="{ 'is-active': group.name === activeGroup }"
+          @click="activeGroup = group.name"
         >
-          <div class="config-meta">
-            <div class="config-key">
-              <span>{{ row.configKey }}</span>
-              <el-tag size="small" effect="plain" class="type-tag">
-                {{ typeLabel(row.valueType) }}
-              </el-tag>
-              <el-tag v-if="isDirty(row)" size="small" type="warning" effect="plain">
-                未保存
-              </el-tag>
-              <el-tag v-if="isMuted(row)" size="small" type="info" effect="plain">已停用</el-tag>
-            </div>
-            <div class="config-remark">{{ row.remark || '未登记说明' }}</div>
+          <span class="nav-name">{{ group.name }}</span>
+          <span class="nav-count">{{ group.items.length }}</span>
+          <i v-if="groupDirty(group)" class="nav-dirty" title="有未保存修改"></i>
+        </button>
+      </aside>
+
+      <div class="config-content">
+        <div v-for="group in visibleGroups" :key="group.name" class="pms-card config-group">
+          <div class="group-head">
+            <h3>{{ group.name }}</h3>
+            <span class="group-count">{{ group.items.length }} 项</span>
           </div>
 
-          <div class="config-value">
-            <el-switch
-              v-if="row.valueType === 'BOOL'"
-              v-model="row.editValue"
-              :disabled="!canManage"
-            />
-            <el-input-number
-              v-else-if="row.valueType === 'INT'"
-              v-model="row.editValue"
-              :min="0"
-              :step="1"
-              :controls="false"
-              :disabled="!canManage || isMuted(row)"
-            />
-            <el-input-number
-              v-else-if="row.valueType === 'FLOAT'"
-              v-model="row.editValue"
-              :min="0"
-              :step="0.1"
-              :controls="false"
-              :disabled="!canManage || isMuted(row)"
-            />
-            <el-input v-else v-model="row.editValue" :disabled="!canManage" />
-          </div>
-
-          <div class="config-default">
-            <span class="default-label">默认</span>
-            <span class="default-value">{{ row.defaultValue || '—' }}</span>
-          </div>
-
-          <div class="config-action">
-            <el-button
-              link
-              type="primary"
-              size="small"
-              :disabled="
-                !canManage || row.editValue === parseValue(row.valueType, row.defaultValue)
-              "
-              @click="restoreOne(row)"
+          <div class="config-list">
+            <div
+              v-for="row in group.items"
+              :key="row.configKey"
+              class="config-row"
+              :class="{ 'is-dirty': isDirty(row), 'is-muted': isMuted(row) }"
             >
-              恢复默认
-            </el-button>
+              <div class="config-meta">
+                <div class="config-key">
+                  <span>{{ row.configKey }}</span>
+                  <el-tag size="small" effect="plain" class="type-tag">
+                    {{ typeLabel(row.valueType) }}
+                  </el-tag>
+                  <el-tag v-if="isDirty(row)" size="small" type="warning" effect="plain">
+                    未保存
+                  </el-tag>
+                  <el-tag v-if="isMuted(row)" size="small" type="info" effect="plain">已停用</el-tag>
+                </div>
+                <div class="config-remark">{{ row.remark || '未登记说明' }}</div>
+              </div>
+
+              <div class="config-value">
+                <el-switch
+                  v-if="row.valueType === 'BOOL'"
+                  v-model="row.editValue"
+                  :disabled="!canManage"
+                />
+                <el-input-number
+                  v-else-if="row.valueType === 'INT'"
+                  v-model="row.editValue"
+                  :min="0"
+                  :step="1"
+                  :controls="false"
+                  :disabled="!canManage || isMuted(row)"
+                />
+                <el-input-number
+                  v-else-if="row.valueType === 'FLOAT'"
+                  v-model="row.editValue"
+                  :min="0"
+                  :step="0.1"
+                  :controls="false"
+                  :disabled="!canManage || isMuted(row)"
+                />
+                <el-input v-else v-model="row.editValue" :disabled="!canManage" />
+              </div>
+
+              <div class="config-default">
+                <span class="default-label">默认</span>
+                <span class="default-value">{{ row.defaultValue || '—' }}</span>
+              </div>
+
+              <div class="config-action">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="
+                    !canManage || row.editValue === parseValue(row.valueType, row.defaultValue)
+                  "
+                  @click="restoreOne(row)"
+                >
+                  恢复默认
+                </el-button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -308,6 +354,82 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+/* ---------------- 布局：左侧分组导航 + 右侧参数 ---------------- */
+.config-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.config-layout.is-search {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.config-nav {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.config-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pms-text-2);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.config-nav-item:hover {
+  background: #f7f9fd;
+}
+
+.config-nav-item.is-active {
+  background: #eef4ff;
+  color: #1f4fd8;
+  font-weight: 600;
+}
+
+.nav-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-dirty {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e6a23c;
+}
+
+.config-content {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
 }
 
 /* ---------------- 分组 ---------------- */
@@ -423,6 +545,33 @@ onMounted(load)
 
 .config-action :deep(.el-button) {
   padding: 0;
+}
+
+@media (max-width: 900px) {
+  .config-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 窄屏：分组导航改成可横向滑动的一排 */
+  .config-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .config-nav-item {
+    width: auto;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+
+  .nav-name {
+    white-space: nowrap;
+  }
+
+  .nav-count {
+    margin-left: 2px;
+  }
 }
 
 @media (max-width: 768px) {

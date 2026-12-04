@@ -149,7 +149,7 @@ onMounted(load)
             <Search :size="14" :stroke-width="1.9" />
           </template>
         </el-input>
-        <el-button :icon="Search" @click="search">查询</el-button>
+        <el-button type="primary" :icon="Search" @click="search">查询</el-button>
         <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
         <span class="mail-total">共 {{ total }} 封</span>
       </div>
@@ -318,6 +318,11 @@ onMounted(load)
   font-size: 11.5px;
   font-weight: 600;
   color: var(--pms-text-3);
+}
+
+/* 「发送时间」列的值是右对齐的，表头跟着右对齐才对得上 */
+.mail-list-head span:last-child {
+  text-align: right;
 }
 
 .mail-row {

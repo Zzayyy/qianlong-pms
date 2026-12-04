@@ -36,6 +36,7 @@ _MEETING_LOG_TYPES: Final[tuple[str, ...]] = (
     "MEETING",
     "MEETING_COMPANY",
     "MEETING_DEPT",
+    "MEETING_EXTERNAL",
     "MEETING_PROJECT",
 )
 
