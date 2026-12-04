@@ -164,7 +164,11 @@ def cpi(earned_value: float, actual_cost: float) -> float:
 
 @dataclass(slots=True, frozen=True)
 class HealthThresholds:
-    """健康度阈值（来自系统参数，禁止硬编码）。"""
+    """健康度阈值与各维度开关（来自系统参数，禁止硬编码）。
+
+    `*_enabled` 为 False 时该维度整体不参与判定（红黄都不判），
+    阈值仍保留在系统参数里，重新打开开关即恢复。
+    """
 
     spi_red: float = 0.8
     spi_yellow: float = 0.9
@@ -175,6 +179,11 @@ class HealthThresholds:
     log_fill_rate_red: float = 60.0
     log_fill_rate_yellow: float = 80.0
     open_issue_yellow: int = 5
+    spi_enabled: bool = True
+    cpi_enabled: bool = True
+    delay_enabled: bool = True
+    log_fill_rate_enabled: bool = True
+    open_issue_enabled: bool = True
 
 
 def evaluate_health(
@@ -187,20 +196,26 @@ def evaluate_health(
     open_issue_count: int,
     thresholds: HealthThresholds,
 ) -> str:
-    """项目健康度判定（设计稿 08 §2.4）：先判红，再判黄，其余为绿。"""
+    """项目健康度判定（设计稿 08 §2.4）：先判红，再判黄，其余为绿。
+
+    每个维度都有独立开关：关闭后该维度既不判红也不判黄。
+    """
     if (
-        spi_value < thresholds.spi_red
-        or cpi_value < thresholds.cpi_yellow
-        or delay_days > thresholds.delay_red_days
+        (thresholds.spi_enabled and spi_value < thresholds.spi_red)
+        or (thresholds.cpi_enabled and cpi_value < thresholds.cpi_yellow)
+        or (thresholds.delay_enabled and delay_days > thresholds.delay_red_days)
         or (thresholds.risk_high_open and high_risk_open)
-        or log_fill_rate < thresholds.log_fill_rate_red
+        or (thresholds.log_fill_rate_enabled and log_fill_rate < thresholds.log_fill_rate_red)
     ):
         return "RED"
     if (
-        spi_value < thresholds.spi_yellow
-        or delay_days > thresholds.delay_yellow_days
-        or log_fill_rate < thresholds.log_fill_rate_yellow
-        or open_issue_count > thresholds.open_issue_yellow
+        (thresholds.spi_enabled and spi_value < thresholds.spi_yellow)
+        or (thresholds.delay_enabled and delay_days > thresholds.delay_yellow_days)
+        or (
+            thresholds.log_fill_rate_enabled
+            and log_fill_rate < thresholds.log_fill_rate_yellow
+        )
+        or (thresholds.open_issue_enabled and open_issue_count > thresholds.open_issue_yellow)
     ):
         return "YELLOW"
     return "GREEN"

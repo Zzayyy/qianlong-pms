@@ -730,6 +730,12 @@ async def _health_thresholds(config: ConfigService) -> HealthThresholds:
         log_fill_rate_red=await config.get_float("health.logFillRate.red"),
         log_fill_rate_yellow=await config.get_float("health.logFillRate.yellow"),
         open_issue_yellow=await config.get_int("health.openIssue.yellow"),
+        # 各维度开关：关闭后该指标不参与健康度判定
+        spi_enabled=await config.get_bool("health.spi.enabled"),
+        cpi_enabled=await config.get_bool("health.cpi.enabled"),
+        delay_enabled=await config.get_bool("health.delay.enabled"),
+        log_fill_rate_enabled=await config.get_bool("health.logFillRate.enabled"),
+        open_issue_enabled=await config.get_bool("health.openIssue.enabled"),
     )
 
 

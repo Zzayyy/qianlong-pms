@@ -42,6 +42,24 @@ const toStorage = (row: Row) => {
 
 const isDirty = (row: Row) => toStorage(row) !== row.original
 
+/** 健康度：维度开关关闭后，对应的阈值参数停用（灰显），避免误以为仍在生效。 */
+const HEALTH_ENABLER: Record<string, string> = {
+  'health.spi.red': 'health.spi.enabled',
+  'health.spi.yellow': 'health.spi.enabled',
+  'health.cpi.yellow': 'health.cpi.enabled',
+  'health.delay.redDays': 'health.delay.enabled',
+  'health.delay.yellowDays': 'health.delay.enabled',
+  'health.logFillRate.red': 'health.logFillRate.enabled',
+  'health.logFillRate.yellow': 'health.logFillRate.enabled',
+  'health.openIssue.yellow': 'health.openIssue.enabled'
+}
+const isMuted = (row: Row) => {
+  const enabler = HEALTH_ENABLER[row.configKey]
+  if (!enabler) return false
+  const target = rows.value.find((item) => item.configKey === enabler)
+  return Boolean(target) && !target.editValue
+}
+
 const dirtyRows = computed(() => rows.value.filter((row) => isDirty(row)))
 const dirtyCount = computed(() => dirtyRows.value.length)
 const total = computed(() => rows.value.length)
@@ -188,7 +206,7 @@ onMounted(load)
           v-for="row in group.items"
           :key="row.configKey"
           class="config-row"
-          :class="{ 'is-dirty': isDirty(row) }"
+          :class="{ 'is-dirty': isDirty(row), 'is-muted': isMuted(row) }"
         >
           <div class="config-meta">
             <div class="config-key">
@@ -199,6 +217,7 @@ onMounted(load)
               <el-tag v-if="isDirty(row)" size="small" type="warning" effect="plain">
                 未保存
               </el-tag>
+              <el-tag v-if="isMuted(row)" size="small" type="info" effect="plain">已停用</el-tag>
             </div>
             <div class="config-remark">{{ row.remark || '未登记说明' }}</div>
           </div>
@@ -215,7 +234,7 @@ onMounted(load)
               :min="0"
               :step="1"
               :controls="false"
-              :disabled="!canManage"
+              :disabled="!canManage || isMuted(row)"
             />
             <el-input-number
               v-else-if="row.valueType === 'FLOAT'"
@@ -223,7 +242,7 @@ onMounted(load)
               :min="0"
               :step="0.1"
               :controls="false"
-              :disabled="!canManage"
+              :disabled="!canManage || isMuted(row)"
             />
             <el-input v-else v-model="row.editValue" :disabled="!canManage" />
           </div>
@@ -333,6 +352,12 @@ onMounted(load)
 
 .config-row.is-dirty {
   background: #fffdf5;
+}
+
+/* 健康度维度关闭后，对应阈值灰显：仍可查看/恢复默认，但不参与判定 */
+.config-row.is-muted .config-meta,
+.config-row.is-muted .config-default {
+  opacity: 0.55;
 }
 
 .config-meta {

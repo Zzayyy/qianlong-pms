@@ -82,7 +82,7 @@ async def list_configs(
                 configKey=key,
                 configValue=row.config_value if row else default_value,
                 valueType=config_type(key),
-                groupName=row.group_name if row else _group_of(key),
+                groupName=(row.group_name or _group_of(key)) if row else _group_of(key),
                 defaultValue=default_value,
                 remark=effective_remark(key, row.remark if row else ""),
                 builtin=row.builtin if row else 1,

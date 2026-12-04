@@ -120,6 +120,38 @@ def test_health_thresholds_configurable() -> None:
     )
 
 
+def test_health_dimensions_can_be_switched_off() -> None:
+    """关闭 SPI / CPI / 日志填写率后，对应指标不再影响健康度（红黄都不判）。"""
+    disabled = HealthThresholds(
+        spi_enabled=False, cpi_enabled=False, log_fill_rate_enabled=False
+    )
+    assert (
+        evaluate_health(
+            spi_value=0.5,
+            cpi_value=0.5,
+            delay_days=0,
+            high_risk_open=False,
+            log_fill_rate=10,
+            open_issue_count=0,
+            thresholds=disabled,
+        )
+        == "GREEN"
+    )
+    # 关掉开关不影响其它维度：延期仍按原阈值判红
+    assert (
+        evaluate_health(
+            spi_value=1.0,
+            cpi_value=1.0,
+            delay_days=30,
+            high_risk_open=False,
+            log_fill_rate=100,
+            open_issue_count=0,
+            thresholds=disabled,
+        )
+        == "RED"
+    )
+
+
 def test_plan_progress_by_date() -> None:
     """阶段进度按计划起止日期折算：含开始日，保留 1 位小数。"""
     start = date(2026, 11, 1)

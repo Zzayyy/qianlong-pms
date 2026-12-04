@@ -150,7 +150,15 @@ class ConfigService:
         result = await self._session.execute(stmt)
         config = result.scalar_one_or_none()
         if config is None:
-            config = SysConfig(config_key=key, config_value=value, create_by=operator_id)
+            # 新建时补齐分组/说明，否则后台会把它归到空分组或 DEFAULT 下
+            config = SysConfig(
+                config_key=key,
+                config_value=value,
+                group_name=_group_of(key),
+                remark=CONFIG_REMARKS.get(key, ""),
+                builtin=1,
+                create_by=operator_id,
+            )
             self._session.add(config)
         else:
             config.config_value = value

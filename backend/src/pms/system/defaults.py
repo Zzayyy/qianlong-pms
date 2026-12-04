@@ -60,6 +60,12 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     # 先开工后补审批的补办期限（自然日），逾期在列表/详情提示，不阻断业务
     "project.retro.days": "7",
     # ---- 健康度（08 §2.4）----
+    # 各维度开关：false 时该指标不参与健康度判定（红黄都不判），阈值保留备用
+    "health.spi.enabled": "true",
+    "health.cpi.enabled": "true",
+    "health.delay.enabled": "true",
+    "health.logFillRate.enabled": "true",
+    "health.openIssue.enabled": "true",
     "health.spi.red": "0.8",
     "health.spi.yellow": "0.9",
     "health.cpi.yellow": "0.9",
@@ -145,6 +151,11 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "approval.project.amountL3": "立项金额达到该值（元）需公司领导审批（L3）",
     "project.retro.days": "先开工后补审批的补办期限（自然日）；逾期仅高亮提示，不阻断执行",
     # 健康度
+    "health.spi.enabled": "进度绩效指数 SPI 是否参与健康度判定；false=不因 SPI 标红/标黄",
+    "health.cpi.enabled": "成本绩效指数 CPI 是否参与健康度判定；false=不因 CPI 标红",
+    "health.delay.enabled": "进度延期是否参与健康度判定；false=不因超期标红/标黄",
+    "health.logFillRate.enabled": "日志填写率是否参与健康度判定；false=不因填写率标红/标黄",
+    "health.openIssue.enabled": "未关闭问题数是否参与健康度判定；false=不因问题数标黄",
     "health.spi.red": "进度绩效指数 SPI 低于该值时健康度标红",
     "health.spi.yellow": "进度绩效指数 SPI 低于该值时健康度标黄",
     "health.cpi.yellow": "成本绩效指数 CPI 低于该值时健康度标黄",
