@@ -254,7 +254,7 @@ const ACTIONS: Record<string, QuickAction> = {
     label: '生成周总结',
     to: '/weeklies?generate=personal',
     icon: FileText,
-    permission: 'worklog:view',
+    permission: 'weekly:view',
     tone: 'teal'
   },
   'weekly-project': {
@@ -262,7 +262,7 @@ const ACTIONS: Record<string, QuickAction> = {
     label: '生成周报',
     to: '/weeklies?generate=project',
     icon: Sparkles,
-    permission: 'worklog:view',
+    permission: 'weekly:view',
     anyPermission: ['weekly:project:view', 'project:edit'],
     tone: 'purple'
   },

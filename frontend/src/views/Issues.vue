@@ -60,7 +60,7 @@ const options = ref<IssueFormOptions>({
 
 const rows = ref<IssueItem[]>([])
 const total = ref(0)
-const page = ref({ pageNum: 1, pageSize: 20 })
+const page = ref({ pageNum: 1, pageSize: 10 })
 const loading = ref(false)
 const keyword = ref('')
 const filterProject = ref('')

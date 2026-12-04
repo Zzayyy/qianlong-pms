@@ -52,19 +52,80 @@ const moduleLabels: [string, string][] = [
 
 const moduleOf = (code: string) => code.split(':')[0]
 
+const groupIds = (group: { items: PermissionItem[] }) => group.items.map((item) => item.id)
+const groupChecked = (ids: string[]) => ids.length > 0 && ids.every((id) => checked.value.includes(id))
+const groupCount = (ids: string[]) => ids.filter((id) => checked.value.includes(id)).length
+
+/**
+ * 菜单开关：这些权限点决定侧边栏是否出现对应菜单（与 layout/index.vue 的 navSections 对应）。
+ * 一个权限点控制多个菜单时合并成一行，避免同一个开关出现在两处。
+ */
+const MENU_PERMISSIONS: { code: string; menus: string[] }[] = [
+  { code: 'report:company:view', menus: ['公司看板'] },
+  { code: 'report:dept:view', menus: ['部门看板'] },
+  { code: 'project:view', menus: ['项目周期'] },
+  { code: 'issue:view', menus: ['Bug 列表', '生产问题'] },
+  { code: 'change:view', menus: ['变更记录'] },
+  { code: 'crm:customer:view', menus: ['客户与商机'] },
+  { code: 'crm:product:view', menus: ['产品列表'] },
+  { code: 'worklog:view', menus: ['工作日志'] },
+  { code: 'weekly:view', menus: ['周报总结'] },
+  { code: 'weekly:prompt:manage', menus: ['周报提示词'] },
+  { code: 'org:user:view', menus: ['人员管理'] },
+  { code: 'org:dept:view', menus: ['部门架构'] },
+  { code: 'org:role:view', menus: ['角色权限'] },
+  { code: 'sys:config', menus: ['规则参数', '邮件中心'] },
+  { code: 'sys:log:view', menus: ['审计留痕'] }
+]
+const menuCodeSet = new Set(MENU_PERMISSIONS.map((item) => item.code))
+const permByCode = computed(
+  () => new Map(perms.value.map((perm) => [perm.permCode, perm]))
+)
+
+/** 菜单权限按模块分组；权限表里没有的编码自动跳过 */
+const menuGroups = computed(() =>
+  moduleLabels
+    .map(([key, label]) => ({
+      key,
+      label,
+      items: MENU_PERMISSIONS.filter((item) => moduleOf(item.code) === key)
+        .map((item) => ({ ...item, id: permByCode.value.get(item.code)?.id || '' }))
+        .filter((item) => item.id)
+    }))
+    .filter((group) => group.items.length > 0)
+)
+const menuRows = computed(() => menuGroups.value.flatMap((group) => group.items))
+const menuCheckedCount = computed(
+  () => menuRows.value.filter((row) => checked.value.includes(row.id)).length
+)
+const allMenusOn = computed(
+  () => menuRows.value.length > 0 && menuCheckedCount.value === menuRows.value.length
+)
+
+const toggleAllMenus = () => {
+  const ids = menuRows.value.map((row) => row.id)
+  if (!ids.length) return
+  const next = new Set(checked.value)
+  ids.forEach((id) => (allMenusOn.value ? next.delete(id) : next.add(id)))
+  checked.value = [...next]
+}
+
+/** 功能权限：操作/接口类权限点；菜单开关对应的编码不在这里重复出现 */
 const groups = computed(() =>
   moduleLabels
     .map(([key, label]) => ({
       key,
       label,
-      items: perms.value.filter((perm) => moduleOf(perm.permCode) === key)
+      items: perms.value.filter(
+        (perm) => moduleOf(perm.permCode) === key && !menuCodeSet.has(perm.permCode)
+      )
     }))
     .filter((group) => group.items.length > 0)
 )
-
-const groupIds = (group: { items: PermissionItem[] }) => group.items.map((item) => item.id)
-const groupChecked = (ids: string[]) => ids.length > 0 && ids.every((id) => checked.value.includes(id))
-const groupCount = (ids: string[]) => ids.filter((id) => checked.value.includes(id)).length
+const actionTotal = computed(() => groups.value.reduce((sum, group) => sum + group.items.length, 0))
+const actionCheckedCount = computed(
+  () => groups.value.reduce((sum, group) => sum + groupCount(groupIds(group)), 0)
+)
 
 const togglePerm = (id: string) => {
   const next = new Set(checked.value)
@@ -312,34 +373,73 @@ onMounted(load)
           </div>
         </header>
 
-        <div class="perm-groups">
-          <div v-for="group in groups" :key="group.key" class="perm-group">
-            <div class="group-head">
-              <span class="group-title">{{ group.label }}</span>
-              <span class="group-count">{{ groupCount(groupIds(group)) }}/{{ group.items.length }}</span>
-              <el-button
-                link
-                type="primary"
-                size="small"
-                :disabled="!canManage"
-                @click="toggleGroup(groupIds(group))"
-              >
-                {{ groupChecked(groupIds(group)) ? '取消全选' : '全选' }}
+        <div class="perm-sections">
+          <section class="perm-section">
+            <div class="perm-section-head">
+              <h4>菜单权限</h4>
+              <span class="section-hint">关闭后侧边栏不再显示该菜单，页面同时无法访问</span>
+              <span class="section-count">{{ menuCheckedCount }}/{{ menuRows.length }}</span>
+              <el-button link type="primary" size="small" :disabled="!canManage" @click="toggleAllMenus">
+                {{ allMenusOn ? '全部关闭' : '全部开启' }}
               </el-button>
             </div>
-            <div class="perm-items">
-              <el-checkbox
-                v-for="perm in group.items"
-                :key="perm.id"
-                :model-value="checked.includes(perm.id)"
-                :disabled="!canManage"
-                @change="togglePerm(perm.id)"
-              >
-                <span class="perm-name">{{ perm.permName }}</span>
-                <span class="perm-code">{{ perm.permCode }}</span>
-              </el-checkbox>
+            <p class="section-tip">工作台、我的消息、我的邮件对所有角色常显，不需配置。</p>
+            <div v-for="group in menuGroups" :key="group.key" class="perm-group">
+              <div class="group-head">
+                <span class="group-title">{{ group.label }}</span>
+              </div>
+              <div class="menu-rows">
+                <div v-for="row in group.items" :key="row.id" class="menu-row">
+                  <div class="menu-main">
+                    <span class="menu-name">{{ row.menus.join(' / ') }}</span>
+                    <span class="perm-code">{{ row.code }}</span>
+                    <span v-if="row.menus.length > 1" class="menu-tip">同一个开关控制这几个菜单</span>
+                  </div>
+                  <el-switch
+                    :model-value="checked.includes(row.id)"
+                    :disabled="!canManage"
+                    @change="togglePerm(row.id)"
+                  />
+                </div>
+              </div>
             </div>
-          </div>
+          </section>
+
+          <section class="perm-section">
+            <div class="perm-section-head">
+              <h4>功能权限</h4>
+              <span class="section-hint">按钮与操作权限（新增、编辑、审批等），不影响菜单是否显示</span>
+              <span class="section-count">{{ actionCheckedCount }}/{{ actionTotal }}</span>
+            </div>
+            <div v-for="group in groups" :key="group.key" class="perm-group">
+              <div class="group-head">
+                <span class="group-title">{{ group.label }}</span>
+                <span class="group-count">{{ groupCount(groupIds(group)) }}/{{ group.items.length }}</span>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="!canManage"
+                  @click="toggleGroup(groupIds(group))"
+                >
+                  {{ groupChecked(groupIds(group)) ? '取消全选' : '全选' }}
+                </el-button>
+              </div>
+              <div class="perm-items">
+                <el-checkbox
+                  v-for="perm in group.items"
+                  :key="perm.id"
+                  :model-value="checked.includes(perm.id)"
+                  :disabled="!canManage"
+                  @change="togglePerm(perm.id)"
+                >
+                  <span class="perm-name">{{ perm.permName }}</span>
+                  <span class="perm-code">{{ perm.permCode }}</span>
+                </el-checkbox>
+              </div>
+            </div>
+            <p v-if="!groups.length" class="section-tip">该角色模块下没有可配置的操作权限。</p>
+          </section>
         </div>
 
         <footer class="detail-foot">
@@ -574,11 +674,87 @@ onMounted(load)
 }
 
 /* ---------------- 权限分组 ---------------- */
-.perm-groups {
+.perm-sections {
   flex: 1;
-  display: grid;
-  gap: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
   padding: 16px 0 8px;
+}
+
+.perm-section {
+  display: grid;
+  gap: 10px;
+}
+
+.perm-section-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.perm-section-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.section-hint {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.section-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.section-tip {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+/* 菜单开关：一行一个菜单（或多个菜单共用一个权限点时合并展示） */
+.menu-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px dashed var(--pms-line-soft);
+}
+
+.menu-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.menu-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.menu-name {
+  font-size: 13px;
+  color: var(--pms-text);
+}
+
+.menu-tip {
+  font-size: 11px;
+  color: var(--pms-text-3);
 }
 
 .perm-group {

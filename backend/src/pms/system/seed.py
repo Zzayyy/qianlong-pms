@@ -177,6 +177,7 @@ PERMISSIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("worklog:view", "日志查看", "API"),
     ("worklog:confirm", "日志确认", "API"),
     ("worklog:manage", "日志管理", "API"),
+    ("weekly:view", "周报查看", "API"),
     ("weekly:project:view", "项目周报查看", "API"),
     ("weekly:prompt:manage", "周报提示词维护", "API"),
     ("report:company:view", "公司看板查看", "API"),
@@ -199,6 +200,8 @@ _ROLE_VIEW_ALL: Final[tuple[str, ...]] = (
     # 问题跟踪：所有角色都能提报与查看，管理与关闭另配 issue:manage
     "issue:view",
     "worklog:view",
+    # 周报总结与工作日志拆成两个菜单：本组角色默认都能看
+    "weekly:view",
     "report:view",
 )
 
@@ -253,6 +256,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "issue:manage",
             "worklog:create",
             "worklog:view",
+            "weekly:view",
             "worklog:confirm",
             "worklog:manage",
             "weekly:project:view",
@@ -376,6 +380,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "issue:view",
             "worklog:create",
             "worklog:view",
+            "weekly:view",
             "report:view",
         ),
     ),
@@ -407,6 +412,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "issue:manage",
             "worklog:create",
             "worklog:view",
+            "weekly:view",
             "worklog:confirm",
             "report:view",
             "report:export",
@@ -425,6 +431,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "issue:view",
             "worklog:create",
             "worklog:view",
+            "weekly:view",
             "report:view",
             # 产品清单全员可见（维护仍限产品总监）
             "crm:product:view",
@@ -443,6 +450,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "issue:view",
             "worklog:create",
             "worklog:view",
+            "weekly:view",
             "report:view",
             # 产品清单全员可见（维护仍限产品总监）
             "crm:product:view",
@@ -463,6 +471,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "issue:manage",
             "worklog:create",
             "worklog:view",
+            "weekly:view",
             "report:view",
             # 产品清单全员可见（维护仍限产品总监）
             "crm:product:view",

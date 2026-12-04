@@ -72,13 +72,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '生产问题详情', permission: 'issue:view', issueType: 'PROD', parentPath: '/prod-issues' }
       },
       { path: 'worklogs', name: 'worklogs', component: () => import('@/views/Worklogs.vue'), meta: { title: '工作日志', permission: 'worklog:view' } },
-      { path: 'weeklies', name: 'weeklies', component: () => import('@/views/Weeklies.vue'), meta: { title: '周报总结', permission: 'worklog:view' } },
+      { path: 'weeklies', name: 'weeklies', component: () => import('@/views/Weeklies.vue'), meta: { title: '周报总结', permission: 'weekly:view' } },
       // 周报详情独立成页：正文长、要反复编辑确认，可刷新、可分享，面包屑回挂到周报总结
       {
         path: 'weeklies/:id',
         name: 'weekly-detail',
         component: () => import('@/views/WeeklyDetail.vue'),
-        meta: { title: '周报详情', permission: 'worklog:view', parentPath: '/weeklies' }
+        meta: { title: '周报详情', permission: 'weekly:view', parentPath: '/weeklies' }
       },
       { path: 'weekly-prompts', name: 'weekly-prompts', component: () => import('@/views/WeeklyPrompts.vue'), meta: { title: '周报提示词', permission: 'weekly:prompt:manage' } },
       { path: 'dept-board', name: 'dept-board', component: () => import('@/views/Reports.vue'), meta: { title: '部门看板', permission: 'report:dept:view' } },

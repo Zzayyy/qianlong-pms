@@ -1,7 +1,7 @@
 """周报接口：项目周报 / 个人周总结的 AI 生成、编辑、确认。
 
 权限口径：
-- 页面入口复用 `worklog:view`（人人可用）；
+- 页面入口用 `weekly:view`（与工作日志的 `worklog:view` 分开，可单独控制菜单可见性）；
 - 项目周报的**查看**只对项目经理与领导层（权限点 `weekly:project:view`）开放，
   部门领导受数据范围限制；
 - 项目周报的生成 / 编辑 / 确认走项目级校验（项目经理、PMO、系统管理员）；
@@ -56,7 +56,7 @@ def _week_start(text: str) -> date | None:
 @router.get("/options", summary="周报初始化数据")
 async def options(
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
 ) -> object:
     """默认周区间、可生成周报的项目、自动任务开关与 AI 配置状态。
 
@@ -68,7 +68,7 @@ async def options(
 @router.get("/preview", summary="生成周报的依据日志")
 async def preview(
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
     projectId: Annotated[int, Query(gt=0)],
     weekStart: Annotated[str, Query()] = "",
 ) -> object:
@@ -89,7 +89,7 @@ async def preview(
 @router.get("", summary="周报列表")
 async def list_weeklies(
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
     pagination: Annotated[Pagination, Depends(get_pagination)],
     scope: Annotated[str, Query(pattern="^(PROJECT|PERSONAL)$")] = "PROJECT",
     weekStart: Annotated[str, Query()] = "",
@@ -116,7 +116,7 @@ async def list_weeklies(
 async def generate(
     body: GenerateIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
 ) -> object:
     """按范围生成（或重新生成）周报：项目周报需项目经理，个人周总结限本人。"""
     project = await service.ensure_can_generate(
@@ -140,7 +140,7 @@ async def generate(
 async def detail(
     report_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
 ) -> object:
     """返回周报正文与统计快照。"""
     return ok(await service.get_report(session, context, report_id))
@@ -151,7 +151,7 @@ async def update(
     report_id: int,
     body: WeeklyUpdateIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
 ) -> object:
     """确认前修改正文（项目经理 / 本人）。"""
     data = await service.update_content(
@@ -165,7 +165,7 @@ async def update(
 async def confirm(
     report_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("worklog:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
 ) -> object:
     """确认后归档，不再随日志自动变化。"""
     data = await service.confirm_report(session, context, report_id)
