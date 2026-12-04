@@ -710,6 +710,7 @@ const markAllNotices = async () => {
             <div class="notice-panel">
               <div class="notice-head">
                 <b>消息通知</b>
+                <span v-if="unreadCount" class="notice-unread">未读 {{ unreadCount }}</span>
                 <el-button
                   v-if="unreadCount"
                   link
@@ -1350,7 +1351,6 @@ const markAllNotices = async () => {
 .notice-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   padding: 0 4px 8px;
   border-bottom: 1px solid var(--pms-line-soft);
@@ -1361,12 +1361,46 @@ const markAllNotices = async () => {
   color: var(--pms-text);
 }
 
+.notice-head .el-button {
+  margin-left: auto;
+}
+
+/* 未读数：紧跟在标题后的小胶囊，处理完自动消失 */
+.notice-unread {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pms-primary-weak);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--pms-primary);
+}
+
 .notice-list {
   display: grid;
   gap: 2px;
   max-height: 360px;
   overflow-y: auto;
   padding: 6px 0;
+  scrollbar-width: thin;
+  scrollbar-color: #d5dce8 transparent;
+}
+
+/* 面板内部用细滚动条，避免原生粗滚动条压住消息卡片 */
+.notice-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.notice-list::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: #d5dce8;
+}
+
+.notice-list::-webkit-scrollbar-thumb:hover {
+  background: #c2cbdb;
+}
+
+.notice-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .notice-item {
@@ -1387,8 +1421,12 @@ const markAllNotices = async () => {
 }
 
 .notice-item.is-unread {
-  background: #eef4ff;
+  background: #f2f7ff;
   box-shadow: inset 2px 0 0 var(--pms-primary);
+}
+
+.notice-item.is-unread:hover {
+  background: #eaf2ff;
 }
 
 .notice-dot {
@@ -1413,6 +1451,12 @@ const markAllNotices = async () => {
 
 .notice-main b {
   font-size: 12.5px;
+  font-weight: 500;
+  color: var(--pms-text-2);
+}
+
+/* 未读标题加深加粗，已读弱化，扫一眼就能区分 */
+.notice-item.is-unread .notice-main b {
   font-weight: 600;
   color: var(--pms-text);
 }

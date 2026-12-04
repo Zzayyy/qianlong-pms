@@ -404,6 +404,8 @@ const quickActions = computed(() => {
 
 const quickConfigVisible = ref(false)
 const quickDraft = ref<string[]>([])
+/** 实际可选上限：权限只有 3 项时就显示 3，不要固定写 6 */
+const quickLimit = computed(() => Math.min(QUICK_LIMIT, permittedActions.value.length))
 
 const openQuickConfig = () => {
   quickDraft.value = quickActions.value.map((action) => action.key)
@@ -941,9 +943,9 @@ const go = (target: string) => {
       :close-on-click-modal="false"
     >
       <p class="quick-config-tip">
-        勾选要显示在工作台的入口，最多 {{ QUICK_LIMIT }} 个；无权限或系统未开启的功能不会出现在这里。
+        勾选要显示在工作台的入口，最多 {{ quickLimit }} 个；无权限或系统未开启的功能不会出现在这里。
       </p>
-      <el-checkbox-group v-model="quickDraft" :max="QUICK_LIMIT" class="quick-picker">
+      <el-checkbox-group v-model="quickDraft" :max="quickLimit" class="quick-picker">
         <el-checkbox
           v-for="action in permittedActions"
           :key="action.key"
@@ -967,7 +969,7 @@ const go = (target: string) => {
           >
             恢复角色默认
           </el-button>
-          <span class="quick-config-count">已选 {{ quickDraft.length }} / {{ QUICK_LIMIT }}</span>
+          <span class="quick-config-count">已选 {{ quickDraft.length }} / {{ quickLimit }}</span>
           <el-button @click="quickConfigVisible = false">取消</el-button>
           <el-button type="primary" @click="saveQuickConfig">保存</el-button>
         </div>
