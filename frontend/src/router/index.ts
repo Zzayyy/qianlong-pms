@@ -82,6 +82,8 @@ const routes: RouteRecordRaw[] = [
       },
       { path: 'weekly-prompts', name: 'weekly-prompts', component: () => import('@/views/WeeklyPrompts.vue'), meta: { title: '周报提示词', permission: 'weekly:prompt:manage' } },
       { path: 'dept-board', name: 'dept-board', component: () => import('@/views/Reports.vue'), meta: { title: '部门看板', permission: 'report:dept:view' } },
+      { path: 'person-board', name: 'person-board', component: () => import('@/views/PersonBoard.vue'), meta: { title: '人员看板', permission: 'report:person:view' } },
+      { path: 'person-board/:userId', name: 'person-profile', component: () => import('@/views/PersonProfilePage.vue'), meta: { title: '人员画像', permission: 'report:person:view', parentPath: '/person-board' } },
       { path: 'reports', redirect: '/dept-board' },
       { path: 'crm', name: 'crm', component: () => import('@/views/Crm.vue'), meta: { title: '客户与商机', permission: 'crm:customer:view' } },
       { path: 'products', name: 'products', component: () => import('@/views/Products.vue'), meta: { title: '产品列表', permission: 'crm:product:view' } },

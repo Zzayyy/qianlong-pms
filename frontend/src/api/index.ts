@@ -976,6 +976,18 @@ export const deptMembers = (deptIds: string[], includeSub = false, days = 30) =>
     ...(includeSub ? { includeSub: true } : {})
   })
 
+/** 人员看板可选部门（按数据范围过滤）。 */
+export const personDepts = () =>
+  get<Record<string, unknown>[]>('/reports/person/depts')
+
+/** 人员看板列表：可见部门内每人的项目、问题、任务、工时与填写率。 */
+export const personMembers = (params: Record<string, unknown>) =>
+  get<Record<string, unknown>>('/reports/person/members', params)
+
+/** 人员工作画像：参与项目、任务、Bug、生产问题、工时与日志情况。 */
+export const personProfile = (userId: string, params: Record<string, unknown>) =>
+  get<Record<string, unknown>>(`/reports/person/${userId}`, params)
+
 export const projectBoard = (id: string) => get<Record<string, unknown>>(`/reports/project/${id}`)
 
 export const personalBoard = (params: Record<string, unknown>) =>

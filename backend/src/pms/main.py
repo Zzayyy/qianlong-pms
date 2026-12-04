@@ -37,6 +37,7 @@ from pms.jobs import shutdown_scheduler, start_scheduler
 from pms.notice import api as notice_api
 from pms.notice import mail_api
 from pms.org import api as org_api
+from pms.person import api as person_api
 from pms.project import api as project_api
 from pms.report import api as report_api
 from pms.system import api as system_api
@@ -151,6 +152,7 @@ def create_app() -> FastAPI:
     app.include_router(weekly_api.router)
     app.include_router(weekly_prompt_api.router)
     app.include_router(report_api.router)
+    app.include_router(person_api.router)
     app.include_router(file_api.router)
 
     # 前端静态资源：产物随仓库发布，由后端直接托管（单进程即可，无需 Nginx / Node）

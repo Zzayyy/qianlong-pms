@@ -207,7 +207,7 @@ async def _notify_issue_email(
                 **(extra or {}),
             },
         )
-    except Exception:  # noqa: BLE001 - 邮件失败不影响问题编辑
+    except Exception:  # 邮件失败不影响问题编辑
         logger.exception("问题邮件通知入队失败：%s %s", event_code, issue.id)
 
 
@@ -473,7 +473,7 @@ async def change_status(
     *,
     can_manage: bool = False,
 ) -> IssIssue:
-    """流转状态：待处理 / 处理中 / 已关闭（关闭记关闭日期，重开清空）。"""
+    """流转状态：待处理 / 处理中 / 已关闭（关闭记解决人与解决日期，重开清空）。"""
     value = (status or "").strip().upper()
     if value not in ISSUE_STATUSES:
         raise BizRuleError("问题状态无效")
@@ -481,7 +481,17 @@ async def change_status(
     _ensure_can_edit(issue, context, can_manage)
     old_status = issue.status
     issue.status = value
-    issue.close_date = date.today().isoformat() if value == IssueStatus.CLOSED else None
+    if value == IssueStatus.CLOSED:
+        # 只在「本次真正关闭」时写解决归因：解决人取关闭时的负责人，未指派时记操作人。
+        # 已关闭问题重复调用关闭不覆盖原归因，避免解决日期被刷新。
+        if old_status != IssueStatus.CLOSED:
+            issue.close_date = date.today().isoformat()
+            issue.resolved_by = int(issue.owner_id or context.user_id or 0)
+            issue.resolved_at = issue.close_date
+    else:
+        issue.close_date = None
+        issue.resolved_by = 0
+        issue.resolved_at = None
     issue.update_by = context.user_id
     if value != old_status:
         _add_log(session, issue.id, context.user_id, "STATUS", "status", old_status, value)
@@ -530,6 +540,7 @@ def _filters(
     keyword: str = "",
     owner_id: int = 0,
     reporter_id: int = 0,
+    resolved_by: int = 0,
 ) -> list[ColumnElement[bool]]:
     """构造查询条件（列表与计数共用）。"""
     conditions: list[ColumnElement[bool]] = [IssIssue.deleted == 0]
@@ -547,6 +558,8 @@ def _filters(
         conditions.append(IssIssue.owner_id == owner_id)
     if reporter_id:
         conditions.append(IssIssue.reporter_id == reporter_id)
+    if resolved_by:
+        conditions.append(IssIssue.resolved_by == resolved_by)
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -571,6 +584,7 @@ async def list_issues(
     keyword: str = "",
     owner_id: int = 0,
     reporter_id: int = 0,
+    resolved_by: int = 0,
     offset: int = 0,
     limit: int = 10,
 ) -> list[IssIssue]:
@@ -587,6 +601,7 @@ async def list_issues(
                 keyword=keyword,
                 owner_id=owner_id,
                 reporter_id=reporter_id,
+                resolved_by=resolved_by,
             )
         )
         .order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
@@ -608,6 +623,7 @@ async def count_issues(
     keyword: str = "",
     owner_id: int = 0,
     reporter_id: int = 0,
+    resolved_by: int = 0,
 ) -> int:
     """问题条数（与列表条件一致）。"""
     result = await session.execute(
@@ -621,6 +637,7 @@ async def count_issues(
                 keyword=keyword,
                 owner_id=owner_id,
                 reporter_id=reporter_id,
+                resolved_by=resolved_by,
             )
         )
     )

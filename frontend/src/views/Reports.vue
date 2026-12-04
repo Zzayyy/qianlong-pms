@@ -13,6 +13,7 @@ import {
 } from 'lucide-vue-next'
 import { deptBoard, deptMembers, deptTrend, projectBoard, reportDepts } from '@/api'
 import ChartBox from '@/components/ChartBox.vue'
+import PersonProfileDrawer from '@/components/PersonProfileDrawer.vue'
 import { useUserStore } from '@/stores/user'
 
 interface DeptRow {
@@ -503,6 +504,30 @@ const openProject = async (row: any) => {
   }
 }
 
+/* ------------------------------ 人员画像 ------------------------------ */
+const canViewPerson = computed(() => store.has('report:person:view'))
+const personVisible = ref(false)
+const personUserId = ref('')
+const personDateFrom = ref('')
+const personDateTo = ref('')
+
+const isoDate = (value: Date) =>
+  `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(
+    value.getDate()
+  ).padStart(2, '0')}`
+
+const openPerson = (row: any) => {
+  const userId = String(row?.userId || '')
+  if (!userId || !canViewPerson.value) return
+  const end = new Date()
+  const start = new Date(end)
+  start.setDate(end.getDate() - Math.max(trendDays.value, 1) + 1)
+  personUserId.value = userId
+  personDateFrom.value = isoDate(start)
+  personDateTo.value = isoDate(end)
+  personVisible.value = true
+}
+
 const indexTone = (value: number) => {
   const parsed = Number(value)
   if (parsed >= 1) return 'index-ok'
@@ -711,7 +736,13 @@ onMounted(async () => {
         成员负载
         <span class="card-note">近 {{ trendDays }} 天 · {{ memberLoad.length }} 人</span>
       </h3>
-      <el-table :data="memberLoad" size="small" max-height="264">
+      <el-table
+        :data="memberLoad"
+        size="small"
+        max-height="264"
+        class="member-table"
+        @row-click="openPerson"
+      >
         <template #empty>
           <el-empty description="该范围内暂无在职成员，或还没有已确认的工时" :image-size="60" />
         </template>
@@ -741,6 +772,13 @@ onMounted(async () => {
                 {{ num(row.fillRate, 0) }}%
               </span>
             </div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canViewPerson" label="画像" width="76" align="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click.stop="openPerson(row)">
+              查看
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -924,6 +962,13 @@ onMounted(async () => {
         <el-button @click="projectVisible = false">关闭</el-button>
       </template>
     </el-drawer>
+
+    <PersonProfileDrawer
+      v-model="personVisible"
+      :user-id="personUserId"
+      :date-from="personDateFrom"
+      :date-to="personDateTo"
+    />
   </div>
 </template>
 
@@ -1551,6 +1596,11 @@ onMounted(async () => {
   margin: 6px 0 0;
   font-size: 11.5px;
   color: var(--pms-text-3);
+}
+
+/* ---------------- 人员画像入口 ---------------- */
+.member-table :deep(.el-table__row) {
+  cursor: pointer;
 }
 
 @media (max-width: 1024px) {

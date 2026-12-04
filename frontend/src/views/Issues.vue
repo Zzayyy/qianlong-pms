@@ -68,9 +68,9 @@ const filterProject = ref('')
 const filterProduct = ref('')
 const filterStatus = ref('')
 const filterSeverity = ref('')
-/** 列表视角：全部 / 指派给我 / 我提的 / 由我解决（后端按 ownerId / reporterId / 状态过滤）。 */
+/** 列表视角：全部 / 指派给我 / 我提的 / 由我解决（后端按 ownerId / reporterId / resolvedById 过滤）。 */
 const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('ALL')
-/** 由我解决 = 负责人是我且已关闭，状态筛选固定为已关闭。 */
+/** 由我解决 = 解决人是我（关闭时写入），状态筛选固定为已关闭。 */
 const statusLocked = computed(() => scope.value === 'MINE_CLOSED')
 
 /** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 直接落到「指派给我」的待处理。 */
@@ -111,9 +111,9 @@ const load = async () => {
       productId: filterProduct.value || undefined,
       status: statusLocked.value ? 'CLOSED' : filterStatus.value || undefined,
       severity: filterSeverity.value || undefined,
-      ownerId:
-        scope.value === 'MINE_OWNER' || scope.value === 'MINE_CLOSED' ? me.value : undefined,
-      reporterId: scope.value === 'MINE_REPORTER' ? me.value : undefined
+      ownerId: scope.value === 'MINE_OWNER' ? me.value : undefined,
+      reporterId: scope.value === 'MINE_REPORTER' ? me.value : undefined,
+      resolvedById: scope.value === 'MINE_CLOSED' ? me.value : undefined
     })
     rows.value = (data.list || []) as IssueItem[]
     total.value = Number(data.total || 0)

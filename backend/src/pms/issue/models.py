@@ -30,6 +30,10 @@ class IssIssue(Base, CommonMixin):
     status: Mapped[str] = mapped_column(String(16), default=IssueStatus.OPEN)
     owner_id: Mapped[int] = mapped_column(BigInteger, default=0)
     reporter_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    #: 解决人：关闭时写入「关闭时的负责人」（未指派时记操作人）；重开清空
+    resolved_by: Mapped[int] = mapped_column(BigInteger, default=0)
+    #: 解决日期：与 `close_date` 同源，独立保留避免重开/重复关闭覆盖归因
+    resolved_at: Mapped[str | None] = mapped_column(Date, default=None)
     found_date: Mapped[str | None] = mapped_column(Date, default=None)
     close_date: Mapped[str | None] = mapped_column(Date, default=None)
     remark: Mapped[str] = mapped_column(String(500), default="")

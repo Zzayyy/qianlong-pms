@@ -1,0 +1,885 @@
+"""人员工作画像服务（P0）。
+
+只回答「这个人近期做了什么」：参与项目、负责任务、负责的 Bug / 生产问题、
+已确认工时与日志情况。数据全部来自现有业务表，不做评分、不写新表。
+
+可见性口径：
+- 本人始终可见；
+- 全公司范围 / 公司领导 / PMO / 部门领导，且目标人员部门在数据范围内；
+- 直属上级（层级由 `org.manager.depth` 控制）。
+其余情况一律按数据越权处理。
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import cast
+
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from pms.common.exceptions import DataForbiddenError, NotFoundError, ParamError
+from pms.core.context import AuthContext
+from pms.issue.models import IssIssue
+from pms.issue.state import IssueStatus, IssueType
+from pms.org.models import SysDept, SysPost, SysUser
+from pms.project import service as project_service
+from pms.project.models import PrjMember, PrjProject, PrjTask
+from pms.project.state import ProjectStatus, TaskStatus
+from pms.system.config_service import ConfigService
+from pms.worklog import service as worklog_service
+from pms.worklog.models import WlItem, WlWorklog
+from pms.worklog.rules import WorklogStatus, workdays_between
+
+#: 单次查询区间上限（含首尾），避免大范围扫表。
+_MAX_RANGE_DAYS = 366
+#: 列表类数据在画像里只给最近 N 条，完整列表走原列表页。
+_RECENT_LIMIT = 10
+
+
+def _as_date(value: object) -> date | None:
+    """把数据库日期 / 字符串统一成 `date`，空值返回 None。"""
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _date_text(value: object) -> str:
+    """日期对外输出为 `YYYY-MM-DD`，空值返回空串。"""
+    parsed = _as_date(value)
+    return parsed.isoformat() if parsed else ""
+
+
+def _resolve_range(date_from: str, date_to: str) -> tuple[date, date]:
+    """解析统计区间，缺省为最近 30 天；非法或过大时拒绝。"""
+    today = date.today()
+    end = _as_date(date_to) or today
+    start = _as_date(date_from) or (end - timedelta(days=29))
+    if start > end:
+        raise ParamError("开始日期不能晚于结束日期")
+    if (end - start).days + 1 > _MAX_RANGE_DAYS:
+        raise ParamError(f"统计区间不能超过 {_MAX_RANGE_DAYS} 天")
+    return start, end
+
+
+async def _expand_subtree(session: AsyncSession, dept_ids: list[int]) -> list[int]:
+    """把部门 ID 展开为「本部门 + 全部下级部门」。"""
+    rows = (
+        await session.execute(
+            select(SysDept.id, SysDept.parent_id).where(SysDept.deleted == 0)
+        )
+    ).all()
+    children: dict[int, list[int]] = {}
+    for dept_id, parent_id in rows:
+        children.setdefault(int(parent_id or 0), []).append(int(dept_id))
+    result: set[int] = set(dept_ids)
+    stack = list(dept_ids)
+    while stack:
+        current = stack.pop()
+        for child in children.get(current, []):
+            if child not in result:
+                result.add(child)
+                stack.append(child)
+    return sorted(result)
+
+
+async def _resolve_dept_ids(
+    session: AsyncSession, context: AuthContext, raw_ids: str, include_sub: bool
+) -> list[int]:
+    """解析并校验部门范围；默认本部门，`includeSub` 时展开整棵子树。"""
+    ids = [int(item) for item in raw_ids.split(",") if item.strip().isdigit()]
+    if not ids:
+        ids = [context.dept_id]
+    if any(not context.can_see_dept(dept_id) for dept_id in ids):
+        raise DataForbiddenError("无该部门人员看板访问权限")
+    if include_sub:
+        ids = [
+            dept_id
+            for dept_id in await _expand_subtree(session, ids)
+            if context.can_see_dept(dept_id)
+        ]
+    return ids
+
+
+async def _is_subordinate(
+    session: AsyncSession, context: AuthContext, target_id: int
+) -> bool:
+    """目标人员是否在当前用户的直属下级链内（层级由参数控制）。"""
+    depth = await ConfigService(session).get_int("org.manager.depth")
+    current = await session.get(SysUser, target_id)
+    hops = 0
+    while current is not None and hops < max(depth, 0):
+        if current.manager_id == context.user_id:
+            return True
+        if not current.manager_id:
+            break
+        current = await session.get(SysUser, current.manager_id)
+        hops += 1
+    return False
+
+
+async def _ensure_can_view(
+    session: AsyncSession, context: AuthContext, user: SysUser
+) -> None:
+    """画像可见性：本人 / 管理范围内 / 直属下级，其余拒绝。"""
+    if int(user.id) == context.user_id:
+        return
+    if (
+        context.is_all_scope
+        or context.is_privileged
+        or context.is_dept_head
+    ) and context.can_see_dept(int(user.dept_id or 0)):
+        return
+    if await _is_subordinate(session, context, int(user.id)):
+        return
+    raise DataForbiddenError("无该人员画像访问权限")
+
+
+async def _user_card(session: AsyncSession, user: SysUser) -> dict[str, object]:
+    """人员基础信息（不含手机号、邮箱、成本单价等敏感字段）。"""
+    dept = await session.get(SysDept, user.dept_id) if user.dept_id else None
+    post = await session.get(SysPost, user.post_id) if user.post_id else None
+    manager = await session.get(SysUser, user.manager_id) if user.manager_id else None
+    return {
+        "id": int(user.id),
+        "username": user.username,
+        "realName": user.real_name,
+        "deptId": int(user.dept_id or 0),
+        "deptName": dept.dept_name if dept else "",
+        "postName": post.post_name if post else "",
+        "employeeNo": user.employee_no,
+        "status": user.status,
+        "managerName": (manager.real_name or manager.username) if manager else "",
+    }
+
+
+async def _hour_rows(
+    session: AsyncSession, user_id: int, start: date, end: date
+) -> list[tuple[int, int, float]]:
+    """区间内已确认日志的工时，按「项目 × 问题」拆分。"""
+    stmt = (
+        select(WlItem.project_id, WlItem.issue_id, func.sum(WlItem.hours))
+        .join(WlWorklog, WlWorklog.id == WlItem.worklog_id)
+        .where(
+            WlWorklog.deleted == 0,
+            WlItem.deleted == 0,
+            WlWorklog.user_id == user_id,
+            WlWorklog.status == WorklogStatus.CONFIRMED,
+            WlWorklog.log_date >= start.isoformat(),
+            WlWorklog.log_date <= end.isoformat(),
+        )
+        .group_by(WlItem.project_id, WlItem.issue_id)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        (int(project_id or 0), int(issue_id or 0), float(hours or 0))
+        for project_id, issue_id, hours in rows
+    ]
+
+
+async def _project_block(
+    session: AsyncSession,
+    user_id: int,
+    start: date,
+    end: date,
+    hours_by_project: dict[int, float],
+    total_hours: float,
+) -> list[dict[str, object]]:
+    """参与项目：成员关系与统计区间有交集，附本区间投入工时与占比。"""
+    stmt = (
+        select(PrjMember, PrjProject)
+        .join(PrjProject, PrjProject.id == PrjMember.project_id)
+        .where(
+            PrjMember.deleted == 0,
+            PrjProject.deleted == 0,
+            PrjMember.user_id == user_id,
+            PrjMember.status == "ACTIVE",
+            (PrjMember.join_date.is_(None)) | (PrjMember.join_date <= end),
+            (PrjMember.leave_date.is_(None)) | (PrjMember.leave_date >= start),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    items: list[dict[str, object]] = []
+    for member, project in rows:
+        roles = project_service.split_member_roles(member.role_in_project)
+        hours = round(hours_by_project.get(int(project.id), 0.0), 2)
+        items.append(
+            {
+                "projectId": int(project.id),
+                "projectName": project.project_name,
+                "projectCode": project.project_code,
+                "role": roles,
+                "roleText": project_service.member_role_text(member.role_in_project),
+                "allocation": round(float(member.allocation or 0), 2),
+                "joinDate": _date_text(member.join_date),
+                "leaveDate": _date_text(member.leave_date),
+                "status": project.status,
+                "health": project.health,
+                "progress": round(float(project.progress or 0), 2),
+                "isPm": project.pm_id == user_id or "PM" in roles,
+                "hours": hours,
+                "ratio": round(hours / total_hours * 100, 2) if total_hours else 0.0,
+            }
+        )
+    items.sort(
+        key=lambda item: (
+            0 if item["status"] in (ProjectStatus.IN_PROGRESS, ProjectStatus.APPROVED) else 1,
+            -float(cast(float, item["hours"])),
+            str(item["projectName"]),
+        )
+    )
+    return items
+
+
+def _issue_item(
+    issue: IssIssue, name_map: dict[int, str], hours_map: dict[int, float]
+) -> dict[str, object]:
+    """单条问题对外输出。"""
+    return {
+        "id": int(issue.id),
+        "issueNo": issue.issue_no,
+        "title": issue.title,
+        "projectId": int(issue.project_id or 0),
+        "projectName": name_map.get(int(issue.project_id or 0), ""),
+        "severity": issue.severity,
+        "priority": issue.priority,
+        "status": issue.status,
+        "foundDate": _date_text(issue.found_date),
+        "closeDate": _date_text(issue.close_date),
+        "resolvedAt": _date_text(issue.resolved_at),
+        "hours": round(hours_map.get(int(issue.id), 0.0), 2),
+    }
+
+
+def _issue_block(
+    owned_issues: list[IssIssue],
+    resolved_issues: list[IssIssue],
+    issue_type: str,
+    start: date,
+    end: date,
+    name_map: dict[int, str],
+    hours_map: dict[int, float],
+) -> dict[str, object]:
+    """按类型汇总：负责 / 未关闭 / 区间关闭 / 解决，并给最近 N 条。"""
+    owned = [issue for issue in owned_issues if issue.issue_type == issue_type]
+    opened = [issue for issue in owned if issue.status != IssueStatus.CLOSED]
+    closed = []
+    for issue in owned:
+        close_date = _as_date(issue.close_date)
+        if issue.status == IssueStatus.CLOSED and close_date and start <= close_date <= end:
+            closed.append(issue)
+    resolved = [issue for issue in resolved_issues if issue.issue_type == issue_type]
+    resolved_in_range = []
+    for issue in resolved:
+        resolved_at = _as_date(issue.resolved_at)
+        if resolved_at and start <= resolved_at <= end:
+            resolved_in_range.append(issue)
+    return {
+        "owned": len(owned),
+        "open": len(opened),
+        "closed": len(closed),
+        "resolved": len(resolved),
+        "resolvedInRange": len(resolved_in_range),
+        "hours": round(sum(hours_map.get(int(issue.id), 0.0) for issue in owned), 2),
+        "resolvedHours": round(
+            sum(hours_map.get(int(issue.id), 0.0) for issue in resolved), 2
+        ),
+        "items": [
+            _issue_item(issue, name_map, hours_map) for issue in owned[:_RECENT_LIMIT]
+        ],
+        "resolvedItems": [
+            _issue_item(issue, name_map, hours_map)
+            for issue in resolved[:_RECENT_LIMIT]
+        ],
+    }
+
+
+async def _task_block(
+    session: AsyncSession, user_id: int, today: date
+) -> dict[str, object]:
+    """负责任务：按状态计数，另算已过计划结束日仍未完成的条数。"""
+    rows = (
+        await session.execute(
+            select(PrjTask.status, func.count(PrjTask.id))
+            .where(PrjTask.deleted == 0, PrjTask.owner_id == user_id)
+            .group_by(PrjTask.status)
+        )
+    ).all()
+    counts = {str(status): int(count or 0) for status, count in rows}
+    total = sum(counts.values())
+    done = counts.get(TaskStatus.DONE, 0)
+    cancelled = counts.get(TaskStatus.CANCELLED, 0)
+    overdue = int(
+        (
+            await session.execute(
+                select(func.count(PrjTask.id)).where(
+                    PrjTask.deleted == 0,
+                    PrjTask.owner_id == user_id,
+                    PrjTask.status.in_(
+                        [TaskStatus.NOT_STARTED, TaskStatus.IN_PROGRESS]
+                    ),
+                    PrjTask.plan_end.is_not(None),
+                    PrjTask.plan_end < today,
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    return {
+        "total": total,
+        "done": done,
+        "inProgress": counts.get(TaskStatus.IN_PROGRESS, 0),
+        "notStarted": counts.get(TaskStatus.NOT_STARTED, 0),
+        "cancelled": cancelled,
+        "overdue": overdue,
+        "doneRate": round(done / (total - cancelled) * 100, 1)
+        if total - cancelled > 0
+        else 0.0,
+    }
+
+
+async def _log_quality(
+    session: AsyncSession, user_id: int, start: date, end: date
+) -> dict[str, object]:
+    """日志填写率、及时率，以及已确认日志占已提交日志的比例。"""
+    stats = await worklog_service.stats(
+        session,
+        user_id=user_id,
+        date_from=start.isoformat(),
+        date_to=end.isoformat(),
+    )
+    confirmed_days = int(
+        (
+            await session.execute(
+                select(func.count(func.distinct(WlWorklog.log_date))).where(
+                    WlWorklog.deleted == 0,
+                    WlWorklog.user_id == user_id,
+                    WlWorklog.status == WorklogStatus.CONFIRMED,
+                    WlWorklog.log_date >= start.isoformat(),
+                    WlWorklog.log_date <= end.isoformat(),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    submitted_days = int(stats.get("submittedDays", 0) or 0)
+    return {
+        "requiredDays": int(stats.get("requiredDays", 0) or 0),
+        "submittedDays": submitted_days,
+        "confirmedDays": confirmed_days,
+        "fillRate": round(float(stats.get("fillRate", 0) or 0), 1),
+        "onTimeRate": round(float(stats.get("onTimeRate", 0) or 0), 1),
+        "confirmedRatio": round(confirmed_days / submitted_days * 100, 1)
+        if submitted_days
+        else 0.0,
+    }
+
+
+def _trend(
+    logs: list[tuple[object, float]],
+    issues: list[IssIssue],
+    start: date,
+    end: date,
+) -> list[dict[str, object]]:
+    """近 6 个月（或区间内）的工时与问题关闭趋势，按月聚合。"""
+    buckets: dict[str, dict[str, float]] = {}
+    for log_date, hours in logs:
+        parsed = _as_date(log_date)
+        if parsed is None or not (start <= parsed <= end):
+            continue
+        key = parsed.strftime("%Y-%m")
+        bucket = buckets.setdefault(key, {"hours": 0.0, "bugClosed": 0.0, "prodClosed": 0.0})
+        bucket["hours"] += hours
+    for issue in issues:
+        close_date = _as_date(issue.close_date)
+        if issue.status != IssueStatus.CLOSED or close_date is None:
+            continue
+        if not (start <= close_date <= end):
+            continue
+        key = close_date.strftime("%Y-%m")
+        bucket = buckets.setdefault(key, {"hours": 0.0, "bugClosed": 0.0, "prodClosed": 0.0})
+        bucket["prodClosed" if issue.issue_type == IssueType.PROD else "bugClosed"] += 1
+    return [
+        {
+            "month": key,
+            "hours": round(values["hours"], 2),
+            "bugClosed": int(values["bugClosed"]),
+            "prodClosed": int(values["prodClosed"]),
+        }
+        for key, values in sorted(buckets.items())
+    ]
+
+
+async def dept_options(
+    session: AsyncSession, context: AuthContext
+) -> list[dict[str, object]]:
+    """人员看板可选的部门（按当前用户数据范围过滤）。"""
+    rows = (
+        await session.execute(
+            select(SysDept)
+            .where(SysDept.deleted == 0)
+            .order_by(SysDept.level, SysDept.sort, SysDept.id)
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": int(dept.id),
+            "parentId": int(dept.parent_id or 0),
+            "deptName": dept.dept_name,
+        }
+        for dept in rows
+        if context.can_see_dept(int(dept.id))
+    ]
+
+
+async def member_list(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    dept_ids: str = "",
+    include_sub: bool = False,
+    date_from: str = "",
+    date_to: str = "",
+    keyword: str = "",
+    page_num: int = 1,
+    page_size: int = 20,
+) -> dict[str, object]:
+    """人员看板列表：可见部门内每人区间内的项目 / 问题 / 任务 / 工时。
+
+    先按部门取人，再用 4 条聚合查询补指标，最后在内存排序分页，避免按人 N+1。
+    数据量按「单次可见部门内员工数」控制，通常数百人以内。
+    """
+    start, end = _resolve_range(date_from, date_to)
+    dept_id_list = await _resolve_dept_ids(session, context, dept_ids, include_sub)
+    workdays = max(workdays_between(start, end), 1)
+    page = max(int(page_num), 1)
+    size = min(max(int(page_size), 1), 100)
+
+    stmt = select(SysUser).where(
+        SysUser.deleted == 0,
+        SysUser.status == "ENABLED",
+        SysUser.dept_id.in_(dept_id_list or [0]),
+    )
+    text = (keyword or "").strip()
+    if text:
+        like = f"%{text}%"
+        stmt = stmt.where(
+            or_(
+                SysUser.real_name.like(like),
+                SysUser.username.like(like),
+                SysUser.employee_no.like(like),
+            )
+        )
+    users = list((await session.execute(stmt)).scalars().all())
+    if not users:
+        return {
+            "list": [],
+            "total": 0,
+            "pageNum": page,
+            "pageSize": size,
+            "summary": {
+                "memberCount": 0,
+                "hours": 0.0,
+                "openIssues": 0,
+                "resolvedInRange": 0,
+                "avgFillRate": 0.0,
+            },
+            "range": {"dateFrom": start.isoformat(), "dateTo": end.isoformat()},
+        }
+
+    user_ids = [int(user.id) for user in users]
+
+    dept_names = {
+        int(dept_id): str(dept_name)
+        for dept_id, dept_name in (
+            await session.execute(
+                select(SysDept.id, SysDept.dept_name).where(
+                    SysDept.id.in_({int(user.dept_id or 0) for user in users})
+                )
+            )
+        ).all()
+    }
+    post_ids = {int(user.post_id) for user in users if user.post_id}
+    post_names: dict[int, str] = {}
+    if post_ids:
+        post_names = {
+            int(post_id): str(post_name)
+            for post_id, post_name in (
+                await session.execute(
+                    select(SysPost.id, SysPost.post_name).where(SysPost.id.in_(post_ids))
+                )
+            ).all()
+        }
+
+    hour_map: dict[int, tuple[float, int]] = {}
+    for user_id, hours, log_days in (
+        await session.execute(
+            select(
+                WlWorklog.user_id,
+                func.sum(WlItem.hours),
+                func.count(func.distinct(WlWorklog.log_date)),
+            )
+            .join(WlItem, WlItem.worklog_id == WlWorklog.id)
+            .where(
+                WlWorklog.deleted == 0,
+                WlItem.deleted == 0,
+                WlWorklog.user_id.in_(user_ids),
+                WlWorklog.status == WorklogStatus.CONFIRMED,
+                WlWorklog.log_date >= start.isoformat(),
+                WlWorklog.log_date <= end.isoformat(),
+            )
+            .group_by(WlWorklog.user_id)
+        )
+    ).all():
+        hour_map[int(user_id)] = (float(hours or 0), int(log_days or 0))
+
+    issue_map: dict[tuple[int, str], tuple[int, int, int]] = {}
+    for owner_id, issue_type, owned, opened, closed in (
+        await session.execute(
+            select(
+                IssIssue.owner_id,
+                IssIssue.issue_type,
+                func.count(IssIssue.id),
+                func.sum(
+                    case((IssIssue.status != IssueStatus.CLOSED, 1), else_=0)
+                ),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                IssIssue.status == IssueStatus.CLOSED,
+                                IssIssue.close_date.is_not(None),
+                                IssIssue.close_date >= start,
+                                IssIssue.close_date <= end,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .where(
+                IssIssue.deleted == 0,
+                IssIssue.owner_id.in_(user_ids),
+            )
+            .group_by(IssIssue.owner_id, IssIssue.issue_type)
+        )
+    ).all():
+        issue_map[(int(owner_id), str(issue_type))] = (
+            int(owned or 0),
+            int(opened or 0),
+            int(closed or 0),
+        )
+
+    resolved_map: dict[tuple[int, str], tuple[int, int]] = {}
+    for resolved_by, issue_type, resolved_total, resolved_in_range in (
+        await session.execute(
+            select(
+                IssIssue.resolved_by,
+                IssIssue.issue_type,
+                func.count(IssIssue.id),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                IssIssue.resolved_at.is_not(None),
+                                IssIssue.resolved_at >= start,
+                                IssIssue.resolved_at <= end,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .where(
+                IssIssue.deleted == 0,
+                IssIssue.resolved_by.in_(user_ids),
+            )
+            .group_by(IssIssue.resolved_by, IssIssue.issue_type)
+        )
+    ).all():
+        resolved_map[(int(resolved_by), str(issue_type))] = (
+            int(resolved_total or 0),
+            int(resolved_in_range or 0),
+        )
+
+    task_map: dict[int, tuple[int, int, int]] = {}
+    for owner_id, total, done, overdue in (
+        await session.execute(
+            select(
+                PrjTask.owner_id,
+                func.count(PrjTask.id),
+                func.sum(case((PrjTask.status == TaskStatus.DONE, 1), else_=0)),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                PrjTask.status.in_(
+                                    [TaskStatus.NOT_STARTED, TaskStatus.IN_PROGRESS]
+                                ),
+                                PrjTask.plan_end.is_not(None),
+                                PrjTask.plan_end < date.today(),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .where(
+                PrjTask.deleted == 0,
+                PrjTask.owner_id.in_(user_ids),
+            )
+            .group_by(PrjTask.owner_id)
+        )
+    ).all():
+        task_map[int(owner_id)] = (int(total or 0), int(done or 0), int(overdue or 0))
+
+    project_map: dict[int, int] = {}
+    for user_id, project_count in (
+        await session.execute(
+            select(
+                PrjMember.user_id,
+                func.count(func.distinct(PrjMember.project_id)),
+            )
+            .join(PrjProject, PrjProject.id == PrjMember.project_id)
+            .where(
+                PrjMember.deleted == 0,
+                PrjProject.deleted == 0,
+                PrjMember.user_id.in_(user_ids),
+                PrjMember.status == "ACTIVE",
+                (PrjMember.join_date.is_(None)) | (PrjMember.join_date <= end),
+                (PrjMember.leave_date.is_(None)) | (PrjMember.leave_date >= start),
+            )
+            .group_by(PrjMember.user_id)
+        )
+    ).all():
+        project_map[int(user_id)] = int(project_count or 0)
+
+    rows: list[dict[str, object]] = []
+    for user in users:
+        uid = int(user.id)
+        hours, log_days = hour_map.get(uid, (0.0, 0))
+        bug = issue_map.get((uid, IssueType.BUG), (0, 0, 0))
+        prod = issue_map.get((uid, IssueType.PROD), (0, 0, 0))
+        bug_resolved = resolved_map.get((uid, IssueType.BUG), (0, 0))
+        prod_resolved = resolved_map.get((uid, IssueType.PROD), (0, 0))
+        task_total, task_done, task_overdue = task_map.get(uid, (0, 0, 0))
+        rows.append(
+            {
+                "userId": uid,
+                "realName": user.real_name or user.username,
+                "username": user.username,
+                "deptId": int(user.dept_id or 0),
+                "deptName": dept_names.get(int(user.dept_id or 0), ""),
+                "postName": post_names.get(int(user.post_id or 0), ""),
+                "projectCount": project_map.get(uid, 0),
+                "taskTotal": task_total,
+                "taskDone": task_done,
+                "taskOverdue": task_overdue,
+                "bugOwned": bug[0],
+                "bugOpen": bug[1],
+                "bugClosed": bug[2],
+                "bugResolved": bug_resolved[0],
+                "bugResolvedInRange": bug_resolved[1],
+                "prodOwned": prod[0],
+                "prodOpen": prod[1],
+                "prodClosed": prod[2],
+                "prodResolved": prod_resolved[0],
+                "prodResolvedInRange": prod_resolved[1],
+                "hours": round(hours, 2),
+                "logDays": log_days,
+                "fillRate": round(min(log_days / workdays * 100, 100), 1),
+            }
+        )
+
+    rows.sort(
+        key=lambda row: (-float(cast(float, row["hours"])), str(row["realName"]))
+    )
+    total = len(rows)
+    total_hours = round(
+        sum(float(cast(float, row["hours"])) for row in rows), 2
+    )
+    open_issues = sum(
+        int(cast(int, row["bugOpen"])) + int(cast(int, row["prodOpen"]))
+        for row in rows
+    )
+    resolved_in_range = sum(
+        int(cast(int, row["bugResolvedInRange"]))
+        + int(cast(int, row["prodResolvedInRange"]))
+        for row in rows
+    )
+    avg_fill = (
+        round(sum(float(cast(float, row["fillRate"])) for row in rows) / total, 1)
+        if total
+        else 0.0
+    )
+    offset = (page - 1) * size
+    return {
+        "list": rows[offset : offset + size],
+        "total": total,
+        "pageNum": page,
+        "pageSize": size,
+        "summary": {
+            "memberCount": total,
+            "hours": total_hours,
+            "openIssues": open_issues,
+            "resolvedInRange": resolved_in_range,
+            "avgFillRate": avg_fill,
+        },
+        "range": {"dateFrom": start.isoformat(), "dateTo": end.isoformat()},
+    }
+
+
+async def profile(
+    session: AsyncSession,
+    context: AuthContext,
+    user_id: int,
+    date_from: str = "",
+    date_to: str = "",
+) -> dict[str, object]:
+    """人员工作画像主入口。"""
+    user = await session.get(SysUser, user_id)
+    if user is None or int(user.deleted or 0) != 0:
+        raise NotFoundError("人员不存在")
+    await _ensure_can_view(session, context, user)
+
+    start, end = _resolve_range(date_from, date_to)
+    today = date.today()
+
+    hour_rows = await _hour_rows(session, user_id, start, end)
+    hours_by_project: dict[int, float] = {}
+    hours_by_issue: dict[int, float] = {}
+    total_hours = 0.0
+    for project_id, issue_id, hours in hour_rows:
+        total_hours += hours
+        if project_id:
+            hours_by_project[project_id] = hours_by_project.get(project_id, 0.0) + hours
+        if issue_id:
+            hours_by_issue[issue_id] = hours_by_issue.get(issue_id, 0.0) + hours
+
+    projects = await _project_block(
+        session, user_id, start, end, hours_by_project, total_hours
+    )
+
+    issues = list(
+        (
+            await session.execute(
+                select(IssIssue)
+                .where(IssIssue.deleted == 0, IssIssue.owner_id == user_id)
+                .order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    resolved_issues = list(
+        (
+            await session.execute(
+                select(IssIssue)
+                .where(IssIssue.deleted == 0, IssIssue.resolved_by == user_id)
+                .order_by(IssIssue.resolved_at.desc(), IssIssue.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    project_ids = {
+        int(issue.project_id or 0)
+        for issue in [*issues, *resolved_issues]
+        if issue.project_id
+    }
+    name_map: dict[int, str] = {}
+    if project_ids:
+        name_rows = (
+            await session.execute(
+                select(PrjProject.id, PrjProject.project_name).where(
+                    PrjProject.id.in_(project_ids)
+                )
+            )
+        ).all()
+        name_map = {int(pid): str(name) for pid, name in name_rows}
+
+    bug_block = _issue_block(
+        issues,
+        resolved_issues,
+        IssueType.BUG,
+        start,
+        end,
+        name_map,
+        hours_by_issue,
+    )
+    prod_block = _issue_block(
+        issues,
+        resolved_issues,
+        IssueType.PROD,
+        start,
+        end,
+        name_map,
+        hours_by_issue,
+    )
+
+    tasks = await _task_block(session, user_id, today)
+    quality = await _log_quality(session, user_id, start, end)
+
+    log_rows: list[tuple[object, float]] = [
+        (log_date, float(hours or 0))
+        for log_date, hours in (
+            await session.execute(
+                select(WlWorklog.log_date, WlWorklog.total_hours).where(
+                    WlWorklog.deleted == 0,
+                    WlWorklog.user_id == user_id,
+                    WlWorklog.status == WorklogStatus.CONFIRMED,
+                    WlWorklog.log_date >= start.isoformat(),
+                    WlWorklog.log_date <= end.isoformat(),
+                )
+            )
+        ).all()
+    ]
+
+    confirmed_projects = sum(1 for item in projects if item["status"] == ProjectStatus.IN_PROGRESS)
+    return {
+        "user": await _user_card(session, user),
+        "range": {
+            "dateFrom": start.isoformat(),
+            "dateTo": end.isoformat(),
+            "days": (end - start).days + 1,
+            "workdays": workdays_between(start, end),
+        },
+        "summary": {
+            "projectCount": len(projects),
+            "inProgressProjects": confirmed_projects,
+            "taskTotal": tasks["total"],
+            "taskDone": tasks["done"],
+            "taskOverdue": tasks["overdue"],
+            "bugOwned": bug_block["owned"],
+            "bugOpen": bug_block["open"],
+            "bugClosed": bug_block["closed"],
+            "bugResolved": bug_block["resolved"],
+            "bugResolvedInRange": bug_block["resolvedInRange"],
+            "prodOwned": prod_block["owned"],
+            "prodOpen": prod_block["open"],
+            "prodClosed": prod_block["closed"],
+            "prodResolved": prod_block["resolved"],
+            "prodResolvedInRange": prod_block["resolvedInRange"],
+            "hours": round(total_hours, 2),
+            "issueHours": round(sum(hours_by_issue.values()), 2),
+            "fillRate": quality["fillRate"],
+            "onTimeRate": quality["onTimeRate"],
+        },
+        "projects": projects,
+        "bugs": bug_block,
+        "prodIssues": prod_block,
+        "tasks": tasks,
+        "logQuality": quality,
+        "trend": _trend(log_rows, issues, start, end),
+    }

@@ -158,7 +158,7 @@ async def _notify_owner(
                 ),
             },
         )
-    except Exception:  # noqa: BLE001 - 邮件失败不影响问题登记
+    except Exception:  # 邮件失败不影响问题登记
         logger.exception("问题邮件通知入队失败：%s", issue.id)
         return 0
 
@@ -190,6 +190,8 @@ def _out(
         "reporterName": reporter_name,
         "foundDate": issue.found_date,
         "closeDate": issue.close_date,
+        "resolvedBy": issue.resolved_by,
+        "resolvedAt": issue.resolved_at,
         "remark": issue.remark,
         #: 累计工时：工作日志确认后按 issue_id 汇总回写
         "actualHours": float(issue.actual_hours or 0),
@@ -210,6 +212,7 @@ async def list_issues(
     keyword: Annotated[str, Query()] = "",
     ownerId: Annotated[int, Query()] = 0,
     reporterId: Annotated[int, Query()] = 0,
+    resolvedById: Annotated[int, Query()] = 0,
 ) -> object:
     """分页查询问题；`issueType` 区分 Bug（BUG）与生产问题（PROD）。"""
     filters = {
@@ -221,6 +224,7 @@ async def list_issues(
         "keyword": keyword,
         "owner_id": ownerId,
         "reporter_id": reporterId,
+        "resolved_by": resolvedById,
     }
     rows = await service.list_issues(
         session,
@@ -552,7 +556,15 @@ async def change_status(
         can_manage=context.has_permission("issue:manage"),
     )
     await session.commit()
-    return ok({"id": issue.id, "status": issue.status, "closeDate": issue.close_date})
+    return ok(
+        {
+            "id": issue.id,
+            "status": issue.status,
+            "closeDate": issue.close_date,
+            "resolvedBy": issue.resolved_by,
+            "resolvedAt": issue.resolved_at,
+        }
+    )
 
 
 @router.delete("/{issue_id}", summary="删除问题")

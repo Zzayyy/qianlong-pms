@@ -80,7 +80,8 @@ const navSections: NavSection[] = [
       // 工作台是登录后的默认落地页，不设权限点
       { path: '/home', label: '工作台', icon: House },
       { path: '/dashboard', label: '公司看板', icon: LayoutDashboard, permission: 'report:company:view' },
-      { path: '/dept-board', label: '部门看板', icon: BarChart3, permission: 'report:dept:view' }
+      { path: '/dept-board', label: '部门看板', icon: BarChart3, permission: 'report:dept:view' },
+      { path: '/person-board', label: '人员看板', icon: UserRound, permission: 'report:person:view' }
     ]
   },
   {
@@ -229,7 +230,8 @@ const KEEP_ALIVE_VIEWS: Record<string, string> = {
   '/changes': 'ChangesPage',
   '/worklogs': 'WorklogsPage',
   '/weeklies': 'WeekliesPage',
-  '/crm': 'CrmPage'
+  '/crm': 'CrmPage',
+  '/person-board': 'PersonBoardPage'
 }
 const cachedViews = ref<string[]>([])
 
