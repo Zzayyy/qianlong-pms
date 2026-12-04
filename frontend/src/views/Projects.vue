@@ -63,6 +63,7 @@ import {
   uploadProjectFile,
   userOptions,
   weeklyDetail,
+  worklogDetail,
   type ProjectActivity,
   type ProjectIssueStats,
   type TeamWorklogSummary,
@@ -70,6 +71,7 @@ import {
 } from '@/api'
 import ChangeBoard from '@/components/ChangeBoard.vue'
 import PersonPicker from '@/components/PersonPicker.vue'
+import WorklogDetailBody from '@/components/WorklogDetailBody.vue'
 import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
@@ -1976,6 +1978,10 @@ const weeklyReport = ref<WeeklyItem | null>(null)
 const weeklyReportTab = ref<'content' | 'logs'>('content')
 const weeklyLogs = ref<any[]>([])
 const weeklyLogsLoading = ref(false)
+/** 周报团队日志详情：项目页内右侧抽屉，不离开当前项目上下文 */
+const teamLogDetailVisible = ref(false)
+const teamLogDetailLoading = ref(false)
+const teamLogDetailData = ref<any | null>(null)
 /** 团队日志范围：WEEK=周报所属周（默认），ALL=项目全周期 */
 const teamLogScope = ref<'WEEK' | 'ALL'>('WEEK')
 const teamLogKeyword = ref('')
@@ -2102,6 +2108,22 @@ const generateProjectWeekly = async () => {
     await openWeeklyReport(item)
   } finally {
     weeklyGenerating.value = false
+  }
+}
+
+/** 周报团队日志：在项目页内打开只读详情抽屉，不切换路由。 */
+const openTeamWorklog = async (row: Record<string, unknown>) => {
+  const worklogId = String(row?.id || '')
+  if (!worklogId) return
+  teamLogDetailVisible.value = true
+  teamLogDetailLoading.value = true
+  teamLogDetailData.value = null
+  try {
+    teamLogDetailData.value = await worklogDetail(worklogId)
+  } catch {
+    teamLogDetailVisible.value = false
+  } finally {
+    teamLogDetailLoading.value = false
   }
 }
 
@@ -3405,7 +3427,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <span class="pane-spacer"></span>
               <span class="block-tip">
                 实时数据 · {{ teamLogSummary?.memberCount ?? 0 }} 人参与 /
-                {{ teamLogSummary?.totalHours ?? 0 }} h
+                {{ teamLogSummary?.totalHours ?? 0 }} h · 点击日志行查看详情
               </span>
             </div>
             <el-table
@@ -3413,7 +3435,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               :data="weeklyLogs"
               size="small"
               max-height="420"
+              class="weekly-log-table"
               empty-text="当前范围内没有已生效的团队日志"
+              @row-click="openTeamWorklog"
             >
               <el-table-column label="日期" width="146">
                 <template #default="{ row }">
@@ -3479,6 +3503,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
       </template>
     </el-dialog>
+
+    <el-drawer v-model="teamLogDetailVisible" title="日志详情" size="min(680px, 94vw)">
+      <WorklogDetailBody v-loading="teamLogDetailLoading" :detail="teamLogDetailData" />
+      <template #footer>
+        <el-button @click="teamLogDetailVisible = false">关闭</el-button>
+      </template>
+    </el-drawer>
 
     <div v-if="isDetailView" class="detail-page">
       <div class="detail-bar">
@@ -5158,6 +5189,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .weekly-pager {
   margin-top: 10px;
   justify-content: flex-end;
+}
+
+/* 周报里的团队日志：整行可点击，进入完整日志详情 */
+.weekly-log-table :deep(.el-table__row) {
+  cursor: pointer;
 }
 
 .weekly-report {

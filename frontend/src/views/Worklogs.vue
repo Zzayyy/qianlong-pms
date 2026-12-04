@@ -51,6 +51,7 @@ import {
   type WorklogIssue,
   type WorklogMyIssue
 } from '@/api'
+import WorklogDetailBody from '@/components/WorklogDetailBody.vue'
 import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
@@ -843,12 +844,6 @@ const canDeleteRow = canSubmitRow
 const authorLabel = (row: any) =>
   row.realName || row.userName || (String(row.userId) === currentUserId.value ? '我' : `用户 ${row.userId}`)
 
-/** 详情文本：去掉多余空行，避免内容里连续换行把版面撑得很长。 */
-const displayText = (value: unknown) => {
-  const text = String(value ?? '').trim()
-  return text ? text.replace(/\n{3,}/g, '\n\n') : ''
-}
-
 /** 一条日志可能覆盖多个项目：列表按明细拼名称，悬浮看各项目工时。 */
 const rowProjectList = (row: any) => (row.projects?.length ? row.projects : [])
 const rowProjectText = (row: any) => {
@@ -1096,17 +1091,6 @@ const loadProjectIssues = async (projectId: string) => {
     issueLoading.value = { ...issueLoading.value, [key]: false }
   }
 }
-
-/** 问题展示名：「Bug BUG-001 标题」/「生产问题 PROD-002 标题」。 */
-const issueLabel = (issue: {
-  issueNo?: string
-  title?: string
-  issueTitle?: string
-  issueType?: string
-}) =>
-  `${issue.issueType === 'PROD' ? '生产问题' : 'Bug'} ${issue.issueNo || ''} ${
-    issue.title || issue.issueTitle || ''
-  }`.trim()
 
 /** 清空选择：回到空白的「写日志」状态。 */
 const clearSelection = () => {
@@ -2477,125 +2461,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       size="min(680px, 94vw)"
       :class="{ 'is-readonly': !hasDetailActions }"
     >
-      <div v-loading="detailLoading" class="detail">
-        <template v-if="detail">
-          <div class="detail-head">
-            <div>
-              <h3>
-                {{
-                  isProjectType(detail.worklog.logType)
-                    ? detail.worklog.projectName || '非项目'
-                    : logTypeLabel(detail.worklog.logType)
-                }}
-              </h3>
-              <p class="detail-meta">
-                {{ detail.worklog.logDate }} · {{ detail.worklog.worklogNo }}
-                <template v-if="detail.worklog.userId">
-                  · {{ detail.worklog.realName || detail.worklog.userName }}
-                </template>
-              </p>
-            </div>
-            <div class="detail-tags">
-              <span
-                v-if="!isProjectType(detail.worklog.logType)"
-                class="type-chip"
-                :class="logTypeTone(detail.worklog.logType)"
-              >
-                {{ logTypeLabel(detail.worklog.logType) }}
-              </span>
-              <span class="status-badge" :class="statusTone(detail.worklog.status)">
-                <i aria-hidden="true"></i>{{ statusMeta(detail.worklog.status).label }}
-              </span>
-              <span v-if="detail.worklog.riskFlag" class="risk-badge">风险</span>
-            </div>
-          </div>
-
-          <div class="metrics">
-            <div class="metric is-date">
-              <span>日期</span>
-              <b>{{ detail.worklog.logDate }}</b>
-            </div>
-            <div class="metric is-hours">
-              <span>工时</span>
-              <b>{{ detail.worklog.totalHours }}h</b>
-            </div>
-            <div class="metric is-linked">
-              <span>关联</span>
-              <b>{{
-                detail.worklog.taskName ||
-                (detail.worklog.issueNo
-                  ? issueLabel({
-                      issueNo: detail.worklog.issueNo,
-                      issueTitle: detail.worklog.issueTitle,
-                      issueType: detail.worklog.issueType
-                    })
-                  : '无')
-              }}</b>
-            </div>
-            <div class="metric" :class="detail.worklog.lateDays > 0 ? 'is-late' : 'is-submit'">
-              <span>{{ detail.worklog.lateDays > 0 ? '补填' : '提交时间' }}</span>
-              <b>
-                {{
-                  detail.worklog.lateDays > 0
-                    ? `${detail.worklog.lateDays} 天`
-                    : timeText(detail.worklog.submitTime)
-                }}
-              </b>
-            </div>
-          </div>
-
-          <el-alert
-            v-if="detail.worklog.rejectReason"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="`驳回原因：${detail.worklog.rejectReason}`"
-            style="margin-bottom: 4px"
-          />
-
-          <section class="detail-section">
-            <h4>{{ isMeetingType(detail.worklog.logType) ? '会议内容' : '工作内容' }}</h4>
-            <p class="detail-text">{{ displayText(detail.worklog.content) || '—' }}</p>
-          </section>
-          <section v-if="!isMeetingType(detail.worklog.logType)" class="detail-section">
-            <h4>明日计划</h4>
-            <p class="detail-text">{{ displayText(detail.worklog.plan) || '—' }}</p>
-          </section>
-          <!-- 问题与阻塞少填：没内容时整块不出现，有内容才排在明日计划下方 -->
-          <section v-if="displayText(detail.worklog.problem)" class="detail-section is-problem">
-            <h4>问题与阻塞</h4>
-            <p class="detail-text">{{ displayText(detail.worklog.problem) }}</p>
-          </section>
-
-          <!-- 单条明细的项目/对象/工时已在顶部指标里，只有一条时不再重复整张表 -->
-          <section v-if="detail.items.length > 1" class="detail-section">
-            <h4>关联明细</h4>
-            <el-table :data="detail.items" size="small">
-              <el-table-column prop="projectName" label="项目" min-width="150">
-                <template #default="{ row }">{{ row.projectName || '非项目' }}</template>
-              </el-table-column>
-              <el-table-column prop="taskName" label="关联对象" min-width="150">
-                <template #default="{ row }">
-                  {{
-                    row.taskName ||
-                    (row.issueNo
-                      ? issueLabel({
-                          issueNo: row.issueNo,
-                          issueTitle: row.issueTitle,
-                          issueType: row.issueType
-                        })
-                      : '无')
-                  }}
-                </template>
-              </el-table-column>
-              <el-table-column label="工时" width="84" align="right">
-                <template #default="{ row }">{{ row.hours }}h</template>
-              </el-table-column>
-            </el-table>
-          </section>
-
-        </template>
-      </div>
+      <WorklogDetailBody v-loading="detailLoading" :detail="detail" />
       <template #footer>
         <div class="drawer-footer">
           <el-button v-if="canDeleteDetail" type="danger" link @click="detail && removeRow(detail.worklog)">
@@ -4368,151 +4234,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: none;
 }
 
-/* ---------------- 详情抽屉 ---------------- */
-.detail {
-  padding: 4px 20px 24px;
-}
-
-.detail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.detail-head h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.detail-meta {
-  margin: 5px 0 0;
-  font-size: 12px;
-  color: var(--pms-text-3);
-}
-
-.detail-tags {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.metrics {
-  display: grid;
-  /* 四格等宽：关联标题较长时在卡片内换行，不靠单列加宽来塞内容 */
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 16px 0 14px;
-}
-
-.metric {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fafbfe;
-  min-width: 0;
-}
-
-/* 详情四格：各给一层很浅的底色，扫读时能快速定位信息类型 */
-.metric.is-date {
-  border-color: var(--pms-brand-line);
-  background: #f5f9ff;
-}
-
-.metric.is-hours {
-  border-color: var(--pms-teal-line);
-  background: #f4fcf8;
-}
-
-.metric.is-linked {
-  border-color: var(--pms-purple-line);
-  background: #f8f5ff;
-}
-
-.metric.is-submit {
-  border-color: var(--pms-line);
-  background: var(--pms-bg-soft);
-}
-
-.metric.is-late {
-  border-color: var(--pms-warn-line);
-  background: #fff8ec;
-}
-
-.metric.is-late span {
-  color: var(--pms-warn);
-}
-
-.metric span {
-  font-size: 11.5px;
-  color: var(--pms-text-3);
-}
-
-.metric b {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pms-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 关联对象可能是较长的问题标题：允许换行完整展示 */
-.metric.is-linked b {
-  overflow: visible;
-  line-height: 1.45;
-  text-overflow: clip;
-  white-space: normal;
-  word-break: break-word;
-}
-
-.detail-section {
-  margin-top: 14px;
-}
-
-.detail-section h4 {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pms-text);
-}
-
-/* 问题与阻塞：只保留一块淡琥珀文本框，不再在 section 上再套一层边框 */
-.detail-section.is-problem {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.detail-section.is-problem h4 {
-  color: var(--pms-warn);
-}
-
-.detail-section.is-problem .detail-text {
-  border-color: var(--pms-warn-line);
-  background: #fffdf8;
-}
-
-.detail-text {
-  margin: 0;
-  max-height: 280px;
-  padding: 10px 12px;
-  overflow-y: auto;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fafbfe;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--pms-text-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 .comment-list {
   display: grid;
   gap: 12px;
@@ -4728,14 +4449,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .field.span-full,
   .field.span-3 {
     grid-column: auto;
-  }
-
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .detail {
-    padding: 4px 14px 20px;
   }
 
   .pager {
