@@ -109,6 +109,7 @@ const navSections: NavSection[] = [
     items: [
       { path: '/worklogs', label: '工作日志', icon: NotebookPen, permission: 'worklog:view' },
       { path: '/weeklies', label: '周报总结', icon: FileText, permission: 'weekly:view' },
+      { path: '/weekly-summary', label: '周报汇总', icon: ClipboardList, permission: 'weekly:project:view' },
       // 提示词配置：管理员/PMO 管全公司默认，部门领导管本部门
       { path: '/weekly-prompts', label: '周报提示词', icon: Settings2, permission: 'weekly:prompt:manage' },
       { path: '/messages', label: '我的消息', icon: Bell }
@@ -230,6 +231,7 @@ const KEEP_ALIVE_VIEWS: Record<string, string> = {
   '/changes': 'ChangesPage',
   '/worklogs': 'WorklogsPage',
   '/weeklies': 'WeekliesPage',
+  '/weekly-summary': 'WeeklySummaryPage',
   '/crm': 'CrmPage',
   '/person-board': 'PersonBoardPage'
 }

@@ -487,6 +487,65 @@ export interface WeeklyItem {
   stats?: Record<string, unknown>
 }
 
+/** 项目周报汇总行：未生成周报的项目也会返回，状态为 MISSING。 */
+export interface WeeklySummaryRow {
+  projectId: string
+  projectCode: string
+  projectName: string
+  deptId: string
+  deptName: string
+  pmId: string
+  pmName: string
+  reportId: string
+  reportNo: string
+  reportTitle: string
+  reportStatus: 'GENERATED' | 'CONFIRMED' | 'MISSING'
+  revision: number
+  source: string
+  confirmName: string
+  confirmTime: string
+  weekStart: string
+  weekEnd: string
+  weekLabel: string
+}
+
+/** 部门分组：统计为当前筛选后的项目口径。 */
+export interface WeeklySummaryDept {
+  deptId: string
+  deptName: string
+  projectCount: number
+  generatedCount: number
+  confirmedCount: number
+  pendingCount: number
+  missingCount: number
+  projects: WeeklySummaryRow[]
+}
+
+export interface WeeklySummaryStats {
+  projectCount: number
+  generatedCount: number
+  confirmedCount: number
+  pendingCount: number
+  missingCount: number
+  reportRate: number
+  confirmRate: number
+}
+
+export interface WeeklySummaryData {
+  weekStart: string
+  weekEnd: string
+  weekLabel: string
+  summary: WeeklySummaryStats
+  departments: WeeklySummaryDept[]
+  filteredCount: number
+  /** 状态筛选前的项目数（仍受周次/部门/项目筛选影响） */
+  allProjectCount: number
+}
+
+/** 项目周报汇总：按周 / 部门 / 项目查看收齐情况，仅领导层可用。 */
+export const weeklySummary = (params: Record<string, unknown>) =>
+  get<WeeklySummaryData>('/weeklies/summary', params)
+
 export interface WeeklyOptions {
   weekStart: string
   weekEnd: string

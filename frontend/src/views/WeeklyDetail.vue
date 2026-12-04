@@ -35,7 +35,9 @@ const SOURCE_LABEL: Record<string, string> = { AUTO: '自动生成', MANUAL: '�
 
 const route = useRoute()
 const router = useRouter()
-const listPath = '/weeklies'
+const listPath = computed(() =>
+  route.query.from === 'summary' ? '/weekly-summary' : '/weeklies'
+)
 
 const weeklyId = computed(() => String(route.params.id || ''))
 const detail = ref<WeeklyItem | null>(null)
@@ -62,7 +64,7 @@ const markDirty = () => {
 const load = async () => {
   const id = weeklyId.value
   if (!id) {
-    await router.replace(listPath)
+    await router.replace(listPath.value)
     return
   }
   loading.value = true
@@ -76,13 +78,13 @@ const load = async () => {
     // 标签栏与面包屑显示周次 + 标题，同时打开多份周报时能区分
     setPageTitle(route.path, data.title || data.weekLabel)
   } catch {
-    await router.replace(listPath)
+    await router.replace(listPath.value)
   } finally {
     loading.value = false
   }
 }
 
-const backToList = () => router.push(listPath)
+const backToList = () => router.push(listPath.value)
 
 const toggleEdit = () => {
   if (!editing.value) {

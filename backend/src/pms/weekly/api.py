@@ -112,6 +112,36 @@ async def list_weeklies(
     return paged(items, total, pagination.page_num, pagination.page_size)
 
 
+@router.get("/summary", summary="项目周报汇总")
+async def project_summary(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[
+        AuthContext, Depends(require_permissions("weekly:project:view"))
+    ],
+    weekStart: Annotated[str, Query()] = "",
+    deptId: Annotated[int, Query(ge=0)] = 0,
+    includeSub: Annotated[bool, Query()] = False,
+    projectId: Annotated[int, Query(ge=0)] = 0,
+    status: Annotated[str, Query()] = "",
+) -> object:
+    """按周、部门、项目汇总项目周报的生成与确认情况。
+
+    `status` 支持 GENERATED（待确认）/ CONFIRMED（已确认）/ MISSING（未生成）；
+    顶部汇总与部门明细均按筛选条件计算。
+    """
+    return ok(
+        await service.project_weekly_summary(
+            session,
+            context,
+            week_start=_week_start(weekStart),
+            dept_id=deptId,
+            include_sub=includeSub,
+            project_id=projectId,
+            status=status,
+        )
+    )
+
+
 @router.post("/generate", summary="生成周报")
 async def generate(
     body: GenerateIn,

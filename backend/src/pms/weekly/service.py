@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.ai import client as ai_client
 from pms.ai.client import AiError
-from pms.common.exceptions import BizRuleError, ForbiddenError, NotFoundError, ParamError
+from pms.common.exceptions import (
+    BizRuleError,
+    DataForbiddenError,
+    ForbiddenError,
+    NotFoundError,
+    ParamError,
+)
 from pms.common.logging import get_logger
 from pms.core.config import get_settings
 from pms.core.context import AuthContext
@@ -344,6 +350,50 @@ async def _dept_name(session: AsyncSession, dept_id: int) -> str:
         return ""
     dept = await session.get(SysDept, dept_id)
     return dept.dept_name if dept is not None and not dept.deleted else ""
+
+
+async def _dept_meta(session: AsyncSession, dept_ids: set[int]) -> dict[int, dict[str, object]]:
+    """批量取部门名称与层级信息，供周报汇总展示和排序。"""
+    ids = {int(item) for item in dept_ids if int(item or 0) > 0}
+    if not ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                SysDept.id,
+                SysDept.dept_name,
+                SysDept.level,
+                SysDept.sort,
+            ).where(SysDept.deleted == 0, SysDept.id.in_(ids))
+        )
+    ).all()
+    return {
+        int(dept_id): {
+            "name": str(dept_name),
+            "level": int(level or 0),
+            "sort": int(sort or 0),
+        }
+        for dept_id, dept_name, level, sort in rows
+    }
+
+
+async def _dept_subtree(session: AsyncSession, dept_ids: list[int]) -> list[int]:
+    """把部门 ID 展开为「本部门 + 全部下级部门」。"""
+    rows = (
+        await session.execute(select(SysDept.id, SysDept.parent_id).where(SysDept.deleted == 0))
+    ).all()
+    children: dict[int, list[int]] = {}
+    for dept_id, parent_id in rows:
+        children.setdefault(int(parent_id or 0), []).append(int(dept_id))
+    result: set[int] = set(dept_ids)
+    stack = list(dept_ids)
+    while stack:
+        current = stack.pop()
+        for child in children.get(current, []):
+            if child not in result:
+                result.add(child)
+                stack.append(child)
+    return sorted(result)
 
 
 def _fallback_content(snapshot: dict[str, object], scope: str) -> str:
@@ -725,12 +775,9 @@ async def _project_names(
     )
 
 
-async def _user_names(
-    session: AsyncSession, reports: list[WkWeekly]
-) -> dict[int, str]:
-    """周报归属人姓名。"""
-    ids = {report.user_id for report in reports if report.user_id}
-    ids |= {report.confirm_by for report in reports if report.confirm_by}
+async def _user_name_map(session: AsyncSession, user_ids: set[int]) -> dict[int, str]:
+    """批量取用户姓名（真实姓名优先，回退登录名）。"""
+    ids = {int(item) for item in user_ids if int(item or 0) > 0}
     if not ids:
         return {}
     result = await session.execute(
@@ -740,6 +787,15 @@ async def _user_names(
         int(user_id): (real_name or username)
         for user_id, real_name, username in result.all()
     }
+
+
+async def _user_names(
+    session: AsyncSession, reports: list[WkWeekly]
+) -> dict[int, str]:
+    """周报归属人姓名。"""
+    ids = {int(report.user_id) for report in reports if report.user_id}
+    ids |= {int(report.confirm_by) for report in reports if report.confirm_by}
+    return await _user_name_map(session, ids)
 
 
 def _out(
@@ -846,6 +902,249 @@ async def list_reports(
         ],
         total,
     )
+
+
+def _as_date(value: object) -> date | None:
+    """兼容数据库返回的 date / datetime / ISO 字符串。"""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _project_in_week(project: PrjProject, start: date, end: date) -> bool:
+    """项目是否在所选周处于执行期。
+
+    优先使用实际起止日期；未填实际日期时，开始用计划开始日、结束仅对已完成
+    项目回退到计划结束日。没有开始日期的历史项目不做排除，避免误伤脏数据。
+    """
+    project_start = _as_date(project.actual_start) or _as_date(project.plan_start)
+    if project_start is None:
+        project_start = _as_date(project.create_time)
+    if project_start is not None and project_start > end:
+        return False
+    actual_end = _as_date(project.actual_end)
+    if actual_end is not None:
+        return actual_end >= start
+    plan_end = _as_date(project.plan_end)
+    if str(project.status) == "COMPLETED" and plan_end is not None:
+        return plan_end >= start
+    return True
+
+
+async def project_weekly_summary(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    week_start: date | None = None,
+    dept_id: int = 0,
+    include_sub: bool = False,
+    project_id: int = 0,
+    status: str = "",
+) -> dict[str, object]:
+    """项目周报管理汇总：已有当周周报的项目 + 执行期内的活跃项目，按部门分组。
+
+    与周报列表不同，这里会包含**未生成周报的执行期项目**，用于管理层确认是否收齐；
+    同时不会因为项目日期与周次不完全匹配而隐藏已经生成的周报。
+    汇总统计与 `departments` 均按同一组筛选条件（含状态）计算。
+    """
+    if status and status not in {
+        WeeklyStatus.GENERATED,
+        WeeklyStatus.CONFIRMED,
+        "MISSING",
+    }:
+        raise ParamError("status 只能是 GENERATED / CONFIRMED / MISSING")
+
+    start, end = week_bounds(week_start)
+    dept_ids: list[int] | None
+    if dept_id:
+        if not context.can_see_dept(dept_id):
+            raise DataForbiddenError("无该部门周报汇总权限")
+        dept_ids = await _dept_subtree(session, [dept_id]) if include_sub else [dept_id]
+        if not context.is_all_scope:
+            allowed: set[int] | frozenset[int] = context.visible_dept_ids or set()
+            dept_ids = [item for item in dept_ids if item in allowed]
+    elif context.is_all_scope:
+        dept_ids = None
+    else:
+        dept_ids = sorted(context.visible_dept_ids or {context.dept_id})
+
+    conditions = [PrjProject.deleted == 0]
+    if dept_ids is not None:
+        conditions.append(PrjProject.dept_id.in_(dept_ids or [0]))
+    if project_id:
+        conditions.append(PrjProject.id == project_id)
+    projects = list(
+        (
+            await session.execute(
+                select(PrjProject)
+                .where(*conditions)
+                .order_by(PrjProject.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    project_ids = [int(project.id) for project in projects]
+    reports: list[WkWeekly] = []
+    if project_ids:
+        reports = list(
+            (
+                await session.execute(
+                    select(WkWeekly)
+                    .where(
+                        WkWeekly.deleted == 0,
+                        WkWeekly.scope == WeeklyScope.PROJECT,
+                        WkWeekly.week_start == start,
+                        WkWeekly.project_id.in_(project_ids),
+                    )
+                    .order_by(WkWeekly.id.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+    report_by_project: dict[int, WkWeekly] = {}
+    for report_item in reports:
+        report_by_project.setdefault(int(report_item.project_id or 0), report_item)
+
+    # 已有当周周报必须保留（自动生成可能覆盖项目日期之外的周）；
+    # 没有周报的项目，只把所选周处于执行期的活跃项目算作“未生成”。
+    projects = [
+        project
+        for project in projects
+        if int(project.id) in report_by_project
+        or (
+            str(project.status) in _ACTIVE_STATUSES
+            and _project_in_week(project, start, end)
+        )
+    ]
+
+    user_names = await _user_name_map(
+        session,
+        {int(project.pm_id or 0) for project in projects if project.pm_id}
+        | {int(report.confirm_by or 0) for report in reports if report.confirm_by},
+    )
+    dept_meta = await _dept_meta(
+        session, {int(project.dept_id or 0) for project in projects}
+    )
+
+    rows: list[dict[str, object]] = []
+    for project in projects:
+        project_report = report_by_project.get(int(project.id))
+        report_status = (
+            str(project_report.status) if project_report is not None else "MISSING"
+        )
+        rows.append(
+            {
+                "projectId": str(project.id),
+                "projectCode": project.project_code,
+                "projectName": project.project_name,
+                "deptId": str(project.dept_id or 0),
+                "deptName": str(
+                    (dept_meta.get(int(project.dept_id or 0)) or {}).get("name") or ""
+                )
+                or "未分配部门",
+                "pmId": str(project.pm_id or 0),
+                "pmName": user_names.get(int(project.pm_id or 0), ""),
+                "reportId": str(project_report.id) if project_report is not None else "",
+                "reportNo": project_report.report_no if project_report is not None else "",
+                "reportTitle": project_report.title if project_report is not None else "",
+                "reportStatus": report_status,
+                "revision": int(project_report.revision)
+                if project_report is not None
+                else 0,
+                "source": project_report.source if project_report is not None else "",
+                "confirmName": user_names.get(int(project_report.confirm_by or 0), "")
+                if project_report is not None
+                else "",
+                "confirmTime": _time_text(project_report.confirm_time)
+                if project_report is not None
+                else "",
+                "weekStart": start.isoformat(),
+                "weekEnd": end.isoformat(),
+                "weekLabel": week_label(start),
+            }
+        )
+
+    all_project_count = len(rows)
+    filtered = [row for row in rows if not status or row["reportStatus"] == status]
+    total = len(filtered)
+    confirmed_count = sum(
+        1 for row in filtered if row["reportStatus"] == WeeklyStatus.CONFIRMED
+    )
+    pending_count = sum(
+        1 for row in filtered if row["reportStatus"] == WeeklyStatus.GENERATED
+    )
+    missing_count = total - confirmed_count - pending_count
+    generated_count = confirmed_count + pending_count
+    summary = {
+        "projectCount": total,
+        "generatedCount": generated_count,
+        "confirmedCount": confirmed_count,
+        "pendingCount": pending_count,
+        "missingCount": missing_count,
+        "reportRate": round(generated_count / total * 100, 1) if total else 0,
+        "confirmRate": round(confirmed_count / total * 100, 1) if total else 0,
+    }
+
+    group_rows: dict[str, list[dict[str, object]]] = {}
+    for row in filtered:
+        group_rows.setdefault(str(row["deptId"]), []).append(row)
+
+    status_order = {"MISSING": 0, "GENERATED": 1, "CONFIRMED": 2}
+    departments: list[dict[str, object]] = []
+    for dept_key, items in group_rows.items():
+        items.sort(
+            key=lambda row: (
+                status_order.get(str(row["reportStatus"]), 9),
+                str(row["projectName"]),
+            )
+        )
+        dept_confirmed = sum(
+            1 for row in items if row["reportStatus"] == WeeklyStatus.CONFIRMED
+        )
+        dept_pending = sum(
+            1 for row in items if row["reportStatus"] == WeeklyStatus.GENERATED
+        )
+        departments.append(
+            {
+                "deptId": dept_key,
+                "deptName": items[0]["deptName"],
+                "projectCount": len(items),
+                "generatedCount": dept_confirmed + dept_pending,
+                "confirmedCount": dept_confirmed,
+                "pendingCount": dept_pending,
+                "missingCount": len(items) - dept_confirmed - dept_pending,
+                "projects": items,
+            }
+        )
+    def _dept_sort_key(item: dict[str, object]) -> tuple[int, int, int]:
+        meta = dept_meta.get(int(str(item["deptId"]))) or {}
+        return (
+            int(str(meta.get("level") or 999)),
+            int(str(meta.get("sort") or 0)),
+            int(str(item["deptId"])),
+        )
+
+    departments.sort(key=_dept_sort_key)
+
+    return {
+        "weekStart": start.isoformat(),
+        "weekEnd": end.isoformat(),
+        "weekLabel": week_label(start),
+        "summary": summary,
+        "departments": departments,
+        "filteredCount": len(filtered),
+        "allProjectCount": all_project_count,
+    }
 
 
 async def list_options(session: AsyncSession, context: AuthContext) -> dict[str, object]:

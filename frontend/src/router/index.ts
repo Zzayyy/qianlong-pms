@@ -73,6 +73,7 @@ const routes: RouteRecordRaw[] = [
       },
       { path: 'worklogs', name: 'worklogs', component: () => import('@/views/Worklogs.vue'), meta: { title: '工作日志', permission: 'worklog:view' } },
       { path: 'weeklies', name: 'weeklies', component: () => import('@/views/Weeklies.vue'), meta: { title: '周报总结', permission: 'weekly:view' } },
+      { path: 'weekly-summary', name: 'weekly-summary', component: () => import('@/views/WeeklySummary.vue'), meta: { title: '周报汇总', permission: 'weekly:project:view' } },
       // 周报详情独立成页：正文长、要反复编辑确认，可刷新、可分享，面包屑回挂到周报总结
       {
         path: 'weeklies/:id',
