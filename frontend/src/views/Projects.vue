@@ -2773,7 +2773,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
       </div>
 
-      <el-table v-loading="loading" :data="rows" size="small" @row-click="openDetail">
+      <el-table
+        v-loading="loading"
+        :data="rows"
+        size="small"
+        class="project-table"
+        @row-click="openDetail"
+      >
         <el-table-column label="项目" min-width="200">
           <template #default="{ row }">
             <div class="cell-main">{{ row.projectName }}</div>
@@ -5026,6 +5032,19 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+/* 列表整行可点进详情：光标 + 悬停时项目名转主色，补上「可进入」的反馈 */
+.project-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.project-table .cell-main {
+  transition: color 0.15s ease;
+}
+
+.project-table :deep(.el-table__body tr:hover) .cell-main {
+  color: var(--pms-primary-deep);
 }
 
 .row-actions-caret {

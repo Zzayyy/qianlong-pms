@@ -618,15 +618,12 @@ const exportBoard = () => {
 }
 
 /* ------------------------------ KPI ------------------------------ */
+/* 与人员看板 / 客户与商机一致：四张独立卡片，各自描边圆角 */
 .kpi-board {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
+  gap: 12px;
   margin-bottom: 14px;
-  overflow: hidden;
-  border: 1px solid var(--pms-line);
-  border-radius: var(--pms-radius);
-  background: var(--pms-line);
 }
 
 .kpi {
@@ -634,15 +631,19 @@ const exportBoard = () => {
   flex-direction: column;
   gap: 4px;
   min-height: 118px;
-  padding: 14px 16px 15px;
+  padding: 15px 18px 16px;
   background: var(--pms-surface);
+  border: 1px solid var(--pms-line);
+  border-radius: var(--pms-radius);
+  box-shadow: 0 1px 2px rgba(16, 35, 70, 0.03);
   transition:
-    background-color 0.18s ease,
+    border-color 0.18s ease,
     box-shadow 0.18s ease;
 }
 
 .kpi:hover {
-  background: #fbfcff;
+  border-color: #d6e0f1;
+  box-shadow: 0 4px 12px rgba(16, 35, 70, 0.06);
 }
 
 .kpi.is-clickable {
@@ -681,17 +682,17 @@ const exportBoard = () => {
 }
 
 .kpi-value {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   color: var(--pms-text);
   font-variant-numeric: tabular-nums;
 }
 
 .kpi-label {
-  font-size: 12.5px;
-  color: var(--pms-text-2);
+  font-size: 12px;
+  color: var(--pms-text-3);
 }
 
 .kpi-sub {

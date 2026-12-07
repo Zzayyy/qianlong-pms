@@ -87,6 +87,16 @@ const num = (value: unknown, digits = 0) => {
   return digits > 0 ? parsed.toFixed(digits) : String(Math.round(parsed))
 }
 
+/** 部门标签配色：按部门名稳定散列，保证同一部门每次进入页面都是同一颜色 */
+const DEPT_TONES = ['blue', 'teal', 'purple', 'amber', 'slate'] as const
+
+const deptTone = (row: any) => {
+  const key = row.deptName || String(row.deptId || '')
+  let hash = 0
+  for (let i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) % 1009
+  return DEPT_TONES[hash % DEPT_TONES.length]
+}
+
 const isoDate = (value: Date) =>
   `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(
     value.getDate()
@@ -316,13 +326,18 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="部门" min-width="130" class-name="pms-mobile-hide">
           <template #default="{ row }">
-            <div>{{ row.deptName || '—' }}</div>
+            <span v-if="row.deptName" class="dept-tag" :class="`dept-${deptTone(row)}`">
+              {{ row.deptName }}
+            </span>
+            <span v-else class="dept-empty">—</span>
           </template>
         </el-table-column>
         <el-table-column label="参与项目" width="90" align="right">
-          <template #default="{ row }">{{ row.projectCount }}</template>
+          <template #default="{ row }">
+            <b class="num-cell">{{ row.projectCount }}</b>
+          </template>
         </el-table-column>
-        <el-table-column width="140" align="right">
+        <el-table-column width="124" align="right">
           <template #header>
             <div class="issue-head">
               <span class="issue-head-main">Bug</span>
@@ -332,7 +347,12 @@ onMounted(async () => {
           <template #default="{ row }">
             <div class="issue-cell">
               <div class="issue-nums">
-                <b class="issue-own">{{ row.bugOwned }}</b>
+                <b
+                  class="issue-own"
+                  :class="{ 'is-zero': Number(row.bugOwned) === 0 }"
+                >
+                  {{ row.bugOwned }}
+                </b>
                 <span class="issue-slash">/</span>
                 <span
                   class="issue-resolved"
@@ -350,7 +370,7 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column width="148" align="right">
+        <el-table-column width="132" align="right">
           <template #header>
             <div class="issue-head">
               <span class="issue-head-main">生产问题</span>
@@ -360,7 +380,12 @@ onMounted(async () => {
           <template #default="{ row }">
             <div class="issue-cell">
               <div class="issue-nums">
-                <b class="issue-own">{{ row.prodOwned }}</b>
+                <b
+                  class="issue-own"
+                  :class="{ 'is-zero': Number(row.prodOwned) === 0 }"
+                >
+                  {{ row.prodOwned }}
+                </b>
                 <span class="issue-slash">/</span>
                 <span
                   class="issue-resolved"
@@ -380,7 +405,7 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="工时" width="90" align="right">
           <template #default="{ row }">
-            <b class="num-cell">{{ num(row.hours, 1) }}h</b>
+            <span class="num-cell">{{ num(row.hours, 1) }}<i class="num-unit">h</i></span>
           </template>
         </el-table-column>
         <el-table-column label="日志填写率" min-width="140">
@@ -552,8 +577,69 @@ onMounted(async () => {
   color: var(--pms-text-3);
 }
 
+/* 部门颜色标签：浅底 + 深字 + 同色描边，颜色按部门名稳定分配 */
+.dept-tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.dept-blue {
+  background: var(--pms-primary-weak);
+  border-color: var(--pms-brand-line);
+  color: var(--pms-primary-deep);
+}
+
+.dept-teal {
+  background: var(--pms-ok-weak);
+  border-color: var(--pms-teal-line);
+  color: var(--pms-ok);
+}
+
+.dept-purple {
+  background: var(--pms-purple-weak);
+  border-color: var(--pms-purple-line);
+  color: var(--pms-purple-text);
+}
+
+.dept-amber {
+  background: var(--pms-warn-weak);
+  border-color: var(--pms-warn-line);
+  color: var(--pms-warn);
+}
+
+.dept-slate {
+  background: #f2f5fb;
+  border-color: var(--pms-line);
+  color: var(--pms-text-2);
+}
+
+.dept-empty {
+  color: var(--pms-text-3);
+}
+
 .num-cell {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
   font-variant-numeric: tabular-nums;
+}
+
+.num-unit {
+  margin-left: 1px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--pms-text-3);
 }
 
 .issue-head {
@@ -576,11 +662,12 @@ onMounted(async () => {
   color: var(--pms-text-3);
 }
 
+/* 上下两行：主数值对齐表头右缘，未闭作为次行状态；零值统一降为次要灰，避免一片深色 0 */
 .issue-cell {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
 }
 
 .issue-nums {
@@ -588,7 +675,6 @@ onMounted(async () => {
   align-items: baseline;
   justify-content: flex-end;
   gap: 3px;
-  min-width: 34px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -596,6 +682,11 @@ onMounted(async () => {
   font-size: 13px;
   font-weight: 600;
   color: var(--pms-text);
+}
+
+.issue-own.is-zero {
+  font-weight: 500;
+  color: var(--pms-text-3);
 }
 
 .issue-slash {
@@ -606,7 +697,7 @@ onMounted(async () => {
 .issue-resolved {
   font-size: 12px;
   font-weight: 600;
-  color: #1f9d6b;
+  color: var(--pms-ok);
 }
 
 .issue-resolved.is-zero {
@@ -618,16 +709,20 @@ onMounted(async () => {
   flex-shrink: 0;
   padding: 0 6px;
   border-radius: 999px;
-  background: #fff2e2;
-  color: #b9680a;
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
   font-size: 10.5px;
+  font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .issue-open.is-clear {
+  padding: 0;
   background: transparent;
   color: var(--pms-text-3);
+  font-weight: 400;
 }
 
 .progress-cell {
@@ -644,13 +739,14 @@ onMounted(async () => {
   min-width: 38px;
   text-align: right;
   font-size: 12px;
-  color: var(--pms-text-2);
+  font-weight: 600;
+  color: var(--pms-text);
   font-variant-numeric: tabular-nums;
 }
 
 .danger-text {
   color: var(--pms-danger);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .pager {

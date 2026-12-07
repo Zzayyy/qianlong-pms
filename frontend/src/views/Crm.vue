@@ -920,6 +920,36 @@ const openReq = async (row?: any) => {
   reqDialog.value = true
 }
 
+/* ------------------------------ 原始需求只读详情 ------------------------------ */
+const reqDetailVisible = ref(false)
+const reqDetailLoading = ref(false)
+const reqDetail = ref<any>({})
+const reqDetailFiles = ref<any[]>([])
+
+/** 只读详情抽屉：点列表行或「查看」打开，编辑入口按权限显示。 */
+const openReqDetail = async (row: any) => {
+  if (!row?.id) return
+  reqDetail.value = { ...row }
+  reqDetailFiles.value = []
+  reqDetailVisible.value = true
+  reqDetailLoading.value = true
+  try {
+    reqDetail.value = { ...row, ...(await requirementDetail(String(row.id))) }
+    reqDetailFiles.value = (await requirementFiles(String(row.id))) as any[]
+  } catch {
+    /* 详情接口失败时保留列表行已有字段，避免抽屉空白 */
+  } finally {
+    reqDetailLoading.value = false
+  }
+}
+
+const editReqFromDetail = () => {
+  const id = reqDetail.value?.id
+  if (!id) return
+  reqDetailVisible.value = false
+  openReq({ id })
+}
+
 const uploadOneReqFile = async (file: File, requirementId: string) => {
   const form = new FormData()
   form.append('file', file)
@@ -1175,7 +1205,8 @@ const onCustomerCommand = (command: string, row: any) => {
 }
 
 const onReqCommand = (command: string, row: any) => {
-  if (command === 'edit') openReq(row)
+  if (command === 'view') openReqDetail(row)
+  else if (command === 'edit') openReq(row)
   else if (command === 'delete') removeReq(row)
 }
 
@@ -1594,7 +1625,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         v-loading="reqLoading"
         :data="requirements"
         size="small"
+        class="req-table"
         empty-text="暂无原始需求"
+        @row-click="openReqDetail"
       >
         <el-table-column label="需求名称" min-width="220">
           <template #default="{ row }">
@@ -1621,14 +1654,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="期望完成 / 上线" width="160" class-name="pms-mobile-hide">
           <template #default="{ row }">
-            <div class="cell-stack">
-              <span :class="{ 'cell-muted': !row.expectFinishDate }">
-                {{ row.expectFinishDate || '—' }}
+            <div v-if="row.expectFinishDate || row.expectLaunchDate" class="cell-stack">
+              <span
+                class="date-line"
+                :class="{ 'is-empty': !row.expectFinishDate }"
+              >
+                <em>完成</em>{{ row.expectFinishDate || '—' }}
               </span>
-              <span class="cell-sub" :class="{ 'cell-muted': !row.expectLaunchDate }">
-                上线 {{ row.expectLaunchDate || '—' }}
+              <span
+                class="date-line"
+                :class="{ 'is-empty': !row.expectLaunchDate }"
+              >
+                <em>上线</em>{{ row.expectLaunchDate || '—' }}
               </span>
             </div>
+            <span v-else class="cell-muted">—</span>
           </template>
         </el-table-column>
         <el-table-column label="预估金额" width="132" align="right">
@@ -1654,27 +1694,33 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="操作" :width="isNarrow ? 92 : 150" fixed="right">
           <template #default="{ row }">
-            <el-dropdown
-              v-if="isNarrow"
-              trigger="click"
-              placement="bottom-end"
-              @command="(command) => onReqCommand(command, row)"
-            >
-              <el-button size="small">操作</el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="edit" :disabled="!canReq">编辑需求</el-dropdown-item>
-                  <el-dropdown-item v-if="canReq" command="delete" divided>
-                    删除需求
-                  </el-dropdown-item>
-                </el-dropdown-menu>
+            <div class="op-actions" @click.stop>
+              <el-dropdown
+                v-if="isNarrow"
+                trigger="click"
+                placement="bottom-end"
+                @command="(command) => onReqCommand(command, row)"
+              >
+                <el-button size="small" @click.stop>操作</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="view">查看详情</el-dropdown-item>
+                    <el-dropdown-item command="edit" :disabled="!canReq">编辑需求</el-dropdown-item>
+                    <el-dropdown-item v-if="canReq" command="delete" divided>
+                      删除需求
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <template v-else>
+                <el-button link type="primary" size="small" @click="openReqDetail(row)">
+                  查看
+                </el-button>
+                <el-button size="small" :disabled="!canReq" @click="openReq(row)">编辑</el-button>
+                <el-button v-if="canReq" link type="danger" size="small" @click="removeReq(row)">
+                  删除
+                </el-button>
               </template>
-            </el-dropdown>
-            <div v-else class="op-actions">
-              <el-button size="small" :disabled="!canReq" @click="openReq(row)">编辑</el-button>
-              <el-button v-if="canReq" link type="danger" size="small" @click="removeReq(row)">
-                删除
-              </el-button>
             </div>
           </template>
         </el-table-column>
@@ -1752,12 +1798,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="招标 / 上线" width="150" class-name="pms-mobile-hide">
           <template #default="{ row }">
-            <div class="cell-stack">
-              <span :class="{ 'cell-muted': !row.bidDate }">{{ row.bidDate || '—' }}</span>
-              <span class="cell-sub" :class="{ 'cell-muted': !row.launchDate }">
-                上线 {{ row.launchDate || '—' }}
+            <div v-if="row.bidDate || row.launchDate" class="cell-stack">
+              <span class="date-line" :class="{ 'is-empty': !row.bidDate }">
+                <em>招标</em>{{ row.bidDate || '—' }}
+              </span>
+              <span class="date-line" :class="{ 'is-empty': !row.launchDate }">
+                <em>上线</em>{{ row.launchDate || '—' }}
               </span>
             </div>
+            <span v-else class="cell-muted">—</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="116">
@@ -2148,6 +2197,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       v-model="reqDialog"
       :title="reqEditingId ? '编辑原始需求' : '新增原始需求'"
       width="min(720px, 94vw)"
+      align-center
       :close-on-click-modal="false"
     >
       <div v-if="reqEditingId" class="dialog-id">
@@ -2310,6 +2360,97 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
       </template>
     </el-dialog>
+
+    <!-- 原始需求只读详情 -->
+    <el-drawer
+      v-model="reqDetailVisible"
+      :title="`原始需求 · ${reqDetail.reqName || '详情'}`"
+      size="min(560px, 94vw)"
+    >
+      <div v-loading="reqDetailLoading" class="detail">
+        <div class="detail-head">
+          <div>
+            <h3>{{ reqDetail.reqName || '未命名需求' }}</h3>
+            <p class="detail-meta">
+              {{ reqDetail.reqCode || '暂无编码' }}
+              <span class="dot">·</span>{{ userName(reqDetail.ownerUserId) }}
+            </p>
+          </div>
+          <div class="detail-tags">
+            <el-tag :type="priorityTagType(reqDetail.priority)" size="small" effect="plain">
+              {{ reqPriorityLabel(reqDetail.priority) }}
+            </el-tag>
+            <el-tag :type="reqStatusTagType(reqDetail.status)" size="small" effect="plain">
+              {{ reqStatusLabel(reqDetail.status) }}
+            </el-tag>
+          </div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <span>预估金额</span>
+            <b>¥{{ money(Number(reqDetail.expectAmount || 0)) }}</b>
+          </div>
+          <div class="metric">
+            <span>客户</span>
+            <b :title="reqDetail.customerName">{{ reqDetail.customerName || '未关联' }}</b>
+          </div>
+          <div class="metric">
+            <span>来源</span>
+            <b :title="reqDetail.source">{{ reqDetail.source || '—' }}</b>
+          </div>
+          <div class="metric">
+            <span>负责人</span>
+            <b>{{ userName(reqDetail.ownerUserId) }}</b>
+          </div>
+        </div>
+
+        <section class="detail-section">
+          <h4>期望时间</h4>
+          <div class="field-grid">
+            <div class="field">
+              <label>期望完成</label>
+              <span class="detail-value" :class="{ 'is-empty': !reqDetail.expectFinishDate }">
+                {{ reqDetail.expectFinishDate || '未设置' }}
+              </span>
+            </div>
+            <div class="field">
+              <label>期望上线</label>
+              <span class="detail-value" :class="{ 'is-empty': !reqDetail.expectLaunchDate }">
+                {{ reqDetail.expectLaunchDate || '未设置' }}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section class="detail-section">
+          <h4>需求说明</h4>
+          <p class="detail-text" :class="{ 'is-empty': !reqDetail.requirement }">
+            {{ reqDetail.requirement || '暂无需求说明' }}
+          </p>
+        </section>
+
+        <section class="detail-section">
+          <h4>附件</h4>
+          <ul v-if="reqDetailFiles.length" class="req-file-list">
+            <li v-for="item in reqDetailFiles" :key="item.fileId">
+              <span class="req-file-name" :title="item.fileName">{{ item.fileName }}</span>
+              <span class="req-file-meta">
+                {{ fileSizeText(item.size) }} · {{ item.uploader || '—' }}
+              </span>
+              <el-button link type="primary" size="small" @click="downloadReqFile(item)">
+                下载
+              </el-button>
+            </li>
+          </ul>
+          <p v-else class="detail-text is-empty">暂无附件</p>
+        </section>
+      </div>
+      <template #footer>
+        <el-button @click="reqDetailVisible = false">关闭</el-button>
+        <el-button v-if="canReq" type="primary" @click="editReqFromDetail">编辑</el-button>
+      </template>
+    </el-drawer>
 
     <!-- 商机编辑 -->
     <el-dialog
@@ -2698,28 +2839,31 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 <style scoped>
 /* ---------------- 概览 ---------------- */
+/* 与人员看板 / 统计看板一致：四张独立卡片，各自描边圆角，不再拼成一条分隔线 */
 .kpi-board {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
+  gap: 12px;
   margin-bottom: 14px;
-  overflow: hidden;
-  background: var(--pms-line);
-  border: 1px solid var(--pms-line);
-  border-radius: var(--pms-radius);
 }
 
 .kpi {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 16px 18px 17px;
+  padding: 15px 18px 16px;
   background: var(--pms-surface);
-  transition: background-color 0.18s ease;
+  border: 1px solid var(--pms-line);
+  border-radius: var(--pms-radius);
+  box-shadow: 0 1px 2px rgba(16, 35, 70, 0.03);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .kpi:hover {
-  background: #fbfcff;
+  border-color: #d6e0f1;
+  box-shadow: 0 4px 12px rgba(16, 35, 70, 0.06);
 }
 
 .kpi-icon {
@@ -2734,16 +2878,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .kpi-value {
-  font-size: 23px;
+  font-size: 22px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--pms-text);
   font-variant-numeric: tabular-nums;
 }
 
 .kpi-label {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--pms-text-3);
 }
 
@@ -2909,6 +3053,29 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .cell-muted {
   color: var(--pms-text-3);
   font-size: 12.5px;
+}
+
+/* 双日期单元格：标签 + 日期两行等高，两个都为空时只留一个「—」 */
+.date-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--pms-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.date-line em {
+  flex: none;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--pms-text-3);
+}
+
+.date-line.is-empty {
+  color: var(--pms-text-3);
 }
 
 .cell-ellipsis {
@@ -3173,12 +3340,45 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   padding: 4px 20px 24px;
 }
 
+/* 原始需求列表：整行可打开只读详情 */
+.req-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+/* 只读详情里的字段值 / 长文本 */
+.detail-value {
+  font-size: 13px;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-value.is-empty {
+  color: var(--pms-text-3);
+}
+
+.detail-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--pms-text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.detail-text.is-empty {
+  color: var(--pms-text-3);
+}
+
 .detail-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 16px;
+}
+
+.detail-head > div:first-child {
+  min-width: 0;
 }
 
 .detail-head h3 {
