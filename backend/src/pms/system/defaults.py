@@ -96,6 +96,8 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     "notify.mail.keepDays": "180",
     "notify.mail.excludeOperator": "true",
     "notify.mail.testTo": "",
+    # 邮件正文里的「查看项目」等链接需要绝对地址，外部邮箱点开才能进系统
+    "notify.mail.publicBase": "",
     "export.watermark": "true",
 }
 
@@ -186,6 +188,10 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "notify.mail.keepDays": "邮件发送记录保留天数，超期随归档任务清理",
     "notify.mail.excludeOperator": "是否不给操作人本人发送通知；true=跳过操作人",
     "notify.mail.testTo": "测试收件人白名单；非空时所有邮件只发到该地址",
+    "notify.mail.publicBase": (
+        "邮件内「查看项目」等链接的系统访问地址，如 https://pms.example.com；"
+        "留空时使用 CORS 配置里的第一个前端地址"
+    ),
     # 导出
     "export.watermark": "导出 Excel/PDF 时是否添加水印（含导出人与时间）",
 }

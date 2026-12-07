@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { EditPen, Files, Promotion, Search, Tickets } from '@element-plus/icons-vue'
 import MailEditor from '@/components/MailEditor.vue'
@@ -31,6 +32,7 @@ import { useUserStore } from '@/stores/user'
 import { dictOf, PROJECT_STATUS } from '@/utils/dict'
 
 const store = useUserStore()
+const router = useRouter()
 const canManage = computed(() => store.has('sys:config'))
 
 const tab = ref('compose')
@@ -1033,6 +1035,43 @@ const openLogDetail = async (row: any) => {
   logDetailVisible.value = true
 }
 
+/**
+ * 邮件正文在 iframe 里预览：站内链接拦下来走系统内路由，
+ * 外部链接交给系统浏览器新开标签，避免把预览 iframe 带跑到外部页面。
+ */
+const bindPreviewLinks = (event: Event) => {
+  const doc = (event.target as HTMLIFrameElement).contentDocument
+  if (!doc) return
+  doc.querySelectorAll('a[href]').forEach((anchor) => {
+    anchor.addEventListener('click', (click) => {
+      const href = anchor.getAttribute('href') || ''
+      if (!href || href === '#') return
+      let url: URL
+      try {
+        url = new URL(href, location.href)
+      } catch {
+        return
+      }
+      click.preventDefault()
+      // 站内邮件统一用 hash 路由；即使配置的访问地址与当前域名不同，也能在系统内打开
+      const hashPath = url.hash.replace(/^#/, '')
+      if (hashPath.startsWith('/')) {
+        logDetailVisible.value = false
+        router.push(hashPath)
+        return
+      }
+      if (url.origin !== location.origin) {
+        window.open(url.href, '_blank', 'noopener')
+        return
+      }
+      const routePath = url.pathname + url.search
+      if (!routePath.startsWith('/')) return
+      logDetailVisible.value = false
+      router.push(routePath)
+    })
+  })
+}
+
 const retry = async (row: any) => {
   try {
     await resendMail(String(row.id))
@@ -1850,7 +1889,7 @@ onBeforeUnmount(() => {
           :title="logDetail.error"
           style="margin-bottom: 12px"
         />
-        <iframe class="preview-frame" :srcdoc="logDetail.body" title="邮件内容" />
+        <iframe class="preview-frame" :srcdoc="logDetail.body" title="邮件内容" @load="bindPreviewLinks" />
       </template>
       <template #footer>
         <el-button @click="logDetailVisible = false">关闭</el-button>

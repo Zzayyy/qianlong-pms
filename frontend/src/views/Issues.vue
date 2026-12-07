@@ -142,6 +142,16 @@ const load = async () => {
   }
 }
 
+/** 处理时间：系统在关闭时自动写入，未关闭不展示；悬停补用时天数。 */
+const processingHint = (row: any) => {
+  if (!row.closeDate) return ''
+  const start = String(row.foundDate || row.createTime || '').slice(0, 10)
+  const end = String(row.closeDate).slice(0, 10)
+  if (!start) return ''
+  const days = Math.round((Date.parse(end) - Date.parse(start)) / 86400000)
+  return days >= 0 ? `处理用时 ${days} 天` : ''
+}
+
 /** 筛选变化回到第一页（服务端筛选）。 */
 const onSearch = () => {
   page.value.pageNum = 1
@@ -384,14 +394,14 @@ onUnmounted(() => {
             </el-button>
           </div>
         </template>
-        <el-table-column label="编号" width="100">
+        <el-table-column label="编号" width="88">
           <template #default="{ row }">
             <el-button link type="primary" class="num-cell" @click="viewDetail(row)">
               {{ row.issueNo || '—' }}
             </el-button>
           </template>
         </el-table-column>
-        <el-table-column label="问题" min-width="260">
+        <el-table-column label="问题" min-width="200">
           <template #default="{ row }">
             <el-button link type="primary" class="cell-title" @click="viewDetail(row)">
               {{ row.title }}
@@ -401,43 +411,56 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="项目" min-width="160" show-overflow-tooltip>
+        <el-table-column label="项目" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">{{ row.projectName || '—' }}</template>
         </el-table-column>
         <!-- 生产问题在项目结项后靠产品归集，Bug 不涉及产品 -->
-        <el-table-column v-if="isProd" label="产品" min-width="150" show-overflow-tooltip>
+        <el-table-column v-if="isProd" label="产品" min-width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ row.productName || '—' }}</template>
         </el-table-column>
-        <el-table-column label="严重程度" width="96">
+        <el-table-column label="严重程度" width="80">
           <template #default="{ row }">
             <el-tag size="small" :type="severityMeta(row.severity).type" effect="plain">
               {{ severityMeta(row.severity).label }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="优先级" width="88">
+        <el-table-column label="优先级" width="72">
           <template #default="{ row }">{{ PRIORITY[row.priority] || row.priority || '—' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="96">
+        <el-table-column label="状态" width="86">
           <template #default="{ row }">
             <el-tag size="small" :type="stateMeta(row).type" effect="plain">
               {{ stateMeta(row).label }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="负责人" width="110" show-overflow-tooltip>
+        <el-table-column label="负责人" width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
         </el-table-column>
-        <el-table-column label="提报人" width="110" show-overflow-tooltip>
+        <el-table-column label="提报人" width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ row.reporterName || '—' }}</template>
         </el-table-column>
-        <el-table-column label="工时" width="80" align="right">
+        <el-table-column label="工时" width="60" align="right">
           <template #default="{ row }">{{ row.actualHours ? `${row.actualHours}h` : '—' }}</template>
         </el-table-column>
-        <el-table-column label="发现日期" width="112">
-          <template #default="{ row }">{{ row.foundDate || '—' }}</template>
+        <el-table-column label="发现 / 处理" width="150">
+          <template #default="{ row }">
+            <div class="cell-stack">
+              <span class="date-line" :class="{ 'is-empty': !row.foundDate }">
+                <em>发现</em>{{ row.foundDate || '—' }}
+              </span>
+              <span
+                class="date-line"
+                :class="{ 'is-empty': !row.closeDate }"
+                :title="processingHint(row)"
+              >
+                <em>处理</em>{{ row.closeDate || '—' }}
+              </span>
+            </div>
+          </template>
         </el-table-column>
-        <el-table-column label="操作" :width="canManage ? 196 : 164" fixed="right">
+        <el-table-column label="操作" :width="canManage ? 168 : 140" fixed="right">
           <template #default="{ row }">
             <div class="row-ops">
               <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
@@ -590,6 +613,36 @@ onUnmounted(() => {
   color: var(--pms-text-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 发现 / 处理双日期：标签 + 日期两行，空值弱化 */
+.cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.date-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--pms-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.date-line em {
+  flex: none;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--pms-text-3);
+}
+
+.date-line.is-empty {
+  color: var(--pms-text-3);
 }
 
 .num-cell {

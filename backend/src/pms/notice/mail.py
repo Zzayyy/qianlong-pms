@@ -339,6 +339,32 @@ async def _template_of(session: AsyncSession, event_code: str) -> dict[str, str]
     }
 
 
+def _absolute_link(path: object, base: str) -> str:
+    """站内路由转成邮件里可点击的绝对地址（前端是 hash 路由）。"""
+    text = str(path or "").strip()
+    if not text:
+        return ""
+    if text.lower().startswith(("http://", "https://", "mailto:")):
+        return text
+    root = (base or "").strip().rstrip("/")
+    if not root.startswith(("http://", "https://")):
+        return text
+    if text.startswith("#"):
+        return f"{root}/{text}"
+    if text.startswith("/"):
+        return f"{root}/#{text}"
+    return f"{root}/#/{text}"
+
+
+async def _public_base(session: AsyncSession) -> str:
+    """邮件链接基址：优先系统参数，其次取 CORS 白名单里的第一个前端地址。"""
+    base = (await ConfigService(session).get_str("notify.mail.publicBase")).strip()
+    if base:
+        return base.rstrip("/")
+    origins = get_settings().cors_origin_list
+    return (origins[0] if origins else "").rstrip("/")
+
+
 def render_mail(subject_tpl: str, body_tpl: str, context: dict[str, object]) -> tuple[str, str]:
     """渲染主题与正文；变量缺失渲染为空串，不影响发送。"""
     title = str(context.get("title") or "PMS 通知")
@@ -528,6 +554,9 @@ async def notify_event(
         return 0
     default = DEFAULT_TEMPLATES.get(event_code, {})
     payload = {"title": default.get("name", "PMS 通知"), **context}
+    # 外部邮箱点「查看项目」必须拿到绝对地址；相对路径在 Foxmail 里会拼到邮箱域名上
+    if payload.get("link"):
+        payload["link"] = _absolute_link(payload["link"], await _public_base(session))
     count = 0
     for user in users:
         target = account.test_to or (user.email or "").strip()
