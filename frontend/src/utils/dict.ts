@@ -52,6 +52,15 @@ export const PRIORITY: Record<string, DictItem> = {
   LOW: { label: '低', type: 'info' }
 }
 
+/** 问题关闭结论（`t_iss_issue.resolution`）：只有 FIXED 计入“已解决”。 */
+export const ISSUE_RESOLUTION: Record<string, DictItem> = {
+  FIXED: { label: '已解决', type: 'success' },
+  REJECTED: { label: '不予处理', type: 'info' },
+  DUPLICATE: { label: '重复', type: 'info' },
+  CANNOT_REPRO: { label: '无法复现', type: 'info' },
+  DEFERRED: { label: '遗留', type: 'warning' }
+}
+
 /** 项目组内角色（`t_prj_member.role_in_project`）。 */
 export const MEMBER_ROLE: Record<string, DictItem> = {
   PM: { label: '项目经理', type: 'primary' },

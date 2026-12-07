@@ -12,6 +12,7 @@ import {
   type IssueItem
 } from '@/api'
 import { htmlToText } from '@/utils/richText'
+import { ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
 
 defineOptions({ name: 'IssuesPage' })
@@ -46,6 +47,23 @@ const STATUS: Record<string, { label: string; type: 'info' | 'success' | 'warnin
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
 const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
+/** 已关闭问题展示关闭结论；其余仍按三态展示。 */
+const stateMeta = (row: any) =>
+  row.status === 'CLOSED' && row.resolution
+    ? dictOf(ISSUE_RESOLUTION, row.resolution)
+    : statusMeta(row.status)
+
+/** 状态筛选：已关闭按结论拆开，查询时再拆回 status + resolution。 */
+const STATUS_FILTERS: { value: string; label: string }[] = [
+  { value: 'OPEN', label: '待处理' },
+  { value: 'IN_PROGRESS', label: '处理中' },
+  { value: 'CLOSED', label: '已关闭（全部）' },
+  { value: 'CLOSED:FIXED', label: '已解决' },
+  { value: 'CLOSED:REJECTED', label: '不予处理' },
+  { value: 'CLOSED:DUPLICATE', label: '重复' },
+  { value: 'CLOSED:CANNOT_REPRO', label: '无法复现' },
+  { value: 'CLOSED:DEFERRED', label: '遗留' }
+]
 
 const options = ref<IssueFormOptions>({
   projects: [],
@@ -68,8 +86,8 @@ const filterProject = ref('')
 const filterProduct = ref('')
 const filterStatus = ref('')
 const filterSeverity = ref('')
-/** 列表视角：全部 / 指派给我 / 我提的 / 由我解决（后端按 ownerId / reporterId / resolvedById 过滤）。 */
-const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('ALL')
+/** 列表视角：默认「指派给我」，个人待办优先；全部作为全局兜底放在最后。 */
+const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('MINE_OWNER')
 /** 由我解决 = 解决人是我（关闭时写入），状态筛选固定为已关闭。 */
 const statusLocked = computed(() => scope.value === 'MINE_CLOSED')
 
@@ -101,6 +119,7 @@ const loadOptions = async () => {
 
 const load = async () => {
   loading.value = true
+  const [statusValue, resolutionValue] = String(filterStatus.value || '').split(':')
   try {
     const data = await listIssues({
       issueType: issueType.value,
@@ -109,7 +128,8 @@ const load = async () => {
       keyword: keyword.value.trim() || undefined,
       projectId: filterProject.value || undefined,
       productId: filterProduct.value || undefined,
-      status: statusLocked.value ? 'CLOSED' : filterStatus.value || undefined,
+      status: statusLocked.value ? 'CLOSED' : statusValue || undefined,
+      resolution: statusLocked.value ? undefined : resolutionValue || undefined,
       severity: filterSeverity.value || undefined,
       ownerId: scope.value === 'MINE_OWNER' ? me.value : undefined,
       reporterId: scope.value === 'MINE_REPORTER' ? me.value : undefined,
@@ -132,7 +152,7 @@ const onSearch = () => {
 const onScopeChange = () => {
   if (statusLocked.value) {
     filterStatus.value = 'CLOSED'
-  } else if (filterStatus.value === 'CLOSED') {
+  } else if (filterStatus.value.startsWith('CLOSED')) {
     filterStatus.value = ''
   }
   onSearch()
@@ -144,9 +164,32 @@ const resetFilters = () => {
   filterProduct.value = ''
   filterStatus.value = ''
   filterSeverity.value = ''
-  scope.value = 'ALL'
+  scope.value = 'MINE_OWNER'
   onSearch()
 }
+
+/** 个人视角空状态：一键切回全部，避免误以为模块没有数据。 */
+const viewAll = () => {
+  if (statusLocked.value) filterStatus.value = ''
+  scope.value = 'ALL'
+  page.value.pageNum = 1
+  load()
+}
+
+/** 空状态文案：个人视角说清楚“只是我这里没有”，有筛选时说明是筛选问题。 */
+const hasFilters = computed(
+  () =>
+    Boolean(keyword.value || filterProject.value || filterProduct.value || filterSeverity.value) ||
+    (!statusLocked.value && Boolean(filterStatus.value))
+)
+
+const emptyText = computed(() => {
+  if (hasFilters.value) return '当前筛选下没有问题'
+  if (scope.value === 'MINE_OWNER') return '没有指派给你的问题'
+  if (scope.value === 'MINE_REPORTER') return '暂无你提的问题'
+  if (scope.value === 'MINE_CLOSED') return '暂无你解决的问题'
+  return `暂无${isProd.value ? '生产问题' : 'Bug'}`
+})
 
 const onSizeChange = () => {
   page.value.pageNum = 1
@@ -171,10 +214,14 @@ const nextStatus = (row: any) =>
 const statusActionLabel = (row: any) =>
   row.status === 'OPEN' ? '处理' : row.status === 'IN_PROGRESS' ? '关闭' : '重开'
 
-const setStatus = async (row: any, status: string) => {
+const setStatus = async (row: any, status: string, resolution = '') => {
   try {
-    await changeIssueStatus(String(row.id), status)
-    ElMessage.success('状态已更新')
+    await changeIssueStatus(String(row.id), status, resolution)
+    ElMessage.success(
+      status === 'CLOSED'
+        ? `已关闭（${dictOf(ISSUE_RESOLUTION, resolution).label}）`
+        : '状态已更新'
+    )
     await load()
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
@@ -249,10 +296,10 @@ onUnmounted(() => {
     <div class="pms-card">
       <div class="toolbar">
         <el-radio-group v-model="scope" class="scope-tabs" @change="onScopeChange">
-          <el-radio-button value="ALL">全部</el-radio-button>
           <el-radio-button value="MINE_OWNER">指派给我</el-radio-button>
           <el-radio-button value="MINE_REPORTER">我提的</el-radio-button>
           <el-radio-button value="MINE_CLOSED">由我解决</el-radio-button>
+          <el-radio-button value="ALL" class="scope-all">全部</el-radio-button>
         </el-radio-group>
         <el-input
           v-model="keyword"
@@ -302,10 +349,10 @@ onUnmounted(() => {
           @change="onSearch"
         >
           <el-option
-            v-for="(meta, value) in STATUS"
-            :key="value"
-            :label="meta.label"
-            :value="value"
+            v-for="item in STATUS_FILTERS"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
           />
         </el-select>
         <el-select
@@ -326,6 +373,17 @@ onUnmounted(() => {
         <el-button text @click="resetFilters">重置</el-button>
       </div>
       <el-table :data="rows" row-key="id" size="small" :empty-text="`暂无${pageTitle}`">
+        <template #empty>
+          <div class="empty-scope">
+            <el-empty :image-size="60" :description="emptyText" />
+            <el-button v-if="hasFilters" link type="primary" @click="resetFilters">
+              清除筛选
+            </el-button>
+            <el-button v-else-if="scope !== 'ALL'" link type="primary" @click="viewAll">
+              查看全部{{ isProd ? '生产问题' : 'Bug' }}
+            </el-button>
+          </div>
+        </template>
         <el-table-column label="编号" width="100">
           <template #default="{ row }">
             <el-button link type="primary" class="num-cell" @click="viewDetail(row)">
@@ -362,8 +420,8 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="状态" width="96">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusMeta(row.status).type" effect="plain">
-              {{ statusMeta(row.status).label }}
+            <el-tag size="small" :type="stateMeta(row).type" effect="plain">
+              {{ stateMeta(row).label }}
             </el-tag>
           </template>
         </el-table-column>
@@ -385,7 +443,30 @@ onUnmounted(() => {
               <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
               <template v-if="canEditRow(row)">
                 <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                <el-button link type="primary" @click="setStatus(row, nextStatus(row))">
+                <el-dropdown
+                  v-if="nextStatus(row) === 'CLOSED'"
+                  trigger="click"
+                  @command="(value) => setStatus(row, 'CLOSED', value)"
+                >
+                  <el-button link type="primary">关闭</el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="(meta, value) in ISSUE_RESOLUTION"
+                        :key="value"
+                        :command="value"
+                      >
+                        {{ meta.label }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <el-button
+                  v-else
+                  link
+                  type="primary"
+                  @click="setStatus(row, nextStatus(row))"
+                >
                   {{ statusActionLabel(row) }}
                 </el-button>
                 <el-button v-if="canManage" link type="danger" @click="remove(row)">
@@ -463,6 +544,22 @@ onUnmounted(() => {
   padding: 9px 20px;
   font-size: 14px;
   font-weight: 500;
+}
+
+/* 「全部」是全局兜底，和三个个人视角隔开，单独成一个入口 */
+.scope-tabs :deep(.el-radio-button.scope-all) {
+  margin-left: 10px;
+}
+
+.scope-tabs :deep(.el-radio-button.scope-all .el-radio-button__inner) {
+  border-radius: var(--el-border-radius-base);
+}
+
+.empty-scope {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0 2px;
 }
 
 .filter-keyword {

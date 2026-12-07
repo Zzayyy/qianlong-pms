@@ -28,6 +28,8 @@ class IssIssue(Base, CommonMixin):
     severity: Mapped[str] = mapped_column(String(16), default=Severity.MEDIUM)
     priority: Mapped[str] = mapped_column(String(16), default=Priority.MEDIUM)
     status: Mapped[str] = mapped_column(String(16), default=IssueStatus.OPEN)
+    #: 关闭结论：FIXED / REJECTED / DUPLICATE / CANNOT_REPRO / DEFERRED；仅关闭时写入
+    resolution: Mapped[str] = mapped_column(String(16), default="")
     owner_id: Mapped[int] = mapped_column(BigInteger, default=0)
     reporter_id: Mapped[int] = mapped_column(BigInteger, default=0)
     #: 解决人：关闭时写入「关闭时的负责人」（未指派时记操作人）；重开清空

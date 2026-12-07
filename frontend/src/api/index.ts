@@ -1367,6 +1367,8 @@ export interface IssueItem {
   severity: string
   priority: string
   status: string
+  /** 关闭结论：FIXED / REJECTED / DUPLICATE / CANNOT_REPRO / DEFERRED */
+  resolution?: string
   ownerId: string
   ownerName: string
   reporterId: string
@@ -1385,6 +1387,7 @@ export interface IssueFormOptions {
   users: { id: string; name: string }[]
   types: string[]
   statuses: string[]
+  resolutions?: string[]
   severities: string[]
   priorities: string[]
   canManage: boolean
@@ -1446,7 +1449,10 @@ export const createIssue = (data: Record<string, unknown>) =>
 export const updateIssue = (id: string, data: Record<string, unknown>) =>
   put<{ id: string }>(`/issues/${id}`, data)
 
-export const changeIssueStatus = (id: string, status: string) =>
-  post<{ id: string; status: string; closeDate: string }>(`/issues/${id}/status`, { status })
+export const changeIssueStatus = (id: string, status: string, resolution = '') =>
+  post<{ id: string; status: string; resolution: string; closeDate: string }>(
+    `/issues/${id}/status`,
+    { status, ...(resolution ? { resolution } : {}) }
+  )
 
 export const deleteIssue = (id: string) => del<{ id: string }>(`/issues/${id}`)

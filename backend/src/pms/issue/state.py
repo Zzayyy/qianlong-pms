@@ -17,11 +17,21 @@ class IssueType:
 
 
 class IssueStatus:
-    """问题状态：待处理 → 处理中 → 已关闭（可重开）。"""
+    """问题状态：待处理 → 处理中 → 已关闭（可重开）。关闭结论见 `IssueResolution`。"""
 
     OPEN: Final[str] = "OPEN"
     IN_PROGRESS: Final[str] = "IN_PROGRESS"
     CLOSED: Final[str] = "CLOSED"
+
+
+class IssueResolution:
+    """关闭结论：只有 FIXED 计入「解决」，其余是关闭但不解决。"""
+
+    FIXED: Final[str] = "FIXED"
+    REJECTED: Final[str] = "REJECTED"
+    DUPLICATE: Final[str] = "DUPLICATE"
+    CANNOT_REPRO: Final[str] = "CANNOT_REPRO"
+    DEFERRED: Final[str] = "DEFERRED"
 
 
 class Severity:
@@ -46,6 +56,13 @@ ISSUE_STATUSES: Final[tuple[str, ...]] = (
     IssueStatus.OPEN,
     IssueStatus.IN_PROGRESS,
     IssueStatus.CLOSED,
+)
+ISSUE_RESOLUTIONS: Final[tuple[str, ...]] = (
+    IssueResolution.FIXED,
+    IssueResolution.REJECTED,
+    IssueResolution.DUPLICATE,
+    IssueResolution.CANNOT_REPRO,
+    IssueResolution.DEFERRED,
 )
 SEVERITIES: Final[tuple[str, ...]] = (
     Severity.LOW,

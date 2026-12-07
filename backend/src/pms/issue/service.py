@@ -12,7 +12,13 @@ from pms.common.exceptions import BizRuleError, DataForbiddenError, NotFoundErro
 from pms.common.logging import get_logger
 from pms.core.context import AuthContext
 from pms.issue.models import IssIssue, IssLog
-from pms.issue.state import ISSUE_STATUSES, ISSUE_TYPES, IssueStatus
+from pms.issue.state import (
+    ISSUE_RESOLUTIONS,
+    ISSUE_STATUSES,
+    ISSUE_TYPES,
+    IssueResolution,
+    IssueStatus,
+)
 from pms.notice import mail as mail_service
 from pms.notice import service as notice_service
 from pms.project.models import PrjProject
@@ -471,30 +477,62 @@ async def change_status(
     context: AuthContext,
     status: str,
     *,
+    resolution: str = "",
     can_manage: bool = False,
 ) -> IssIssue:
-    """流转状态：待处理 / 处理中 / 已关闭（关闭记解决人与解决日期，重开清空）。"""
+    """流转状态：待处理 / 处理中 / 已关闭。
+
+    关闭必须选择关闭结论；只有「已解决」写入解决人与解决日期，
+    「不予处理 / 重复 / 无法复现 / 遗留」只关闭、不计入解决。
+    """
     value = (status or "").strip().upper()
     if value not in ISSUE_STATUSES:
         raise BizRuleError("问题状态无效")
+    resolution_value = (resolution or "").strip().upper()
+    if resolution_value and resolution_value not in ISSUE_RESOLUTIONS:
+        raise BizRuleError("关闭结论无效")
     issue = await get_issue(session, issue_id)
     _ensure_can_edit(issue, context, can_manage)
     old_status = issue.status
+    old_resolution = str(issue.resolution or "")
+    if value == IssueStatus.CLOSED and old_status != IssueStatus.CLOSED and not resolution_value:
+        raise BizRuleError("关闭问题必须选择关闭结论")
     issue.status = value
     if value == IssueStatus.CLOSED:
-        # 只在「本次真正关闭」时写解决归因：解决人取关闭时的负责人，未指派时记操作人。
-        # 已关闭问题重复调用关闭不覆盖原归因，避免解决日期被刷新。
+        # 只在「本次真正关闭」时写关闭日期；重复关闭不刷新日期，避免归因被覆盖。
         if old_status != IssueStatus.CLOSED:
             issue.close_date = date.today().isoformat()
-            issue.resolved_by = int(issue.owner_id or context.user_id or 0)
-            issue.resolved_at = issue.close_date
+        if resolution_value:
+            issue.resolution = resolution_value
+        elif old_status != IssueStatus.CLOSED:
+            # 兼容未传结论的旧调用；新界面一律显式选择
+            issue.resolution = IssueResolution.FIXED
+        if issue.resolution == IssueResolution.FIXED:
+            if not issue.resolved_by:
+                issue.resolved_by = int(issue.owner_id or context.user_id or 0)
+            if not issue.resolved_at:
+                issue.resolved_at = issue.close_date
+        else:
+            issue.resolved_by = 0
+            issue.resolved_at = None
     else:
         issue.close_date = None
+        issue.resolution = ""
         issue.resolved_by = 0
         issue.resolved_at = None
     issue.update_by = context.user_id
     if value != old_status:
         _add_log(session, issue.id, context.user_id, "STATUS", "status", old_status, value)
+    if str(issue.resolution or "") != old_resolution:
+        _add_log(
+            session,
+            issue.id,
+            context.user_id,
+            "STATUS",
+            "resolution",
+            old_resolution,
+            issue.resolution,
+        )
     await session.flush()
     if value != old_status and (
         value == IssueStatus.CLOSED or old_status == IssueStatus.CLOSED
@@ -536,6 +574,7 @@ def _filters(
     project_id: int = 0,
     product_id: int = 0,
     status: str = "",
+    resolution: str = "",
     severity: str = "",
     keyword: str = "",
     owner_id: int = 0,
@@ -552,6 +591,8 @@ def _filters(
         conditions.append(IssIssue.product_id == product_id)
     if status:
         conditions.append(IssIssue.status == status.upper())
+    if resolution:
+        conditions.append(IssIssue.resolution == resolution.upper())
     if severity:
         conditions.append(IssIssue.severity == severity.upper())
     if owner_id:
@@ -580,6 +621,7 @@ async def list_issues(
     project_id: int = 0,
     product_id: int = 0,
     status: str = "",
+    resolution: str = "",
     severity: str = "",
     keyword: str = "",
     owner_id: int = 0,
@@ -597,6 +639,7 @@ async def list_issues(
                 project_id=project_id,
                 product_id=product_id,
                 status=status,
+                resolution=resolution,
                 severity=severity,
                 keyword=keyword,
                 owner_id=owner_id,
@@ -619,6 +662,7 @@ async def count_issues(
     project_id: int = 0,
     product_id: int = 0,
     status: str = "",
+    resolution: str = "",
     severity: str = "",
     keyword: str = "",
     owner_id: int = 0,
@@ -633,6 +677,7 @@ async def count_issues(
                 project_id=project_id,
                 product_id=product_id,
                 status=status,
+                resolution=resolution,
                 severity=severity,
                 keyword=keyword,
                 owner_id=owner_id,

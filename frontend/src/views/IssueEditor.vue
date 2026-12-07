@@ -446,7 +446,6 @@ onBeforeUnmount(revokePendingUrls)
       <el-button link :icon="ArrowLeft" @click="goBack">返回</el-button>
       <div class="head-main">
         <h2>{{ isEdit ? `编辑${kindLabel}` : `提交${kindLabel}` }}</h2>
-        <p>描述里可直接粘贴或拖入截图，图片会插在光标位置</p>
       </div>
     </div>
 
@@ -599,14 +598,12 @@ onBeforeUnmount(revokePendingUrls)
         </div>
 
         <div class="field span-full">
-          <label>附件<span class="optional">文档类，图片请直接贴到描述里</span></label>
+          <label>附件</label>
           <div class="doc-row">
             <el-button :icon="CloudUpload" :loading="uploading" @click="onDocPick">
               上传附件
             </el-button>
-            <span class="field-tip">
-              {{ canUpload ? '支持多选' : '仅项目成员、提报人或负责人可上传' }}
-            </span>
+            <span v-if="!canUpload" class="field-tip">仅项目成员、提报人或负责人可上传</span>
           </div>
           <input ref="docUploadRef" type="file" multiple class="hidden-input" @change="onDocsPicked" />
           <ul v-if="pendingDocs.length" class="doc-list">
@@ -640,9 +637,6 @@ onBeforeUnmount(revokePendingUrls)
             <el-checkbox v-model="form.notifyOwner" :disabled="!form.ownerId">
               登记后邮件通知负责人
             </el-checkbox>
-            <span class="field-tip">
-              {{ form.ownerId ? '邮件由后台邮件服务异步发送' : '未选择负责人，不会发送邮件' }}
-            </span>
           </div>
         </div>
 
@@ -653,7 +647,7 @@ onBeforeUnmount(revokePendingUrls)
             v-model="form.description"
             :min-height="380"
             :disabled="!canEditContent"
-            placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可以直接把截图拖进来，或 Ctrl+V 粘贴到要说明的位置"
+            placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可直接粘贴或拖入截图"
             @image="onEditorImage"
           />
           <span v-if="uploading" class="field-tip">图片上传中…</span>
@@ -682,16 +676,10 @@ onBeforeUnmount(revokePendingUrls)
 }
 
 .head-main h2 {
-  margin: 0 0 2px;
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
   color: var(--pms-text);
-}
-
-.head-main p {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--pms-text-3);
 }
 
 .editor-card {
@@ -739,13 +727,6 @@ onBeforeUnmount(revokePendingUrls)
   margin-left: 2px;
   font-style: normal;
   color: var(--el-color-danger);
-}
-
-.optional {
-  margin-left: 6px;
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--pms-text-3);
 }
 
 /* 严重程度 / 优先级：下拉项与已选值用同一套语义色 */

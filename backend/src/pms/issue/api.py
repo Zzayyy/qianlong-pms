@@ -19,7 +19,13 @@ from pms.core.deps import Pagination, get_pagination, get_session, require_permi
 from pms.file import service as file_service
 from pms.issue import service
 from pms.issue.models import IssIssue
-from pms.issue.state import ISSUE_STATUSES, ISSUE_TYPES, PRIORITIES, SEVERITIES
+from pms.issue.state import (
+    ISSUE_RESOLUTIONS,
+    ISSUE_STATUSES,
+    ISSUE_TYPES,
+    PRIORITIES,
+    SEVERITIES,
+)
 from pms.notice import mail as mail_service
 from pms.org.models import SysUser
 from pms.project import service as project_service
@@ -70,9 +76,10 @@ class IssueUpdateIn(BaseModel):
 
 
 class StatusIn(BaseModel):
-    """状态流转入参。"""
+    """状态流转入参：关闭时必须带 `resolution`（关闭结论）。"""
 
     status: str
+    resolution: str = ""
 
 
 async def _project_names(
@@ -184,6 +191,7 @@ def _out(
         "severity": issue.severity,
         "priority": issue.priority,
         "status": issue.status,
+        "resolution": issue.resolution,
         "ownerId": issue.owner_id,
         "ownerName": owner_name,
         "reporterId": issue.reporter_id,
@@ -208,6 +216,7 @@ async def list_issues(
     projectId: Annotated[int, Query()] = 0,
     productId: Annotated[int, Query()] = 0,
     status: Annotated[str, Query()] = "",
+    resolution: Annotated[str, Query()] = "",
     severity: Annotated[str, Query()] = "",
     keyword: Annotated[str, Query()] = "",
     ownerId: Annotated[int, Query()] = 0,
@@ -220,6 +229,7 @@ async def list_issues(
         "project_id": projectId,
         "product_id": productId,
         "status": status,
+        "resolution": resolution,
         "severity": severity,
         "keyword": keyword,
         "owner_id": ownerId,
@@ -322,6 +332,7 @@ async def issue_options(
             ],
             "types": list(ISSUE_TYPES),
             "statuses": list(ISSUE_STATUSES),
+            "resolutions": list(ISSUE_RESOLUTIONS),
             "severities": list(SEVERITIES),
             "priorities": list(PRIORITIES),
             "canManage": context.has_permission("issue:manage"),
@@ -547,12 +558,13 @@ async def change_status(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
 ) -> object:
-    """待处理 / 处理中 / 已关闭 互切；关闭自动记关闭日期，重开清空。"""
+    """待处理 / 处理中 / 已关闭 互切；关闭必须带结论，重开清空结论与解决归因。"""
     issue = await service.change_status(
         session,
         issue_id,
         context,
         body.status,
+        resolution=body.resolution,
         can_manage=context.has_permission("issue:manage"),
     )
     await session.commit()
@@ -560,6 +572,7 @@ async def change_status(
         {
             "id": issue.id,
             "status": issue.status,
+            "resolution": issue.resolution,
             "closeDate": issue.close_date,
             "resolvedBy": issue.resolved_by,
             "resolvedAt": issue.resolved_at,

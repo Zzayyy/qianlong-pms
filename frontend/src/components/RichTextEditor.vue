@@ -262,7 +262,6 @@ defineExpose({ insertImage, focus, insertHtml })
       >
         <RemoveFormatting :size="15" :stroke-width="2" />
       </button>
-      <span class="rich-tip">截图可直接 Ctrl+V 粘贴</span>
     </div>
 
     <div class="rich-body-wrap">
@@ -356,12 +355,6 @@ defineExpose({ insertImage, focus, insertHtml })
   height: 16px;
   margin: 0 4px;
   background: var(--pms-line);
-}
-
-.rich-tip {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--pms-text-3);
 }
 
 .rich-body-wrap {

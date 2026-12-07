@@ -14,6 +14,7 @@ import {
   type IssueDetailData
 } from '@/api'
 import { applyImageUrls, inlineImageIds, plainToHtml } from '@/utils/richText'
+import { ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
 import { setPageTitle } from '@/utils/pageTitle'
 import { useUserStore } from '@/stores/user'
 
@@ -49,12 +50,20 @@ const FIELD_LABEL: Record<string, string> = {
   projectId: '项目',
   foundDate: '发现日期',
   remark: '备注',
-  status: '状态'
+  status: '状态',
+  resolution: '关闭结论'
 }
 const VALUE_LABEL: Record<string, Record<string, string>> = {
   severity: { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' },
   priority: { LOW: '低', MEDIUM: '中', HIGH: '高' },
-  status: { OPEN: '待处理', IN_PROGRESS: '处理中', CLOSED: '已关闭' }
+  status: { OPEN: '待处理', IN_PROGRESS: '处理中', CLOSED: '已关闭' },
+  resolution: {
+    FIXED: '已解决',
+    REJECTED: '不予处理',
+    DUPLICATE: '重复',
+    CANNOT_REPRO: '无法复现',
+    DEFERRED: '遗留'
+  }
 }
 
 const issueId = computed(() => String(route.params.id || ''))
@@ -115,6 +124,12 @@ const openInlineImage = (event: MouseEvent) => {
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
 const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
+/** 已关闭问题的关闭结论；未关闭或旧数据为空时返回 null。 */
+const resolutionMeta = computed(() =>
+  detail.value?.status === 'CLOSED' && detail.value?.resolution
+    ? dictOf(ISSUE_RESOLUTION, detail.value.resolution)
+    : null
+)
 
 const me = computed(() => String(store.profile?.id || ''))
 const canManage = computed(() => store.has('issue:manage'))
@@ -168,8 +183,13 @@ const valueText = (field: string, value: string) => {
 const logText = (log: IssueDetailData['logs'][number]) => {
   if (log.action === 'CREATE') return '创建了问题'
   if (log.action === 'DELETE') return '删除了问题'
-  if (log.action === 'STATUS') {
+  if (log.action === 'STATUS' && (!log.field || log.field === 'status')) {
     return `将状态从「${valueText('status', log.oldValue)}」改为「${valueText('status', log.newValue)}」`
+  }
+  if (log.field === 'resolution') {
+    return log.newValue
+      ? `关闭结论设为「${valueText('resolution', log.newValue)}」`
+      : '重开问题，清除关闭结论'
   }
   const label = FIELD_LABEL[log.field] || log.field || '字段'
   if (log.field === 'ownerId') {
@@ -179,11 +199,15 @@ const logText = (log: IssueDetailData['logs'][number]) => {
   return `将${label}从「${valueText(log.field, log.oldValue)}」改为「${valueText(log.field, log.newValue)}」`
 }
 
-const setStatus = async (status: string) => {
+const setStatus = async (status: string, resolution = '') => {
   if (!detail.value) return
   try {
-    await changeIssueStatus(String(detail.value.id), status)
-    ElMessage.success('状态已更新')
+    await changeIssueStatus(String(detail.value.id), status, resolution)
+    ElMessage.success(
+      status === 'CLOSED'
+        ? `已关闭（${dictOf(ISSUE_RESOLUTION, resolution).label}）`
+        : '状态已更新'
+    )
     await load()
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
@@ -290,6 +314,9 @@ onBeforeUnmount(revokeImageUrls)
         <el-tag :type="statusMeta(detail?.status || '').type" effect="light">
           {{ statusMeta(detail?.status || '').label }}
         </el-tag>
+        <el-tag v-if="resolutionMeta" :type="resolutionMeta.type" effect="plain">
+          {{ resolutionMeta.label }}
+        </el-tag>
         <template v-if="canEdit">
           <el-button size="small" @click="goEdit">编辑</el-button>
           <el-button
@@ -300,15 +327,24 @@ onBeforeUnmount(revokeImageUrls)
           >
             开始处理
           </el-button>
-          <el-button
+          <el-dropdown
             v-else-if="detail?.status === 'IN_PROGRESS'"
-            type="primary"
-            plain
-            size="small"
-            @click="setStatus('CLOSED')"
+            trigger="click"
+            @command="(value) => setStatus('CLOSED', value)"
           >
-            关闭
-          </el-button>
+            <el-button type="primary" plain size="small">关闭</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="(meta, value) in ISSUE_RESOLUTION"
+                  :key="value"
+                  :command="value"
+                >
+                  {{ meta.label }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-button v-else type="primary" plain size="small" @click="setStatus('OPEN')">
             重开
           </el-button>
@@ -468,6 +504,10 @@ onBeforeUnmount(revokeImageUrls)
             <div>
               <dt>关闭日期</dt>
               <dd>{{ detail?.closeDate || '—' }}</dd>
+            </div>
+            <div v-if="detail?.status === 'CLOSED'">
+              <dt>关闭结论</dt>
+              <dd>{{ resolutionMeta?.label || '—' }}</dd>
             </div>
             <div>
               <dt>累计工时</dt>
