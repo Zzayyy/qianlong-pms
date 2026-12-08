@@ -20,9 +20,9 @@ from pms.project.progress import (
 
 
 def test_normalize_weights() -> None:
-    """权重归一化；全 0 时等权。"""
+    """权重归一化；全 0 时等权（各 1/n，加权和仍为 100%）。"""
     assert sum(normalize([1, 1, 2])) == 1.0
-    assert normalize([0, 0]) == [1.0, 1.0]
+    assert normalize([0, 0]) == [0.5, 0.5]
 
 
 def test_stage_progress_weighted() -> None:
@@ -34,11 +34,17 @@ def test_stage_progress_weighted() -> None:
 
 
 def test_project_progress_weighted() -> None:
-    """项目进度按阶段权重加权。"""
+    """项目进度按阶段权重加权；权重全 0 时等权，不会超过 100%。"""
     value = project_progress(
         [StageProgress(weight=1, progress=50), StageProgress(weight=1, progress=100)]
     )
     assert value == 75.0
+    assert (
+        project_progress(
+            [StageProgress(weight=0, progress=50), StageProgress(weight=0, progress=100)]
+        )
+        == 75.0
+    )
 
 
 def test_empty_progress() -> None:

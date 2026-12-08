@@ -1167,8 +1167,8 @@ const openStage = (row?: any) => {
       id: row.id,
       stageName: row.stageName,
       ownerId: row.ownerId ? String(row.ownerId) : '',
-      weight: Number(row.weight || 1),
-      seq: Number(row.seq || 1),
+      weight: Number(row.weight ?? 0),
+      seq: Number(row.seq ?? 1),
       planStart: row.planStart || '',
       planEnd: row.planEnd || ''
     }
@@ -1264,7 +1264,7 @@ const saveStage = async () => {
     stageName: stageForm.value.stageName,
     ownerId: stageForm.value.ownerId || 0,
     weight: Number(stageForm.value.weight || 0),
-    seq: Number(stageForm.value.seq || 1),
+    seq: Number(stageForm.value.seq ?? 1),
     planStart: stageForm.value.planStart || null,
     planEnd: stageForm.value.planEnd || null
   }
@@ -4679,14 +4679,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </el-select>
         </div>
         <div class="field">
-          <label>权重</label>
-          <el-input-number v-model="stageForm.weight" :min="0" :step="0.1" />
-        </div>
-        <div class="field">
-          <label>顺序</label>
-          <el-input-number v-model="stageForm.seq" :min="1" />
-        </div>
-        <div class="field">
           <label>计划开始</label>
           <el-date-picker
             v-model="stageForm.planStart"
@@ -4706,6 +4698,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             placeholder="选择日期"
             :default-value="toDate(stageForm.planStart) || toDate(stageForm.planEnd)"
           />
+        </div>
+        <div class="field">
+          <label>顺序<span class="optional">0 排最前</span></label>
+          <el-input-number v-model="stageForm.seq" :min="0" />
         </div>
       </div>
       <template #footer>
@@ -6515,7 +6511,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 /* ---------------- 计划：阶段按行平铺 ---------------- */
-/* 第一列：名称 + 权重两行，垂直居中 */
+/* 第一列：名称，垂直居中 */
 .plan-table :deep(td.el-table__cell:first-child .cell) {
   display: flex;
   align-items: center;

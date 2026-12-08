@@ -35,10 +35,13 @@ _STARTED_PROJECT_STATUSES: Final[frozenset[str]] = frozenset(
 
 
 def normalize(values: Sequence[float]) -> list[float]:
-    """归一化权重：全 0 或空时按等权处理。"""
+    """归一化权重：全 0 或空时按等权处理（各占 1/n，保证加权和仍是百分比）。"""
     total = sum(value for value in values if value > 0)
     if total <= 0:
-        return [1.0] * len(values) if values else []
+        if not values:
+            return []
+        share = 1.0 / len(values)
+        return [share] * len(values)
     return [value / total for value in values]
 
 

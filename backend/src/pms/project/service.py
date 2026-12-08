@@ -580,13 +580,15 @@ async def create_initial_stages(
         owner_id = int(item.get("ownerId") or 0)  # type: ignore[arg-type]
         if owner_id:
             await ensure_member(session, project_id, owner_id, 0, role_in_project="MEMBER")
+        raw_seq = item.get("seq")
         created.append(
             await create_stage(
                 session,
                 project_id,
                 name,
                 weight=float(item.get("weight") or 0),  # type: ignore[arg-type]
-                seq=int(item.get("seq") or index),  # type: ignore[arg-type]
+                # 顺序允许 0（排最前），只有缺省时才回落到立项下标
+                seq=int(raw_seq) if raw_seq is not None else index,  # type: ignore[arg-type]
                 owner_id=owner_id,
                 plan_start=str(item["planStart"]) if item.get("planStart") else None,
                 plan_end=str(item["planEnd"]) if item.get("planEnd") else None,
