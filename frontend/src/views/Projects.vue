@@ -3888,7 +3888,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
               </el-table-column>
               <el-table-column label="发现日期" width="112">
-                <template #default="{ row }">{{ row.foundDate || '—' }}</template>
+                <template #default="{ row }">
+                  {{ String(row.foundDate || '').slice(0, 10) || '—' }}
+                </template>
               </el-table-column>
             </el-table>
             <el-empty v-else description="该项目暂无 Bug / 生产问题" :image-size="64" />

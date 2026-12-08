@@ -622,7 +622,7 @@ async def member_list(
                                 IssIssue.status == IssueStatus.CLOSED,
                                 IssIssue.close_date.is_not(None),
                                 IssIssue.close_date >= start,
-                                IssIssue.close_date <= end,
+                                IssIssue.close_date < end + timedelta(days=1),
                             ),
                             1,
                         ),
@@ -656,7 +656,7 @@ async def member_list(
                             and_(
                                 IssIssue.resolved_at.is_not(None),
                                 IssIssue.resolved_at >= start,
-                                IssIssue.resolved_at <= end,
+                                IssIssue.resolved_at < end + timedelta(days=1),
                             ),
                             1,
                         ),

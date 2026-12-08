@@ -196,10 +196,10 @@ def _out(
         "ownerName": owner_name,
         "reporterId": issue.reporter_id,
         "reporterName": reporter_name,
-        "foundDate": issue.found_date,
-        "closeDate": issue.close_date,
+        "foundDate": service._date_text(issue.found_date),
+        "closeDate": service._date_text(issue.close_date),
         "resolvedBy": issue.resolved_by,
-        "resolvedAt": issue.resolved_at,
+        "resolvedAt": service._date_text(issue.resolved_at),
         "remark": issue.remark,
         #: 累计工时：工作日志确认后按 issue_id 汇总回写
         "actualHours": float(issue.actual_hours or 0),
@@ -573,9 +573,9 @@ async def change_status(
             "id": issue.id,
             "status": issue.status,
             "resolution": issue.resolution,
-            "closeDate": issue.close_date,
+            "closeDate": service._date_text(issue.close_date),
             "resolvedBy": issue.resolved_by,
-            "resolvedAt": issue.resolved_at,
+            "resolvedAt": service._date_text(issue.resolved_at),
         }
     )
 

@@ -72,6 +72,21 @@ const options = ref<IssueFormOptions>({
   canManage: false
 })
 
+/** 本地日期时间（YYYY-MM-DD HH:mm:ss），发现时间默认当前时刻。 */
+const nowDateTime = () => {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** 后端可能返回 ISO（带 T）或旧日期，统一成 datetime 选择器需要的格式。 */
+const normalizeDateTime = (value: unknown) => {
+  const text = String(value || '').replace('T', ' ').trim()
+  if (!text) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text} 00:00:00`
+  return text.slice(0, 19)
+}
+
 const form = reactive({
   projectId: '',
   productId: '',
@@ -80,7 +95,7 @@ const form = reactive({
   severity: 'MEDIUM',
   priority: 'MEDIUM',
   ownerId: '',
-  foundDate: new Date().toISOString().slice(0, 10),
+  foundDate: nowDateTime(),
   remark: '',
   notifyOwner: true
 })
@@ -288,7 +303,7 @@ const loadDetail = async () => {
   form.severity = data.severity || 'MEDIUM'
   form.priority = data.priority || 'MEDIUM'
   form.ownerId = data.ownerId ? String(data.ownerId) : ''
-  form.foundDate = data.foundDate || form.foundDate
+  form.foundDate = normalizeDateTime(data.foundDate) || form.foundDate
   form.remark = data.remark || ''
   canUpload.value = data.canUpload !== false
   existingAttachments.value = (data.attachments || []).filter(
@@ -587,13 +602,14 @@ onBeforeUnmount(revokePendingUrls)
           </el-select>
         </div>
         <div class="field">
-          <label>发现日期</label>
+          <label>发现时间</label>
           <el-date-picker
             v-model="form.foundDate"
-            type="date"
-            value-format="YYYY-MM-DD"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            format="YYYY-MM-DD HH:mm"
             :disabled="!canEditContent"
-            placeholder="选择日期"
+            placeholder="选择日期时间"
           />
         </div>
 

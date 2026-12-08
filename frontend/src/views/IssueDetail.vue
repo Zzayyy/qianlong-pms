@@ -48,7 +48,7 @@ const FIELD_LABEL: Record<string, string> = {
   priority: '优先级',
   ownerId: '负责人',
   projectId: '项目',
-  foundDate: '发现日期',
+  foundDate: '发现时间',
   remark: '备注',
   status: '状态',
   resolution: '关闭结论'
@@ -498,12 +498,12 @@ onBeforeUnmount(revokeImageUrls)
               <dd>{{ detail?.reporterName || '—' }}</dd>
             </div>
             <div>
-              <dt>发现日期</dt>
-              <dd>{{ detail?.foundDate || '—' }}</dd>
+              <dt>发现时间</dt>
+              <dd>{{ timeText(detail?.foundDate || '') }}</dd>
             </div>
             <div>
-              <dt>关闭日期</dt>
-              <dd>{{ detail?.closeDate || '—' }}</dd>
+              <dt>关闭时间</dt>
+              <dd>{{ timeText(detail?.closeDate || '') }}</dd>
             </div>
             <div v-if="detail?.status === 'CLOSED'">
               <dt>关闭结论</dt>

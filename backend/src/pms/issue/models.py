@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Date, Numeric, String, Text
+from datetime import datetime
+
+from sqlalchemy import BigInteger, DateTime, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pms.core.database import Base, CommonMixin
@@ -34,10 +36,12 @@ class IssIssue(Base, CommonMixin):
     reporter_id: Mapped[int] = mapped_column(BigInteger, default=0)
     #: 解决人：关闭时写入「关闭时的负责人」（未指派时记操作人）；重开清空
     resolved_by: Mapped[int] = mapped_column(BigInteger, default=0)
-    #: 解决日期：与 `close_date` 同源，独立保留避免重开/重复关闭覆盖归因
-    resolved_at: Mapped[str | None] = mapped_column(Date, default=None)
-    found_date: Mapped[str | None] = mapped_column(Date, default=None)
-    close_date: Mapped[str | None] = mapped_column(Date, default=None)
+    #: 解决时间：与 `close_date` 同源，独立保留避免重开/重复关闭覆盖归因
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    #: 发现时间：精确到分钟，便于区分同一天内的问题
+    found_date: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    #: 关闭时间：关闭时由系统写入，重开清空
+    close_date: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     remark: Mapped[str] = mapped_column(String(500), default="")
     #: 累计工时：由工作日志明细（`t_wl_item.issue_id`）在日志确认后汇总回写，只读
     actual_hours: Mapped[float] = mapped_column(Numeric(5, 2), default=0)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Final
 
 from sqlalchemy import ColumnElement, func, or_, select
@@ -109,10 +109,30 @@ async def _ensure_owner_ref(
 
 
 def _date_text(value: object) -> str:
-    """日期列值统一转成 ISO 文本（`date` 对象与字符串都能比）。"""
+    """日期/时间列统一转文本；datetime 保留到秒，date 只保留日期。"""
     if value is None:
         return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
     return value.isoformat() if isinstance(value, date) else str(value)
+
+
+def _to_datetime(value: object) -> datetime | None:
+    """入参统一成 datetime；只传日期时补 00:00:00。"""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    text = str(value).strip().replace("T", " ")
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            return datetime.fromisoformat(text[:10])
+        except ValueError as exc:
+            raise BizRuleError("发现时间格式无效") from exc
 
 
 async def _display_name(session: AsyncSession, user_id: int) -> str:
@@ -260,7 +280,7 @@ async def create_issue(
         status=IssueStatus.OPEN,
         owner_id=owner_id,
         reporter_id=context.user_id,
-        found_date=found_date or date.today().isoformat(),
+        found_date=_to_datetime(found_date) or datetime.now(),
         remark=remark or "",
         create_by=context.user_id,
     )
@@ -411,12 +431,12 @@ async def update_issue(
         changes.append(("ownerId", previous_owner_name, new_owner_name))
         issue.owner_id = owner_id
     if found_date is not None:
-        # 列值可能已从库里取成 date 对象，入参是字符串，统一按 ISO 文本比较
+        parsed_found = _to_datetime(found_date)
         old_found = _date_text(issue.found_date)
-        new_found = _date_text(found_date)
+        new_found = _date_text(parsed_found)
         if new_found != old_found:
             changes.append(("foundDate", old_found, new_found))
-            issue.found_date = found_date or None
+            issue.found_date = parsed_found
     if remark is not None and remark != issue.remark:
         changes.append(("remark", issue.remark, remark))
         issue.remark = remark
@@ -499,9 +519,9 @@ async def change_status(
         raise BizRuleError("关闭问题必须选择关闭结论")
     issue.status = value
     if value == IssueStatus.CLOSED:
-        # 只在「本次真正关闭」时写关闭日期；重复关闭不刷新日期，避免归因被覆盖。
+        # 只在「本次真正关闭」时写关闭时间；重复关闭不刷新，避免归因被覆盖。
         if old_status != IssueStatus.CLOSED:
-            issue.close_date = date.today().isoformat()
+            issue.close_date = datetime.now().replace(microsecond=0)
         if resolution_value:
             issue.resolution = resolution_value
         elif old_status != IssueStatus.CLOSED:

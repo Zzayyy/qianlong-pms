@@ -142,14 +142,22 @@ const load = async () => {
   }
 }
 
-/** 处理时间：系统在关闭时自动写入，未关闭不展示；悬停补用时天数。 */
+/** 日期时间只显示到分钟，避免列表里出现秒和 T。 */
+const timeText = (value: unknown) => {
+  const text = String(value || '').replace('T', ' ').trim()
+  return text ? text.slice(0, 16) : '—'
+}
+
+/** 处理时间：系统在关闭时自动写入；悬停显示用时，短于一小时也说得清。 */
 const processingHint = (row: any) => {
   if (!row.closeDate) return ''
-  const start = String(row.foundDate || row.createTime || '').slice(0, 10)
-  const end = String(row.closeDate).slice(0, 10)
-  if (!start) return ''
-  const days = Math.round((Date.parse(end) - Date.parse(start)) / 86400000)
-  return days >= 0 ? `处理用时 ${days} 天` : ''
+  const start = Date.parse(String(row.foundDate || row.createTime || '').replace(' ', 'T'))
+  const end = Date.parse(String(row.closeDate).replace(' ', 'T'))
+  if (!start || !end || end < start) return ''
+  const hours = (end - start) / 3600000
+  if (hours < 1) return '处理用时不足 1 小时'
+  if (hours < 24) return `处理用时 ${Math.round(hours)} 小时`
+  return `处理用时 ${Math.round(hours / 24)} 天`
 }
 
 /** 筛选变化回到第一页（服务端筛选）。 */
@@ -401,7 +409,7 @@ onUnmounted(() => {
             </el-button>
           </template>
         </el-table-column>
-        <el-table-column label="问题" min-width="200">
+        <el-table-column label="问题" min-width="182">
           <template #default="{ row }">
             <el-button link type="primary" class="cell-title" @click="viewDetail(row)">
               {{ row.title }}
@@ -444,18 +452,18 @@ onUnmounted(() => {
         <el-table-column label="工时" width="60" align="right">
           <template #default="{ row }">{{ row.actualHours ? `${row.actualHours}h` : '—' }}</template>
         </el-table-column>
-        <el-table-column label="发现 / 处理" width="150">
+        <el-table-column label="发现 / 处理" width="168">
           <template #default="{ row }">
             <div class="cell-stack">
               <span class="date-line" :class="{ 'is-empty': !row.foundDate }">
-                <em>发现</em>{{ row.foundDate || '—' }}
+                <em>发现</em>{{ timeText(row.foundDate) }}
               </span>
               <span
                 class="date-line"
                 :class="{ 'is-empty': !row.closeDate }"
                 :title="processingHint(row)"
               >
-                <em>处理</em>{{ row.closeDate || '—' }}
+                <em>处理</em>{{ timeText(row.closeDate) }}
               </span>
             </div>
           </template>
