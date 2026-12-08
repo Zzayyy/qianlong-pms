@@ -405,14 +405,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     <div class="pms-card">
       <div class="toolbar">
         <div class="toolbar-filters">
-          <el-input
-            v-model="keyword"
-            class="filter-keyword"
-            placeholder="按姓名或账号搜索"
-            clearable
-            @keyup.enter="onSearch"
-            @clear="onSearch"
-          />
           <el-select
             v-model="filterDeptId"
             class="filter-dept"
@@ -423,7 +415,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <el-option label="全部部门" :value="0" />
             <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
           </el-select>
-          <el-button @click="onSearch">查询</el-button>
+          <el-input
+            v-model="keyword"
+            class="filter-keyword"
+            placeholder="按姓名或账号搜索"
+            clearable
+            @keyup.enter="onSearch"
+            @clear="onSearch"
+          />
+          <el-button type="primary" @click="onSearch">查询</el-button>
           <el-button text @click="resetFilters">重置</el-button>
         </div>
         <div class="toolbar-actions">
@@ -614,6 +614,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       v-model="createVisible"
       title="新增人员"
       width="min(600px, 92vw)"
+      align-center
       :close-on-click-modal="false"
     >
       <el-form :model="createForm" label-width="84px" class="form-grid">
@@ -661,6 +662,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       v-model="editVisible"
       title="编辑人员"
       width="min(620px, 92vw)"
+      align-center
       :close-on-click-modal="false"
     >
       <div class="edit-profile">
@@ -736,6 +738,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       v-model="roleVisible"
       :title="`角色授权 · ${roleForm.realName}`"
       width="min(520px, 92vw)"
+      align-center
       :close-on-click-modal="false"
     >
       <el-checkbox-group v-model="roleForm.roleIds" class="role-grid">
@@ -755,6 +758,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       v-model="pwdVisible"
       :title="`重置密码 · ${pwdForm.realName}`"
       width="min(440px, 92vw)"
+      align-center
       :close-on-click-modal="false"
     >
       <el-form :model="pwdForm" label-width="72px">

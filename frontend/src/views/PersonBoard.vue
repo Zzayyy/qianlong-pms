@@ -3,7 +3,6 @@ import { computed, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { CircleCheck, ShieldAlert, Timer, Users } from 'lucide-vue-next'
 import { personDepts, personMembers } from '@/api'
-import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
 defineOptions({ name: 'PersonBoardPage' })
@@ -59,7 +58,6 @@ interface KpiItem {
 
 const ALL_DEPT = '__all__'
 
-const store = useUserStore()
 const router = useRouter()
 const loading = ref(false)
 const flatDepts = ref<DeptRow[]>([])
@@ -177,13 +175,10 @@ const loadDepts = async () => {
   } catch {
     flatDepts.value = []
   }
-  const own = String(store.profile?.deptId || '')
-  if (flatDepts.value.some((item) => String(item.id) === own)) {
-    deptId.value = own
-  } else {
-    const roots = buildDeptTree(flatDepts.value)
-    deptId.value = roots[0]?.value || ALL_DEPT
-  }
+  // 可见多个部门（公司领导 / 系统管理员 / 部门负责人）时默认看「全部可见部门」，
+  // 避免一进看板只看到本部门直属的几个人；只可见一个部门时就用它。
+  deptId.value =
+    flatDepts.value.length === 1 ? String(flatDepts.value[0].id) : ALL_DEPT
 }
 
 async function load() {
