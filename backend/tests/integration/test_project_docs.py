@@ -48,7 +48,7 @@ def _context(user: SysUser, dept_id: int, permissions: set[str] | None = None) -
     )
 
 
-async def test_stage_documents_and_directors() -> None:
+async def test_stage_documents_and_directors(stage_doc_required: None) -> None:
     """阶段完成前必须有交付文档；总监可多人且被指派者自动入组。"""
     factory = get_session_factory()
     created: dict[type, list[int]] = {
@@ -115,14 +115,11 @@ async def test_stage_documents_and_directors() -> None:
             )
             assert await project_service.director_ids(session, project.id) == [director.id]
 
-            # 3. 阶段完成前必须有节点文档
+            # 3. 阶段完成前必须有节点文档（未开始的阶段可直接点完成，后端会先自动补成进行中）
             stage = await project_service.create_stage(
                 session, project.id, "需求", weight=0.3, seq=1
             )
             created[PrjStage].append(stage.id)
-            await project_service.change_stage_status(
-                session, project.id, stage.id, "IN_PROGRESS", pm.id
-            )
             with pytest.raises(BizRuleError):
                 await project_service.change_stage_status(
                     session, project.id, stage.id, "DONE", pm.id

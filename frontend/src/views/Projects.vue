@@ -228,7 +228,6 @@ const DEFAULT_STAGE_WEIGHT = Math.round((100 / DEFAULT_STAGES.length) * 100) / 1
 const createOptions = ref({
   approvalEnabled: false,
   retroDays: 7,
-  stageDocRequired: true,
   defaultDeptId: ''
 })
 const buildStageDrafts = (ownerId: string) =>
@@ -924,13 +923,6 @@ const directorPickerUsers = computed(() => {
 /** 是否为项目总监：会签权记在 `t_prj_director`，成员角色只是展示口径。 */
 const isProjectDirector = (row: any) => directorIds.value.includes(String(row.userId))
 
-
-
-const docCount = (stageId: string | number) =>
-  docs.value.filter(
-    (item) => item.bizType === 'STAGE' && String(item.bizId) === String(stageId)
-  ).length
-
 /* ------------------------------ 文档 ------------------------------ */
 const DOC_TYPE_LABEL: Record<string, string> = {
   PROJECT: '项目文档',
@@ -1310,8 +1302,12 @@ const promptUploadDoc = async (row: any) => {
 }
 
 const finishStage = async (row: any) => {
-  // 先校验交付文档，避免点了完成才被后端拒绝
-  if (createOptions.value.stageDocRequired && docCount(row.id) === 0) {
+  // 交付文档是否必填由后端参数 project.stage.docRequired 控制：
+  // 前端不再缓存开关预判（参数改过、文档被删都会失效），直接以接口结果为准
+  try {
+    await stageStatus(detail.value.id, row.id, 'DONE')
+  } catch (err) {
+    if (!errorText(err).includes('交付文档')) return
     if (!canUploadDoc.value) {
       ElMessage.warning(
         `阶段「${row.stageName}」需先上传交付文档才能完成，当前账号无文档上传权限，请联系项目经理或 PMO 上传`
@@ -1319,15 +1315,6 @@ const finishStage = async (row: any) => {
       return
     }
     await promptUploadDoc(row)
-    return
-  }
-  try {
-    await stageStatus(detail.value.id, row.id, 'DONE')
-  } catch (err) {
-    // 兜底：参数刚打开、或文档被删时后端仍会拦截，同样给出上传入口
-    if (errorText(err).includes('交付文档') && canUploadDoc.value) {
-      await promptUploadDoc(row)
-    }
     return
   }
   ElMessage.success('阶段已完成')
@@ -1505,8 +1492,6 @@ const loadBase = async () => {
     createOptions.value = {
       approvalEnabled: Boolean(options?.approvalEnabled),
       retroDays: Number(options?.retroDays || 7),
-      // 后端未下发该字段（旧版本）时按「必填」处理，避免静默跳过校验
-      stageDocRequired: options?.stageDocRequired !== false,
       defaultDeptId: String(options?.defaultDeptId || '')
     }
   } catch {

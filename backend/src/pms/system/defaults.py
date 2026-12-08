@@ -38,7 +38,8 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     "project.public.visible": "true",
     "project.code.prefix": "PRJ",
     # ---- 项目节点（阶段/里程碑）----
-    "project.stage.docRequired": "true",
+    # 交付文档默认不强制：阶段可直接标记完成；需要强管控的环境再打开该参数
+    "project.stage.docRequired": "false",
     # ---- 变更分级（06 §4.2）----
     "change.level.schedulePct": "10",
     "change.level.costPct": "10",
@@ -131,7 +132,7 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "project.dept.visible": "是否允许查看本部门其他成员参与的项目进展；false=仅参与项目可见",
     "project.public.visible": "公开项目是否全员可见；false=仅项目成员与授权角色可见",
     "project.code.prefix": "项目编号前缀，生成规则：前缀-年份-流水号（如 PRJ-2026-001）",
-    "project.stage.docRequired": "阶段标记完成前是否必须上传交付文档；false=仅提示不拦截",
+    "project.stage.docRequired": "阶段标记完成前是否必须上传交付文档；false=不校验，可直接完成",
     # 变更分级与审批时限
     "change.level.schedulePct": "工期影响超过该百分比（%）时升为 L3 重大变更",
     "change.level.costPct": "成本影响超过该百分比（%）时升为 L3 重大变更",

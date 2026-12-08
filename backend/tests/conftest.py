@@ -80,3 +80,24 @@ async def worklog_confirm_required() -> AsyncIterator[None]:
         async with factory() as session:
             await ConfigService(session).set_value("worklog.confirm.required", backup)
             await session.commit()
+
+
+@pytest_asyncio.fixture
+async def stage_doc_required() -> AsyncIterator[None]:
+    """临时开启「阶段完成前必须有交付文档」开关，用例结束后还原。
+
+    `project.stage.docRequired` 默认关闭（阶段可直接标记完成），
+    验证 R-PRJ-06 的用例必须显式开启，否则缺文档也能直接完成。
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        config = ConfigService(session)
+        backup = await config.get_str("project.stage.docRequired") or "false"
+        await config.set_value("project.stage.docRequired", "true")
+        await session.commit()
+    try:
+        yield
+    finally:
+        async with factory() as session:
+            await ConfigService(session).set_value("project.stage.docRequired", backup)
+            await session.commit()

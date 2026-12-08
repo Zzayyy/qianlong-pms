@@ -1659,21 +1659,12 @@ async def change_stage_status(
 ) -> PrjStage:
     """推进阶段状态；完成前按参数校验节点交付文档（R-PRJ-06）；`reason` 留空时自动生成。"""
     stage = await _get_stage(session, project_id, stage_id)
-    # 进度按计划时间走之后，到了计划开始日的阶段视为已开工：
-    # 直接点「完成」时先把库里的「未开始」推进到「进行中」，避免状态机拒绝。
+    # 人工点「完成」即视为已开工：未开始的阶段（含未排期、未到计划开始日）先补成
+    # 「进行中」再流转，避免状态机以「未开始不能直接完成」拒绝。
     if stage.status == TaskStatus.NOT_STARTED and target == TaskStatus.DONE:
-        project = await _get_project(session, project_id)
-        if (
-            plan_stage_status(
-                status=stage.status,
-                plan_start=stage.plan_start,
-                project_status=project.status,
-            )
-            == "IN_PROGRESS"
-        ):
-            stage.status = TaskStatus.IN_PROGRESS
-            if stage.actual_start is None:
-                stage.actual_start = date.today().isoformat()
+        stage.status = TaskStatus.IN_PROGRESS
+        if stage.actual_start is None:
+            stage.actual_start = date.today().isoformat()
     before_status = stage.status
     status = assert_task_transit(stage.status, target)
     if status is TaskStatus.DONE:
