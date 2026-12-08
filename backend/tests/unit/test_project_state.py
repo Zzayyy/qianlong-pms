@@ -36,6 +36,14 @@ def test_terminated_is_terminal() -> None:
     assert can_transit(ProjectStatus.TERMINATED, ProjectStatus.IN_PROGRESS) is False
 
 
+def test_completed_can_close_directly() -> None:
+    """验收不再必经：完成的项目可直接关闭归档，也可退回进行中。"""
+    assert can_transit(ProjectStatus.COMPLETED, ProjectStatus.CLOSED) is True
+    assert can_transit(ProjectStatus.COMPLETED, ProjectStatus.IN_PROGRESS) is True
+    # 历史「已验收」数据仍保留关闭出口
+    assert can_transit(ProjectStatus.ACCEPTED, ProjectStatus.CLOSED) is True
+
+
 def test_task_transitions() -> None:
     """任务状态流转与非法回退。"""
     assert assert_task_transit("NOT_STARTED", "IN_PROGRESS") is TaskStatus.IN_PROGRESS

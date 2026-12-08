@@ -1220,29 +1220,6 @@ const applySuggestedStart = () => {
   ElMessage.success(`已填入建议开始日 ${suggest}`)
 }
 
-/**
- * 详情页编辑统一收集「变更原因」：原因必填，写入项目变更记录便于追溯。
- * 返回空串表示用户取消，调用方直接 return。
- */
-const askChangeReason = async (title: string): Promise<string> => {
-  try {
-    const result = await ElMessageBox.prompt(
-      '原因会记入本项目的变更记录，便于后续追溯',
-      title,
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        inputType: 'textarea',
-        inputPlaceholder: '变更原因（必填）',
-        inputValidator: (value: string) => (value && value.trim() ? true : '请填写变更原因')
-      }
-    )
-    return String(result.value || '').trim()
-  } catch {
-    return ''
-  }
-}
-
 const saveStage = async () => {
   if (!stageForm.value.stageName.trim()) {
     ElMessage.warning('请填写阶段名称')
@@ -1838,11 +1815,10 @@ const basicForm = ref<{
 const notifySaving = ref(false)
 const toggleNotify = async (value: any) => {
   const enabled = Boolean(value)
-  const reason = await askChangeReason(enabled ? '开启自动通知' : '关闭自动通知')
-  if (!reason) return
   notifySaving.value = true
   try {
-    await updateProject(detail.value.id, { notifyEnabled: enabled, reason })
+    // 原因留空：后端按「自动通知：是 → 否」这类字段变化自动生成留痕原因
+    await updateProject(detail.value.id, { notifyEnabled: enabled })
     detail.value.notifyEnabled = enabled
     ElMessage.success(
       enabled ? '已开启本项目自动通知' : '已关闭本项目自动通知，之后不再发送该项目邮件'
@@ -1892,8 +1868,6 @@ const saveBasic = async () => {
     ElMessage.warning('计划开始日期不能晚于计划结束日期')
     return
   }
-  const reason = await askChangeReason('编辑项目基础信息')
-  if (!reason) return
   basicSaving.value = true
   try {
     await updateProject(detail.value.id, {
@@ -1906,8 +1880,7 @@ const saveBasic = async () => {
       planHours: Number(planHours || 0),
       // 显式传 null 表示清空计划日期，让项目回到「未排期」
       planStart: planStart || null,
-      planEnd: planEnd || null,
-      reason
+      planEnd: planEnd || null
     })
     ElMessage.success('项目信息已更新')
     basicVisible.value = false
@@ -2489,7 +2462,7 @@ const doReject = async () => {
   await backToList()
 }
 
-/** 状态流转的二次确认文案（重启/暂停/完成/验收/关闭都会改项目可见状态，确认一下更稳）。 */
+/** 状态流转的二次确认文案（启动/暂停/完成/关闭都会改项目可见状态，确认一下更稳）。 */
 const STATUS_ACTIONS: Record<string, { title: string; tip: string; confirm: string; type: 'warning' | 'info' | 'success' }> = {
   IN_PROGRESS: {
     title: '启动项目',
@@ -2505,15 +2478,9 @@ const STATUS_ACTIONS: Record<string, { title: string; tip: string; confirm: stri
   },
   COMPLETED: {
     title: '标记完成',
-    tip: '标记完成后进入验收环节，期间仍可退回进行中。确认项目交付已完成？',
+    tip: '标记完成后停止填报工时，之后可关闭项目归档，也可重新打开。确认项目交付已完成？',
     confirm: '标记完成',
     type: 'warning'
-  },
-  ACCEPTED: {
-    title: '验收通过',
-    tip: '验收通过后只能关闭项目或退回进行中，确认验收通过？',
-    confirm: '验收通过',
-    type: 'success'
   },
   CLOSED: {
     title: '关闭项目',
@@ -2544,9 +2511,8 @@ const doStatus = async (status: string) => {
       return
     }
   }
-  const reason = await askChangeReason(action ? action.title : '变更项目状态')
-  if (!reason) return
-  await changeProjectStatus(detail.value.id, status, reason)
+  // 原因留空：后端按「项目状态：进行中 → 已完成」自动生成留痕原因，不再强制手填
+  await changeProjectStatus(detail.value.id, status)
   ElMessage.success(`状态已变更为 ${statusMeta(status).label}`)
   await refreshDetail()
   await load()
@@ -3644,10 +3610,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               v-if="detail.status === 'COMPLETED' && canEdit"
               size="small"
               type="primary"
-              @click="doStatus('ACCEPTED')"
+              @click="doStatus('CLOSED')"
             >
-              验收项目
+              关闭项目
             </el-button>
+            <!-- 历史数据：已验收的项目只保留「关闭」出口 -->
             <el-button
               v-if="detail.status === 'ACCEPTED' && canEdit"
               size="small"

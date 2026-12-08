@@ -256,7 +256,7 @@ class ProjectBasicIn(BaseModel):
     """项目基础信息维护入参（立项后仍可调整的字段，只传需要改的项）。
 
     `planStart` / `planEnd` 传 `null` 表示清空计划日期（改回「未排期」）。
-    `reason` 为必填的变更原因（字段确有变化时校验），用于生成变更留痕。
+    `reason` 可留空：字段确有变化时按变化内容自动生成留痕原因。
     """
 
     projectName: str | None = Field(default=None, min_length=1, max_length=50)
@@ -699,10 +699,11 @@ async def change_status(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
 ) -> object:
-    """启动 / 挂起 / 完成 / 验收 / 关闭 / 终止（状态机拦截非法流转）。
+    """启动 / 挂起 / 完成 / 关闭 / 终止（状态机拦截非法流转）。
 
-    `reason` 必填：状态变化会写一条变更留痕，终止时还额外写入
-    `t_prj_project.terminate_reason`，用于追溯「为什么废弃这个项目」。
+    「验收」已合并进完成流程：交付完成可直接关闭归档；ACCEPTED 仅为历史状态。
+    `reason` 可留空：留空时按「项目状态：进行中 → 已完成」自动生成留痕原因；
+    终止仍建议填写，会额外写入 `t_prj_project.terminate_reason` 供追溯。
     """
     project = await service.change_status(
         session, project_id, body.target, context.user_id, reason=body.reason

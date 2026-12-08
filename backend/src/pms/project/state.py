@@ -83,7 +83,9 @@ PROJECT_TRANSITIONS: dict[ProjectStatus, tuple[ProjectStatus, ...]] = {
         ProjectStatus.TERMINATED,
     ),
     ProjectStatus.SUSPENDED: (ProjectStatus.IN_PROGRESS, ProjectStatus.TERMINATED),
-    ProjectStatus.COMPLETED: (ProjectStatus.ACCEPTED, ProjectStatus.IN_PROGRESS),
+    # 「验收」不再是必经步骤：交付完成即可直接关闭归档，也可退回进行中。
+    # ACCEPTED 只保留给历史数据，出口仅剩关闭。
+    ProjectStatus.COMPLETED: (ProjectStatus.CLOSED, ProjectStatus.IN_PROGRESS),
     ProjectStatus.ACCEPTED: (ProjectStatus.CLOSED,),
     ProjectStatus.TERMINATED: (),
     ProjectStatus.CLOSED: (),

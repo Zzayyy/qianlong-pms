@@ -494,7 +494,7 @@ async def update_project_basic(
     改回「未排期」。部门传 0 视为「未选择」，回落到总公司；合同金额变化时草稿态同步
     重算审批层级。
 
-    字段确有变化时写一条「编辑项目基础信息」变更留痕，`reason` 必填。
+    字段确有变化时写一条「编辑项目基础信息」变更留痕，`reason` 留空时按字段变化自动生成。
     """
     project = await _get_project(session, project_id)
     before_name = project.project_name
@@ -891,9 +891,9 @@ async def reject_project(
 async def change_status(
     session: AsyncSession, project_id: int, target: str, operator_id: int, reason: str = ""
 ) -> PrjProject:
-    """通用状态流转（启动 / 挂起 / 完成 / 验收 / 关闭 / 终止）。
+    """通用状态流转（启动 / 挂起 / 完成 / 关闭 / 终止；验收为历史状态，仅保留关闭出口）。
 
-    状态确有变化时写一条「变更项目状态」留痕，`reason` 必填。
+    状态确有变化时写一条「变更项目状态」留痕，`reason` 留空时按状态变化自动生成。
     """
     project = await _get_project(session, project_id)
     before_status = project.status
