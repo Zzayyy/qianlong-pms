@@ -357,7 +357,12 @@ onMounted(async () => {
         </span>
       </div>
 
-      <el-collapse v-if="departments.length" v-model="openDepts" class="dept-collapse">
+      <el-collapse
+        v-if="departments.length"
+        v-model="openDepts"
+        expand-icon-position="left"
+        class="dept-collapse"
+      >
         <el-collapse-item
           v-for="dept in departments"
           :key="dept.deptId"
@@ -607,10 +612,26 @@ onMounted(async () => {
 .dept-collapse :deep(.el-collapse-item__header) {
   height: auto;
   min-height: 44px;
-  padding: 10px 2px;
+  padding: 10px 8px;
   border-bottom: 1px solid var(--pms-line-soft);
   background: transparent;
   line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+/* 行悬停：整行给一点底色，明确「这里可以点」 */
+.dept-collapse :deep(.el-collapse-item__header:hover) {
+  background: var(--pms-bg-soft);
+}
+
+/* 展开箭头用 expand-icon-position="left" 挪到部门名左侧，这里只调颜色 */
+.dept-collapse :deep(.el-collapse-item__arrow) {
+  color: var(--pms-text-3);
+}
+
+.dept-collapse :deep(.el-collapse-item__header:hover .el-collapse-item__arrow) {
+  color: var(--pms-primary);
 }
 
 .dept-collapse :deep(.el-collapse-item__wrap) {
