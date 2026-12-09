@@ -331,7 +331,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   <div class="pms-page">
     <el-tabs v-model="tab" @tab-change="onTabChange">
       <el-tab-pane label="操作审计" name="operate">
-        <div class="pms-card">
+        <div class="pms-card list-card">
+          <div class="table-head">
+            <span>共 {{ operateTotal }} 条记录</span>
+            <div class="table-actions">
+              <el-button size="small" @click="refresh">刷新</el-button>
+              <el-button
+                v-if="canArchive"
+                size="small"
+                title="按保留期把过期日志搬入月份归档表（t_sys_*_YYYYMM）"
+                @click="openArchive"
+              >
+                按月归档
+              </el-button>
+            </div>
+          </div>
           <div class="filter-grid">
             <el-select
               v-model="operateFilter.module"
@@ -390,23 +404,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-button @click="resetOperate">重置</el-button>
             </div>
           </div>
-        </div>
-
-        <div class="pms-card">
-          <div class="table-head">
-            <span>共 {{ operateTotal }} 条记录</span>
-            <div class="table-actions">
-              <el-button size="small" @click="refresh">刷新</el-button>
-              <el-button
-                v-if="canArchive"
-                size="small"
-                title="按保留期把过期日志搬入月份归档表（t_sys_*_YYYYMM）"
-                @click="openArchive"
-              >
-                按月归档
-              </el-button>
-            </div>
-          </div>
           <el-table v-loading="operateLoading" :data="operateRows" size="small">
             <el-table-column label="时间" width="170">
               <template #default="{ row }">{{ timeText(row.createTime) }}</template>
@@ -462,7 +459,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </el-tab-pane>
 
       <el-tab-pane label="登录日志" name="login">
-        <div class="pms-card">
+        <div class="pms-card list-card">
+          <div class="table-head">
+            <span>共 {{ loginTotal }} 条记录</span>
+            <div class="table-actions">
+              <el-button size="small" @click="refresh">刷新</el-button>
+            </div>
+          </div>
           <div class="filter-grid">
             <el-input
               v-model="loginFilter.username"
@@ -496,15 +499,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 查询
               </el-button>
               <el-button @click="resetLogin">重置</el-button>
-            </div>
-          </div>
-        </div>
-
-        <div class="pms-card">
-          <div class="table-head">
-            <span>共 {{ loginTotal }} 条记录</span>
-            <div class="table-actions">
-              <el-button size="small" @click="refresh">刷新</el-button>
             </div>
           </div>
           <el-table v-loading="loginLoading" :data="loginRows" size="small">
@@ -671,6 +665,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  margin-bottom: 14px;
 }
 
 /* Element Plus 组件根节点不带 scoped 属性，尺寸规则需用 :deep 命中 */

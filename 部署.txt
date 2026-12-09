@@ -1,0 +1,30 @@
+启动 / 停止 / 状态
+bash /home/pms/pms-app/start.sh     # 启动（已就绪会打印访问地址和 PID）
+bash /home/pms/pms-app/stop.sh      # 停止
+bash /home/pms/pms-app/status.sh    # 查看进程 + 健康检查
+tail -f /home/pms/pms-app/logs/app.log   # 看日志
+
+
+
+代码更新后重新部署
+在本地项目根目录依次执行：
+cd /d/Code/Project/ql-pms
+npm --prefix frontend run build        # 只改了后端可跳过
+tar --exclude=.git --exclude=node_modules --exclude=.venv --exclude=__pycache__ \
+    --exclude=.pytest_cache --exclude=.mypy_cache --exclude=.ruff_cache \
+    -czf /tmp/pms.tgz .
+scp /tmp/pms.tgz pms@192.168.1.133:/tmp/pms.tgz
+ssh pms@192.168.1.133 "bash /home/pms/pms-app/stop.sh && tar -xzf /tmp/pms.tgz -C /home/pms/pms-app && rm -f /tmp/pms.tgz && bash /home/pms/pms-app/start.sh"
+
+依赖或数据库结构有变时，额外补两步（都要先停服务）：
+ssh pms@192.168.1.133 "cd /home/pms/pms-app/backend && .venv/bin/python -m pip install -r requirements.txt"
+ssh pms@192.168.1.133 "cd /home/pms/pms-app/backend && .venv/bin/python -m alembic upgrade head"
+
+
+
+
+
+
+
+
+重启服务器后不会自动起来，需要手动执行一次 start.sh

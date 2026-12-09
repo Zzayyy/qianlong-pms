@@ -804,15 +804,7 @@ watch(
       </div>
 
       <div class="filter-row">
-        <el-input
-          v-model="filters.keyword"
-          class="f-keyword"
-          :size="embedded ? 'small' : 'default'"
-          placeholder="变更号 / 标题"
-          clearable
-          @keyup.enter="search"
-          @clear="search"
-        />
+        <!-- 项目筛选最常用，放首位；关键字搜索放第三，减少误触搜索框 -->
         <el-select
           v-if="!embedded"
           v-model="filters.projectId"
@@ -837,6 +829,15 @@ watch(
         >
           <el-option v-for="(label, value) in typeLabels" :key="value" :label="label" :value="value" />
         </el-select>
+        <el-input
+          v-model="filters.keyword"
+          class="f-keyword"
+          :size="embedded ? 'small' : 'default'"
+          placeholder="变更号 / 标题"
+          clearable
+          @keyup.enter="search"
+          @clear="search"
+        />
         <el-select
           v-if="approvalEnabled && activeOrigin !== 'INLINE'"
           v-model="filters.level"
