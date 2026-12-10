@@ -324,26 +324,26 @@ onUnmounted(() => {
 
 <template>
   <div v-loading="loading" class="pms-page">
-    <div class="pms-card head-card">
-      <div class="head-main">
-        <h2>{{ pageTitle }}</h2>
-        <p>{{ pageDesc }}</p>
-      </div>
-      <div class="head-actions">
-        <el-button
-          circle
-          :icon="RefreshCw"
-          :loading="loading"
-          title="刷新列表"
-          @click="load"
-        />
-        <el-button type="primary" :icon="Plus" @click="openCreate">
-          提交{{ isProd ? '生产问题' : 'Bug' }}
-        </el-button>
-      </div>
-    </div>
-
     <div class="pms-card">
+      <div class="head-card">
+        <div class="head-main">
+          <h2>{{ pageTitle }}</h2>
+          <p>{{ pageDesc }}</p>
+        </div>
+        <div class="head-actions">
+          <el-button
+            circle
+            :icon="RefreshCw"
+            :loading="loading"
+            title="刷新列表"
+            @click="load"
+          />
+          <el-button type="primary" :icon="Plus" @click="openCreate">
+            提交{{ isProd ? '生产问题' : 'Bug' }}
+          </el-button>
+        </div>
+      </div>
+
       <div class="toolbar">
         <el-radio-group v-model="scope" class="scope-tabs" @change="onScopeChange">
           <el-radio-button value="MINE_OWNER">指派给我</el-radio-button>
@@ -351,14 +351,6 @@ onUnmounted(() => {
           <el-radio-button value="MINE_CLOSED">由我解决</el-radio-button>
           <el-radio-button value="ALL" class="scope-all">全部</el-radio-button>
         </el-radio-group>
-        <el-input
-          v-model="keyword"
-          class="filter-keyword"
-          placeholder="搜索编号 / 标题 / 描述"
-          clearable
-          @keyup.enter="onSearch"
-          @clear="onSearch"
-        />
         <el-select
           v-model="filterProject"
           class="filter-project"
@@ -419,8 +411,16 @@ onUnmounted(() => {
             :value="value"
           />
         </el-select>
+        <el-input
+          v-model="keyword"
+          class="filter-keyword"
+          placeholder="搜索编号 / 标题 / 描述"
+          clearable
+          @keyup.enter="onSearch"
+          @clear="onSearch"
+        />
         <el-button @click="onSearch">查询</el-button>
-        <el-button text @click="resetFilters">重置</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </div>
       <el-table :data="rows" row-key="id" size="small" :empty-text="`暂无${pageTitle}`">
         <template #empty>
@@ -586,6 +586,9 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed var(--pms-line-soft);
 }
 
 .head-main h2 {

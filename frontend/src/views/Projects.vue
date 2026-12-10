@@ -11,6 +11,7 @@ import {
   ClipboardCheck,
   CloudUpload,
   Plus,
+  RefreshCw,
   Timer,
   X,
   Zap
@@ -2665,7 +2666,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             状态：{{ statusMeta(statusFilter).label }}
           </el-tag>
           <span class="list-total">共 {{ total }} 个项目</span>
-          <el-button size="small" :loading="loading" @click="refreshAll">刷新</el-button>
+          <el-button
+            circle
+            size="small"
+            :icon="RefreshCw"
+            :loading="loading"
+            title="刷新"
+            @click="refreshAll"
+          />
           <el-button
             v-if="canCreateProject"
             type="primary"
@@ -3379,7 +3387,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 @keyup.enter="searchTeamLogs"
                 @clear="searchTeamLogs"
               />
-              <el-button size="small" :loading="weeklyLogsLoading" @click="loadTeamLogs">刷新</el-button>
+              <el-button
+                circle
+                size="small"
+                :icon="RefreshCw"
+                :loading="weeklyLogsLoading"
+                title="刷新"
+                @click="loadTeamLogs"
+              />
               <span class="pane-spacer"></span>
               <span class="block-tip">
                 实时数据 · {{ teamLogSummary?.memberCount ?? 0 }} 人参与 /
@@ -3871,9 +3886,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 @keyup.enter="searchProjectLogs"
                 @clear="searchProjectLogs"
               />
-              <el-button size="small" :loading="projectLogsLoading" @click="loadProjectLogs">
-                刷新
-              </el-button>
+              <el-button
+                circle
+                size="small"
+                :icon="RefreshCw"
+                :loading="projectLogsLoading"
+                title="刷新"
+                @click="loadProjectLogs"
+              />
               <span class="pane-spacer"></span>
               <span class="block-tip">
                 实时数据 · {{ projectLogsSummary?.memberCount ?? 0 }} 人参与 /
@@ -3946,9 +3966,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </div>
                 <span class="pane-spacer"></span>
                 <span v-if="!canManageRisk" class="alert-tip">仅项目经理 / PMO 可处理</span>
-                <el-button link type="primary" size="small" :loading="alertsLoading" @click="loadAlerts">
-                  刷新
-                </el-button>
+                <el-button
+                  circle
+                  size="small"
+                  :icon="RefreshCw"
+                  :loading="alertsLoading"
+                  title="刷新"
+                  @click="loadAlerts"
+                />
               </div>
               <div v-for="item in alertVisible" :key="item.key" class="alert-item">
                 <el-tag size="small" effect="plain" :type="alertLevel(item.level).type">
@@ -4259,7 +4284,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <el-option label="待确认" value="GENERATED" />
                 <el-option label="已确认" value="CONFIRMED" />
               </el-select>
-              <el-button size="small" :loading="weeklyLoading" @click="loadWeeklies">刷新</el-button>
+              <el-button
+                circle
+                size="small"
+                :icon="RefreshCw"
+                :loading="weeklyLoading"
+                title="刷新"
+                @click="loadWeeklies"
+              />
               <span class="block-tip">每周五 12:00 自动生成，生成后由项目经理核对确认</span>
               <span class="pane-spacer"></span>
               <span class="weekly-target" :class="{ 'is-warn': weeklyTargetReport }">

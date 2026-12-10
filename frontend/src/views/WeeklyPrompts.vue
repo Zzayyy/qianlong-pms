@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from 'lucide-vue-next'
 import {
   copyWeeklyPrompt,
   createWeeklyPrompt,
@@ -255,10 +256,7 @@ onMounted(async () => {
       <div class="card-head">
         <div class="head-main">
           <h2 class="head-title">周报提示词</h2>
-          <p class="head-desc">
-            个人周总结按填报人部门匹配，项目周报按项目归属部门匹配；逐级回退到上级部门、
-            全公司默认，最后使用系统内置提示词。同一范围同一部门只保留一套。
-          </p>
+          <p class="head-desc">部门模板优先，未配置时逐级回退到上级部门 / 全公司默认。</p>
         </div>
         <div class="head-actions">
           <el-radio-group v-model="scopeFilter">
@@ -267,7 +265,7 @@ onMounted(async () => {
               {{ item.label }}
             </el-radio-button>
           </el-radio-group>
-          <el-button type="primary" @click="openCreate">新建部门模板</el-button>
+          <el-button type="primary" :icon="Plus" @click="openCreate">新建部门模板</el-button>
         </div>
       </div>
 
@@ -280,7 +278,7 @@ onMounted(async () => {
       <el-table v-else :data="filtered" size="small">
         <el-table-column label="模板" min-width="300">
           <template #default="{ row }">
-            <div class="name-cell">
+            <div class="name-cell" :title="row.builtin ? '系统内置模板，可直接编辑或停用' : ''">
               <el-tag size="small" effect="plain" class="scope-tag">{{ row.scopeLabel }}</el-tag>
               <span class="name-text">{{ row.name }}</span>
               <el-tag v-if="row.builtin" size="small" effect="plain">内置</el-tag>
@@ -288,7 +286,7 @@ onMounted(async () => {
                 当前在用
               </el-tag>
             </div>
-            <div v-if="row.remark" class="name-remark">{{ row.remark }}</div>
+            <div v-if="row.remark && !row.builtin" class="name-remark">{{ row.remark }}</div>
           </template>
         </el-table-column>
         <el-table-column label="适用部门" width="160">

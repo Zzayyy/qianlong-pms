@@ -238,7 +238,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             />
           </el-select>
           <el-button @click="onSearch">查询</el-button>
-          <el-button text @click="resetFilters">重置</el-button>
+          <el-button @click="resetFilters">重置</el-button>
         </div>
         <div class="toolbar-actions">
           <el-button
@@ -253,9 +253,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </el-button>
         </div>
       </div>
-    </div>
 
-    <div class="pms-card">
       <el-table :data="rows" row-key="id" size="small" empty-text="暂无产品">
         <el-table-column label="产品" min-width="220">
           <template #default="{ row }">
@@ -426,6 +424,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  margin-bottom: 12px;
 }
 
 .toolbar-filters {

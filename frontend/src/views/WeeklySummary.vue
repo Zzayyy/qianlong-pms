@@ -254,21 +254,21 @@ onMounted(async () => {
 
 <template>
   <div class="pms-page weekly-summary-page">
-    <div class="pms-card head-card">
-      <div class="head-main">
-        <span class="head-icon"><ClipboardList :size="18" :stroke-width="1.8" /></span>
-        <div>
-          <h2>周报汇总</h2>
-          <p>按周查看各部门项目周报的生成与确认情况，已有周报和执行期项目都会列出</p>
+    <div class="pms-card">
+      <div class="head-card">
+        <div class="head-main">
+          <span class="head-icon"><ClipboardList :size="18" :stroke-width="1.8" /></span>
+          <div>
+            <h2>周报汇总</h2>
+            <p>按周查看各部门项目周报的生成与确认情况，已有周报和执行期项目都会列出</p>
+          </div>
+        </div>
+        <div class="head-tags">
+          <el-tag type="info" effect="plain" size="small">{{ scopeLabel }}</el-tag>
+          <el-tag type="primary" effect="plain" size="small">{{ weekLabel }}</el-tag>
         </div>
       </div>
-      <div class="head-tags">
-        <el-tag type="info" effect="plain" size="small">{{ scopeLabel }}</el-tag>
-        <el-tag type="primary" effect="plain" size="small">{{ weekLabel }}</el-tag>
-      </div>
-    </div>
 
-    <div class="pms-card filter-card">
       <div class="filter-row">
         <el-date-picker
           v-model="weekStart"
@@ -325,8 +325,8 @@ onMounted(async () => {
           <el-option label="未生成" value="MISSING" />
         </el-select>
         <span class="filter-spacer"></span>
-        <el-button link type="primary" @click="resetFilters">重置</el-button>
-        <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
+        <el-button @click="resetFilters">重置</el-button>
+        <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="load" />
       </div>
     </div>
 
@@ -440,6 +440,8 @@ onMounted(async () => {
   gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed var(--pms-line-soft);
 }
 
 .head-main {
@@ -477,11 +479,6 @@ onMounted(async () => {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.filter-card {
-  padding: 14px 18px;
-  margin-bottom: 12px;
 }
 
 .filter-row {
@@ -762,7 +759,6 @@ onMounted(async () => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .filter-card,
   .list-card {
     padding: 14px;
   }

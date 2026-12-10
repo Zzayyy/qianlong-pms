@@ -606,7 +606,7 @@ async def _issue_activities(
         IssLog.deleted == 0,
         IssIssue.deleted == 0,
         or_(
-            IssLog.action.in_(["CREATE", "STATUS", "DELETE"]),
+            IssLog.action.in_(["CREATE", "STATUS", "DELETE", "REJECT"]),
             and_(IssLog.action == "UPDATE", IssLog.field == "ownerId"),
         ),
     ]
@@ -677,9 +677,9 @@ async def _issue_activities(
         if action == "STATUS":
             if new_value == IssueStatus.CLOSED:
                 return "解决了", "success"
-            if new_value == IssueStatus.IN_PROGRESS:
-                return "开始处理", "warning"
             return "重新打开了", "danger"
+        if action == "REJECT":
+            return "驳回了", "danger"
         if action == "UPDATE" and field == "ownerId":
             return "指派了", "purple"
         return "更新了", "info"

@@ -89,7 +89,7 @@ const goBack = () => {
           <el-option :value="90" label="近 90 天" />
           <el-option :value="180" label="近 180 天" />
         </el-select>
-        <el-button type="primary" plain :icon="RefreshCw" @click="refresh">刷新</el-button>
+        <el-button circle :icon="RefreshCw" title="刷新" @click="refresh" />
       </div>
     </div>
 

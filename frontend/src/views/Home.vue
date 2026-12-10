@@ -631,7 +631,7 @@ const go = (target: string) => {
           >
             写今日日志
           </el-button>
-          <el-button :icon="RefreshCw" :loading="loading" @click="refresh">刷新</el-button>
+          <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="refresh" />
         </div>
       </div>
       <div v-if="permittedActions.length" class="hero-actions">

@@ -417,34 +417,34 @@ onMounted(async () => {
 
 <template>
   <div class="pms-page weekly-page">
-    <div class="pms-card head-card">
-      <div class="head-main">
-        <span class="head-icon"><Sparkles :size="18" /></span>
-        <div>
-          <h2>周报总结</h2>
-          <p>按周汇总工作日志，AI 生成后由项目经理确认，确认前可自由编辑</p>
+    <div class="pms-card">
+      <div class="head-card">
+        <div class="head-main">
+          <span class="head-icon"><Sparkles :size="18" /></span>
+          <div>
+            <h2>周报总结</h2>
+            <p>按周汇总工作日志，AI 生成后由项目经理确认，确认前可自由编辑</p>
+          </div>
+        </div>
+        <div class="head-tags">
+          <el-tag :type="options.aiConfigured ? 'success' : 'warning'" effect="plain" size="small">
+            {{ options.aiConfigured ? 'AI 已就绪' : 'AI 未配置（降级为数据模板）' }}
+          </el-tag>
+          <el-tag type="info" effect="plain" size="small">
+            {{ options.autoEnabled ? '每周五 12:00 自动生成项目周报' : '自动生成已关闭' }}
+          </el-tag>
+          <el-button
+            v-if="store.has('weekly:prompt:manage')"
+            link
+            type="primary"
+            size="small"
+            @click="router.push('/weekly-prompts')"
+          >
+            提示词配置
+          </el-button>
         </div>
       </div>
-      <div class="head-tags">
-        <el-tag :type="options.aiConfigured ? 'success' : 'warning'" effect="plain" size="small">
-          {{ options.aiConfigured ? 'AI 已就绪' : 'AI 未配置（降级为数据模板）' }}
-        </el-tag>
-        <el-tag type="info" effect="plain" size="small">
-          {{ options.autoEnabled ? '每周五 12:00 自动生成项目周报' : '自动生成已关闭' }}
-        </el-tag>
-        <el-button
-          v-if="store.has('weekly:prompt:manage')"
-          link
-          type="primary"
-          size="small"
-          @click="router.push('/weekly-prompts')"
-        >
-          提示词配置
-        </el-button>
-      </div>
-    </div>
 
-    <div class="pms-card">
       <el-tabs v-model="tab" @tab-change="switchTab">
         <el-tab-pane v-if="canViewProjectWeekly" label="项目周报" name="project">
           <div class="toolbar">
@@ -804,6 +804,8 @@ onMounted(async () => {
   gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed var(--pms-line-soft);
 }
 
 .head-main {

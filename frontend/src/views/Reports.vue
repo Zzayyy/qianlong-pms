@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Gauge,
   NotebookPen,
+  RefreshCw,
   ShieldAlert,
   Timer,
   TriangleAlert
@@ -570,7 +571,7 @@ onMounted(async () => {
         </div>
         <div class="ops-actions">
           <el-checkbox v-model="includeSub" size="small" @change="loadBoard">含下级部门</el-checkbox>
-          <el-button :loading="loading" @click="loadBoard">刷新</el-button>
+          <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="loadBoard" />
         </div>
       </div>
     </div>

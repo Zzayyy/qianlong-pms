@@ -124,18 +124,18 @@ onMounted(load)
 
 <template>
   <div class="pms-page my-mail-page">
-    <section class="pms-card mail-head">
-      <div class="head-main">
-        <span class="head-icon"><Mail :size="18" :stroke-width="1.9" /></span>
-        <div>
-          <h2>我的邮件</h2>
-          <p>系统发送给你的通知邮件，按发送时间倒序展示，仅本人可见</p>
-        </div>
-      </div>
-      <span v-if="email" class="mail-account">{{ email }}</span>
-    </section>
-
     <section class="pms-card">
+      <div class="mail-head">
+        <div class="head-main">
+          <span class="head-icon"><Mail :size="18" :stroke-width="1.9" /></span>
+          <div>
+            <h2>我的邮件</h2>
+            <p>系统发送给你的通知邮件，按发送时间倒序展示，仅本人可见</p>
+          </div>
+        </div>
+        <span v-if="email" class="mail-account">{{ email }}</span>
+      </div>
+
       <div class="mail-toolbar">
         <el-input
           v-model="keyword"
@@ -150,7 +150,7 @@ onMounted(load)
           </template>
         </el-input>
         <el-button type="primary" :icon="Search" @click="search">查询</el-button>
-        <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
+        <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="load" />
         <span class="mail-total">共 {{ total }} 封</span>
       </div>
 
@@ -238,6 +238,9 @@ onMounted(load)
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed var(--pms-line-soft);
 }
 
 .head-main {

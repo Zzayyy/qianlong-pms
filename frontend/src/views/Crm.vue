@@ -8,6 +8,7 @@ import {
   CircleDollarSign,
   Handshake,
   Plus,
+  RefreshCw,
   Search,
   TrendingUp
 } from 'lucide-vue-next'
@@ -1300,12 +1301,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="list-side">
           <span class="list-total">共 {{ currentTotal }} 条</span>
           <el-button
+            circle
             size="small"
+            :icon="RefreshCw"
             :loading="customerLoading || oppLoading || reqLoading || summaryLoading"
+            title="刷新"
             @click="refreshAll"
-          >
-            刷新
-          </el-button>
+          />
           <el-button
             v-if="tab === 'requirements' && canReq"
             type="primary"

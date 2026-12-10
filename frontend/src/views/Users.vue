@@ -424,7 +424,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             @clear="onSearch"
           />
           <el-button type="primary" @click="onSearch">查询</el-button>
-          <el-button text @click="resetFilters">重置</el-button>
+          <el-button @click="resetFilters">重置</el-button>
         </div>
         <div class="toolbar-actions">
           <el-button
@@ -438,9 +438,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </el-button>
         </div>
       </div>
-    </div>
 
-    <div class="pms-card">
       <div v-if="selection.length" class="batch-bar">
         <span class="batch-count">已选 {{ selection.length }} 人</span>
         <el-button size="small" :disabled="!canManage" @click="batchStatus('ENABLED')">批量启用</el-button>
@@ -863,6 +861,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  margin-bottom: 12px;
 }
 
 .toolbar-filters {

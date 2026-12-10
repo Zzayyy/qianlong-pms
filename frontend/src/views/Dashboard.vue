@@ -616,7 +616,7 @@ const openProject = (id: number) => {
             {{ opt.label }}
           </button>
         </div>
-        <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
+        <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="load" />
       </div>
     </section>
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { RefreshCw } from 'lucide-vue-next'
 import {
   archiveAudit,
   auditArchivePolicy,
@@ -335,7 +336,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <div class="table-head">
             <span>共 {{ operateTotal }} 条记录</span>
             <div class="table-actions">
-              <el-button size="small" @click="refresh">刷新</el-button>
+              <el-button circle size="small" :icon="RefreshCw" title="刷新" @click="refresh" />
               <el-button
                 v-if="canArchive"
                 size="small"
@@ -463,7 +464,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <div class="table-head">
             <span>共 {{ loginTotal }} 条记录</span>
             <div class="table-actions">
-              <el-button size="small" @click="refresh">刷新</el-button>
+              <el-button circle size="small" :icon="RefreshCw" title="刷新" @click="refresh" />
             </div>
           </div>
           <div class="filter-grid">

@@ -187,41 +187,42 @@ onMounted(load)
 
 <template>
   <div class="pms-page" v-loading="loading">
-    <div class="pms-card config-head">
-      <div class="head-filters">
-        <el-input
-          v-model="keyword"
-          class="config-search"
-          placeholder="搜索参数名、分组或含义，如 工时、health."
-          clearable
-        />
-        <span class="config-stats">
-          共 {{ total }} 项
-          <template v-if="keywordActive"> · 匹配 {{ filteredRows.length }} 项</template>
-          <template v-if="dirtyCount">
-            · <b class="dirty-count">{{ dirtyCount }} 项未保存</b>
-          </template>
-        </span>
+    <div class="pms-card">
+      <div class="config-head">
+        <div class="head-filters">
+          <el-input
+            v-model="keyword"
+            class="config-search"
+            placeholder="搜索参数名、分组或含义，如 工时、health."
+            clearable
+          />
+          <span class="config-stats">
+            共 {{ total }} 项
+            <template v-if="keywordActive"> · 匹配 {{ filteredRows.length }} 项</template>
+            <template v-if="dirtyCount">
+              · <b class="dirty-count">{{ dirtyCount }} 项未保存</b>
+            </template>
+          </span>
+        </div>
+        <div class="head-actions">
+          <el-button link type="danger" :disabled="!canManage" @click="restoreAll">
+            恢复默认
+          </el-button>
+          <el-button :disabled="!dirtyCount" @click="undo">撤销修改</el-button>
+          <el-button
+            type="primary"
+            :disabled="!canManage || !dirtyCount"
+            :loading="saving"
+            @click="save"
+          >
+            保存修改
+          </el-button>
+        </div>
       </div>
-      <div class="head-actions">
-        <el-button link type="danger" :disabled="!canManage" @click="restoreAll">
-          恢复默认
-        </el-button>
-        <el-button :disabled="!dirtyCount" @click="undo">撤销修改</el-button>
-        <el-button
-          type="primary"
-          :disabled="!canManage || !dirtyCount"
-          :loading="saving"
-          @click="save"
-        >
-          保存修改
-        </el-button>
-      </div>
-    </div>
 
-    <el-empty v-if="!groups.length" description="没有匹配的参数" />
+      <el-empty v-if="!groups.length" description="没有匹配的参数" />
 
-    <div v-else class="config-layout" :class="{ 'is-search': keywordActive }">
+      <div v-else class="config-layout" :class="{ 'is-search': keywordActive }">
       <!-- 平时只显示选中的分组；搜索时隐藏导航，直接列出全部命中分组 -->
       <aside v-if="!keywordActive" class="config-nav">
         <button
@@ -239,7 +240,7 @@ onMounted(load)
       </aside>
 
       <div class="config-content">
-        <div v-for="group in visibleGroups" :key="group.name" class="pms-card config-group">
+        <div v-for="group in visibleGroups" :key="group.name" class="config-group">
           <div class="group-head">
             <h3>{{ group.name }}</h3>
             <span class="group-count">{{ group.items.length }} 项</span>
@@ -314,6 +315,7 @@ onMounted(load)
         </div>
       </div>
     </div>
+    </div>
   </div>
 </template>
 
@@ -323,6 +325,9 @@ onMounted(load)
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed var(--pms-line-soft);
 }
 
 .head-filters {
@@ -428,8 +433,21 @@ onMounted(load)
 
 .config-content {
   display: grid;
-  gap: 14px;
+  gap: 0;
   min-width: 0;
+}
+
+/* 分组不再各占一张卡片：同一张卡内用细分隔线区隔 */
+.config-group {
+  padding: 14px 0;
+}
+
+.config-group:first-child {
+  padding-top: 0;
+}
+
+.config-group + .config-group {
+  border-top: 1px dashed var(--pms-line-soft);
 }
 
 /* ---------------- 分组 ---------------- */

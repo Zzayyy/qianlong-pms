@@ -240,9 +240,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           新增顶级部门
         </el-button>
       </div>
-    </div>
 
-    <div class="pms-card">
       <el-table
         :key="keyword"
         :data="visibleTree"
@@ -380,6 +378,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  margin-bottom: 12px;
 }
 
 .dept-filters {
