@@ -173,6 +173,17 @@ async def _customer_label(session: AsyncSession, customer_id: int | None) -> str
     return row.customer_name or str(customer_id)
 
 
+async def _ensure_customer(session: AsyncSession, customer_id: int) -> None:
+    """手动指定客户时校验存在，避免把已删除 / 错误的雪花 ID 写进项目。"""
+    if not customer_id:
+        return
+    from pms.crm.models import CrmCustomer
+
+    row = await session.get(CrmCustomer, int(customer_id))
+    if row is None or row.deleted:
+        raise BizRuleError("关联客户不存在，请重新选择")
+
+
 async def _user_label(session: AsyncSession, user_id: int) -> str:
     """人员姓名（留痕里不展示雪花 ID）。"""
     if not user_id:
@@ -347,6 +358,23 @@ async def replace_requirements(
         value = int(item or 0)
         if value > 0 and value not in ids:
             ids.append(value)
+    if ids:
+        from pms.crm.models import CrmRequirement
+
+        existing = set(
+            (
+                await session.execute(
+                    select(CrmRequirement.id).where(
+                        CrmRequirement.id.in_(ids), CrmRequirement.deleted == 0
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        missing = [item for item in ids if item not in existing]
+        if missing:
+            raise BizRuleError("关联的原始需求不存在，请重新选择")
     await session.execute(delete(PrjRequirement).where(PrjRequirement.project_id == project_id))
     for requirement_id in ids:
         session.add(PrjRequirement(project_id=project_id, requirement_id=requirement_id))
@@ -360,6 +388,71 @@ async def requirement_ids_of(session: AsyncSession, project_id: int) -> list[int
         select(PrjRequirement.requirement_id).where(PrjRequirement.project_id == project_id)
     )
     return [int(value) for value in rows.scalars().all()]
+
+
+async def requirement_briefs(
+    session: AsyncSession, requirement_ids: list[int] | None
+) -> list[dict[str, object]]:
+    """需求简要信息（编号 / 名称 / 客户），按传入 id 顺序返回，供详情与变更留痕使用。"""
+    ids = [int(item) for item in requirement_ids or [] if int(item or 0) > 0]
+    if not ids:
+        return []
+    from pms.crm.models import CrmCustomer, CrmRequirement
+
+    rows = await session.execute(
+        select(
+            CrmRequirement.id,
+            CrmRequirement.req_code,
+            CrmRequirement.req_name,
+            CrmRequirement.customer_id,
+            CrmCustomer.customer_name,
+        )
+        .outerjoin(CrmCustomer, CrmCustomer.id == CrmRequirement.customer_id)
+        .where(CrmRequirement.id.in_(ids), CrmRequirement.deleted == 0)
+    )
+    briefs = {
+        int(requirement_id): {
+            "id": int(requirement_id),
+            "reqCode": str(code or ""),
+            "reqName": str(name or ""),
+            "customerId": int(customer_id or 0),
+            "customerName": str(customer_name or ""),
+        }
+        for requirement_id, code, name, customer_id, customer_name in rows.all()
+    }
+    return [briefs[item] for item in ids if item in briefs]
+
+
+def requirement_text(briefs: list[dict[str, object]]) -> str:
+    """需求列表转变更留痕文案（编号优先，缺编号用名称）。"""
+    if not briefs:
+        return "—"
+    return "、".join(
+        str(item.get("reqCode") or item.get("reqName") or item.get("id")) for item in briefs
+    )
+
+
+async def requirement_customer_id(
+    session: AsyncSession, requirement_ids: list[int] | None
+) -> int:
+    """关联需求的客户：同一客户返回该客户 id，跨客户报错，无客户信息返回 0。
+
+    原始需求本身带客户，立项时客户以需求为准，避免前端再选一次导致两处不一致。
+    """
+    ids = sorted({int(item) for item in requirement_ids or [] if int(item or 0) > 0})
+    if not ids:
+        return 0
+    from pms.crm.models import CrmRequirement
+
+    rows = await session.execute(
+        select(CrmRequirement.customer_id).where(
+            CrmRequirement.id.in_(ids), CrmRequirement.deleted == 0
+        )
+    )
+    customers = {int(value) for value in rows.scalars().all() if value}
+    if len(customers) > 1:
+        raise BizRuleError("关联的原始需求不属于同一客户，请拆分项目或先统一客户")
+    return customers.pop() if customers else 0
 
 
 async def create_project(
@@ -399,9 +492,16 @@ async def create_project(
     `auto_approve=True` 时跳过审批直接置为 APPROVED 并冻结立项基线；
     `start_now=True` 时在立项通过后继续流转到 IN_PROGRESS（审批模式下忽略）。
     部门传 0 时回落到「总公司」。
-    `requirement_ids` 为立项时关联的原始需求（可选、可多条）。
+    `requirement_ids` 为立项时关联的原始需求（可选、可多条）；需求带客户时，
+    项目客户以需求为准自动带入，所选需求跨客户时直接报错。
     `plan_hours` 为立项时填的项目级预计工时（小时），可后补。
     """
+    if requirement_ids:
+        requirement_customer = await requirement_customer_id(session, requirement_ids)
+        if requirement_customer:
+            customer_id = requirement_customer
+    if customer_id:
+        await _ensure_customer(session, int(customer_id))
     project = PrjProject(
         project_code=await next_project_code(session),
         project_name=project_name,
@@ -477,6 +577,7 @@ async def update_project_basic(
     project_name: str | None = None,
     summary: str | None = None,
     customer_id: int | None = None,
+    requirement_ids: list[int] | None = None,
     dept_id: int | None = None,
     contract_amount: float | None = None,
     plan_hours: float | None = None,
@@ -486,13 +587,14 @@ async def update_project_basic(
     operator_id: int = 0,
     reason: str = "",
 ) -> PrjProject:
-    """编辑立项后仍可维护的基础信息（名称 / 说明 / 客户 / 部门 / 金额 / 工时 / 周期 / 自动通知）。
+    """编辑立项后仍可维护的基础信息（名称 / 说明 / 客户 / 需求 / 部门 / 金额 / 工时等）。
 
     约定：`project_name` / `summary` / `customer_id` / `dept_id` / `contract_amount` /
     `plan_hours` / `notify_enabled` 传 None 表示不修改（`customer_id` 传 0 表示解除关联）；
-    `plan_start` / `plan_end` 用 `UNSET` 表示不修改、传 None 表示清空，便于前端把日期
-    改回「未排期」。部门传 0 视为「未选择」，回落到总公司；合同金额变化时草稿态同步
-    重算审批层级。
+    `requirement_ids` 传 None 表示不修改、传空列表表示清空关联；需求带客户时项目客户
+    以需求为准自动带入，所选需求跨客户时报错。`plan_start` / `plan_end` 用 `UNSET`
+    表示不修改、传 None 表示清空，便于前端把日期改回「未排期」。部门传 0 视为「未选择」，
+    回落到总公司；合同金额变化时草稿态同步重算审批层级。
 
     字段确有变化时写一条「编辑项目基础信息」变更留痕，`reason` 留空时按字段变化自动生成。
     """
@@ -500,6 +602,9 @@ async def update_project_basic(
     before_name = project.project_name
     before_summary = project.summary or ""
     before_customer = await _customer_label(session, project.customer_id)
+    before_requirements = await requirement_briefs(
+        session, await requirement_ids_of(session, project_id)
+    )
     before_dept = await _dept_label(session, project.dept_id)
     before_amount = _money_text(project.contract_amount)
     before_hours = _hours_text(project.plan_hours)
@@ -519,7 +624,18 @@ async def update_project_basic(
         project.project_name = name
     if summary is not None:
         project.summary = summary.strip()
-    if customer_id is not None:
+    if requirement_ids is not None:
+        requirement_customer = await requirement_customer_id(session, requirement_ids)
+        await replace_requirements(session, project_id, requirement_ids)
+        if requirement_customer:
+            project.customer_id = requirement_customer
+        elif customer_id is not None:
+            if customer_id:
+                await _ensure_customer(session, customer_id)
+            project.customer_id = customer_id or None
+    elif customer_id is not None:
+        if customer_id:
+            await _ensure_customer(session, customer_id)
         project.customer_id = customer_id or None
     if dept_id is not None:
         project.dept_id = dept_id or await default_dept_id(session)
@@ -537,6 +653,9 @@ async def update_project_basic(
         project.notify_enabled = 1 if notify_enabled else 0
     project.update_by = operator_id or project.create_by
     await session.flush()
+    after_requirements = await requirement_briefs(
+        session, await requirement_ids_of(session, project_id)
+    )
     await _log_inline(
         session,
         project_id=project_id,
@@ -546,6 +665,11 @@ async def update_project_basic(
         pairs=[
             ("项目名称", before_name, project.project_name),
             ("简要说明", before_summary, project.summary or ""),
+            (
+                "关联需求",
+                requirement_text(before_requirements),
+                requirement_text(after_requirements),
+            ),
             ("关联客户", before_customer, await _customer_label(session, project.customer_id)),
             ("所属部门", before_dept, await _dept_label(session, project.dept_id)),
             ("合同金额", before_amount, _money_text(project.contract_amount)),

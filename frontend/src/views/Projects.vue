@@ -283,43 +283,83 @@ const loadCustomers = async () => {
   }
 }
 
-/** 原始需求：远程搜索多选，已选项的展示名单独记住，避免换关键词后丢标签。 */
-const requirementOptions = ref<{ id: string; label: string }[]>([])
-const requirementPicked = ref<Record<string, string>>({})
+/** 原始需求：远程搜索多选；带回客户信息用于自动关联客户。 */
+interface RequirementOption {
+  id: string
+  label: string
+  customerId?: string
+  customerName?: string
+}
+const requirementOptions = ref<RequirementOption[]>([])
+const requirementPicked = ref<Record<string, RequirementOption>>({})
 const requirementLoading = ref(false)
+/** 客户由所选需求带入时锁定下拉，避免再手动改成不一致的客户。 */
+const requirementCustomerLocked = ref(false)
+/** 当前已选需求确定的客户（用于远程搜索时过滤掉其他客户的需求）。 */
+const derivedRequirementCustomer = computed(() => {
+  for (const id of createForm.value.requirementIds || []) {
+    const meta =
+      requirementOptions.value.find((item) => item.id === String(id)) ||
+      requirementPicked.value[String(id)]
+    if (meta?.customerId) return meta.customerId
+  }
+  return ''
+})
 const searchRequirements = async (keyword = '') => {
   requirementLoading.value = true
-  const picked = Object.entries(requirementPicked.value)
+  const picked = Object.values(requirementPicked.value)
+  const lockedCustomer = derivedRequirementCustomer.value
   try {
     const data = await listRequirements({ pageNum: 1, pageSize: 20, keyword: String(keyword || '') })
-    const options = ((data?.list || []) as any[]).map((item) => ({
-      id: String(item.id),
-      label: `${item.reqName || '未命名需求'}${item.reqCode ? `（${item.reqCode}）` : ''}`
-    }))
+    const options = ((data?.list || []) as any[])
+      .map((item) => ({
+        id: String(item.id),
+        label: `${item.reqName || '未命名需求'}${item.reqCode ? `（${item.reqCode}）` : ''}`,
+        customerId: String(item.customerId || ''),
+        customerName: String(item.customerName || '')
+      }))
+      // 客户已由需求确定时，远程结果只保留同客户或未填客户的需求
+      .filter((item) => !lockedCustomer || !item.customerId || item.customerId === lockedCustomer)
     requirementOptions.value = [
-      ...picked
-        .filter(([id]) => !options.some((item) => item.id === id))
-        .map(([id, label]) => ({ id, label })),
+      ...picked.filter((item) => !options.some((row) => row.id === item.id)),
       ...options
     ]
   } catch {
-    requirementOptions.value = picked.map(([id, label]) => ({ id, label }))
+    requirementOptions.value = picked
   } finally {
     requirementLoading.value = false
   }
 }
-/** 选中项标签回填：接口分页只回当前页，已选项靠这里兜住显示名。 */
+/** 选中项回填 + 客户带入：同一项目只允许同一客户的需求，跨客户直接拦下。 */
 watch(
   () => createForm.value.requirementIds,
-  (ids: string[]) => {
-    const next: Record<string, string> = {}
-    for (const id of (ids || []).map(String)) {
+  (ids: string[], prev: string[] = []) => {
+    const selected = (ids || []).map(String)
+    const next: Record<string, RequirementOption> = {}
+    for (const id of selected) {
       next[id] =
-        requirementOptions.value.find((item) => item.id === id)?.label ||
-        requirementPicked.value[id] ||
-        id
+        requirementOptions.value.find((item) => item.id === id) ||
+        requirementPicked.value[id] || { id, label: id }
+    }
+    const customers = new Set(
+      selected
+        .map((id) => next[id]?.customerId)
+        .filter((customerId): customerId is string => Boolean(customerId))
+    )
+    if (customers.size > 1) {
+      ElMessage.warning('同一项目只能关联同一客户的需求，请先移除其他客户的需求')
+      createForm.value.requirementIds = prev || []
+      return
     }
     requirementPicked.value = next
+    const customerId = [...customers][0] || ''
+    requirementCustomerLocked.value = Boolean(customerId)
+    if (!customerId) return
+    createForm.value.customerId = customerId
+    if (!customerOptions.value.some((item) => item.id === customerId)) {
+      const name = selected.map((id) => next[id]?.customerName).find(Boolean)
+      customerOptions.value.unshift({ id: customerId, label: name || `客户 ${customerId}` })
+    }
   },
   { deep: true }
 )
@@ -1500,6 +1540,7 @@ const openCreate = () => {
   createTab.value = 'basic'
   requirementOptions.value = []
   requirementPicked.value = {}
+  requirementCustomerLocked.value = false
   void loadCustomers()
   void searchRequirements()
   createVisible.value = true
@@ -1797,6 +1838,7 @@ const basicForm = ref<{
   projectName: string
   summary: string
   customerId: string
+  requirementIds: string[]
   deptId: string | number
   contractAmount: number
   planHours: number
@@ -1806,12 +1848,87 @@ const basicForm = ref<{
   projectName: '',
   summary: '',
   customerId: '',
+  requirementIds: [],
   deptId: '',
   contractAmount: 0,
   planHours: 0,
   planStart: '',
   planEnd: ''
 })
+
+/* 编辑弹窗的原始需求：与新建项目同一套规则（客户跟随、跨客户拦截）。 */
+const basicRequirementOptions = ref<RequirementOption[]>([])
+const basicRequirementPicked = ref<Record<string, RequirementOption>>({})
+const basicRequirementLoading = ref(false)
+const basicRequirementLocked = ref(false)
+/** 打开弹窗时的初值：保存时只提交真正改过的字段，避免把历史脏数据再写一遍。 */
+const basicInitialRequirementIds = ref<string[]>([])
+const basicInitialCustomerId = ref('')
+const derivedBasicRequirementCustomer = computed(() => {
+  for (const id of basicForm.value.requirementIds || []) {
+    const meta =
+      basicRequirementOptions.value.find((item) => item.id === String(id)) ||
+      basicRequirementPicked.value[String(id)]
+    if (meta?.customerId) return meta.customerId
+  }
+  return ''
+})
+const searchBasicRequirements = async (keyword = '') => {
+  basicRequirementLoading.value = true
+  const picked = Object.values(basicRequirementPicked.value)
+  const lockedCustomer = derivedBasicRequirementCustomer.value
+  try {
+    const data = await listRequirements({ pageNum: 1, pageSize: 20, keyword: String(keyword || '') })
+    const options = ((data?.list || []) as any[])
+      .map((item) => ({
+        id: String(item.id),
+        label: `${item.reqName || '未命名需求'}${item.reqCode ? `（${item.reqCode}）` : ''}`,
+        customerId: String(item.customerId || ''),
+        customerName: String(item.customerName || '')
+      }))
+      .filter((item) => !lockedCustomer || !item.customerId || item.customerId === lockedCustomer)
+    basicRequirementOptions.value = [
+      ...picked.filter((item) => !options.some((row) => row.id === item.id)),
+      ...options
+    ]
+  } catch {
+    basicRequirementOptions.value = picked
+  } finally {
+    basicRequirementLoading.value = false
+  }
+}
+watch(
+  () => basicForm.value.requirementIds,
+  (ids: string[], prev: string[] = []) => {
+    const selected = (ids || []).map(String)
+    const next: Record<string, RequirementOption> = {}
+    for (const id of selected) {
+      next[id] =
+        basicRequirementOptions.value.find((item) => item.id === id) ||
+        basicRequirementPicked.value[id] || { id, label: id }
+    }
+    const customers = new Set(
+      selected
+        .map((id) => next[id]?.customerId)
+        .filter((customerId): customerId is string => Boolean(customerId))
+    )
+    if (customers.size > 1) {
+      ElMessage.warning('同一项目只能关联同一客户的需求，请先移除其他客户的需求')
+      basicForm.value.requirementIds = prev || []
+      return
+    }
+    basicRequirementPicked.value = next
+    const customerId = [...customers][0] || ''
+    basicRequirementLocked.value = Boolean(customerId)
+    if (!customerId) return
+    basicForm.value.customerId = customerId
+    if (!customerOptions.value.some((item) => item.id === customerId)) {
+      const name = selected.map((id) => next[id]?.customerName).find(Boolean)
+      customerOptions.value.unshift({ id: customerId, label: name || `客户 ${customerId}` })
+    }
+  },
+  { deep: true }
+)
 /* 项目级「自动通知」开关：关闭后该项目不再排队立项/审批/状态变更等邮件 */
 const notifySaving = ref(false)
 const toggleNotify = async (value: any) => {
@@ -1832,18 +1949,40 @@ const toggleNotify = async (value: any) => {
 }
 
 const openBasic = async () => {
+  await loadCustomers()
+  const requirementBriefs = ((detail.value?.requirements || []) as any[]).map((item) => ({
+    id: String(item.id),
+    label: `${item.reqName || '未命名需求'}${item.reqCode ? `（${item.reqCode}）` : ''}`,
+    customerId: String(item.customerId || ''),
+    customerName: String(item.customerName || '')
+  }))
+  basicRequirementPicked.value = Object.fromEntries(
+    requirementBriefs.map((item) => [item.id, item])
+  )
+  basicRequirementOptions.value = [...requirementBriefs]
+  const storedRequirementIds = ((detail.value?.requirementIds || []) as unknown[]).map(String)
+  // 详情已能解析出需求名称时，以 brief 里的 id 为准（可纠正历史上被前端转 Number 丢精度的脏关联）
+  const resolvedRequirementIds = requirementBriefs.map((item) => item.id)
+  const requirementIds =
+    resolvedRequirementIds.length === storedRequirementIds.length
+      ? resolvedRequirementIds
+      : storedRequirementIds
   basicForm.value = {
     projectName: String(detail.value.projectName || ''),
     summary: String(detail.value.summary || ''),
     customerId: String(detail.value.customerId || ''),
+    requirementIds,
     deptId: String(detail.value.deptId || ''),
     contractAmount: Number(detail.value.contractAmount || 0),
     planHours: Number(detail.value.planHours || 0),
     planStart: String(detail.value.planStart || ''),
     planEnd: String(detail.value.planEnd || '')
   }
+  basicInitialRequirementIds.value = requirementIds.slice()
+  basicInitialCustomerId.value = basicForm.value.customerId
   basicVisible.value = true
-  await loadCustomers()
+  // 先拉一次默认列表：否则未输入关键词时远程下拉只有「无数据」
+  void searchBasicRequirements()
   // 客户列表可能分页截断或当前账号无 CRM 权限：补一条占位，避免把已关联客户显示成裸 ID
   const customerId = basicForm.value.customerId
   if (customerId && !customerOptions.value.some((item) => item.id === customerId)) {
@@ -1859,8 +1998,17 @@ const openBasic = async () => {
   }
 }
 const saveBasic = async () => {
-  const { projectName, summary, customerId, deptId, contractAmount, planHours, planStart, planEnd } =
-    basicForm.value
+  const {
+    projectName,
+    summary,
+    customerId,
+    requirementIds,
+    deptId,
+    contractAmount,
+    planHours,
+    planStart,
+    planEnd
+  } = basicForm.value
   if (!projectName.trim()) {
     ElMessage.warning('项目名称不能为空')
     return
@@ -1871,18 +2019,25 @@ const saveBasic = async () => {
   }
   basicSaving.value = true
   try {
-    await updateProject(detail.value.id, {
+    const nextRequirements = (requirementIds || []).map(String)
+    const payload: Record<string, unknown> = {
       projectName: projectName.trim(),
       summary: summary.trim(),
-      // 0 表示清空关联客户
-      customerId: Number(customerId || 0),
       deptId: deptId || 0,
       contractAmount: Number(contractAmount || 0),
       planHours: Number(planHours || 0),
       // 显式传 null 表示清空计划日期，让项目回到「未排期」
       planStart: planStart || null,
       planEnd: planEnd || null
-    })
+    }
+    // 需求和客户只在真的改过时提交：ID 是雪花号，按字符串传，避免历史脏数据被再次回写
+    if (nextRequirements.join(',') !== basicInitialRequirementIds.value.join(',')) {
+      payload.requirementIds = nextRequirements
+    }
+    if (String(customerId || '') !== basicInitialCustomerId.value) {
+      payload.customerId = customerId || 0
+    }
+    await updateProject(detail.value.id, payload)
     ElMessage.success('项目信息已更新')
     basicVisible.value = false
     await refreshDetail()
@@ -2898,24 +3053,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-select>
             </div>
             <div class="field">
-              <label>关联客户</label>
-              <el-select
-                v-model="createForm.customerId"
-                filterable
-                clearable
-                :loading="customerLoading"
-                placeholder="搜索客户名称 / 编码"
-              >
-                <el-option
-                  v-for="item in customerOptions"
-                  :key="item.id"
-                  :label="item.label"
-                  :value="item.id"
-                />
-              </el-select>
-            </div>
-            <div class="field">
-              <label>关联原始需求<span class="optional">可选，可多选</span></label>
+              <label>关联原始需求<span class="optional">可多选</span></label>
               <el-select
                 v-model="createForm.requirementIds"
                 multiple
@@ -2927,6 +3065,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 :remote-method="searchRequirements"
                 :loading="requirementLoading"
                 placeholder="输入需求名称 / 编号搜索"
+                @visible-change="(visible: boolean) => visible && searchRequirements()"
               >
                 <el-option
                   v-for="item in requirementOptions"
@@ -2936,8 +3075,29 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 />
               </el-select>
             </div>
+            <div class="field">
+              <label>
+                关联客户
+                <span v-if="requirementCustomerLocked" class="optional">由原始需求带入</span>
+              </label>
+              <el-select
+                v-model="createForm.customerId"
+                filterable
+                clearable
+                :disabled="requirementCustomerLocked"
+                :loading="customerLoading"
+                placeholder="搜索客户名称 / 编码"
+              >
+                <el-option
+                  v-for="item in customerOptions"
+                  :key="item.id"
+                  :label="item.label"
+                  :value="item.id"
+                />
+              </el-select>
+            </div>
             <div class="field span-2">
-              <label>简要说明<span class="optional">200 字以内</span></label>
+              <label>简要说明</label>
               <el-input
                 v-model="createForm.summary"
                 type="textarea"
@@ -3096,7 +3256,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               />
             </div>
             <div class="field">
-              <label>预计工时（小时）<span class="optional">可后补，详情卡片的「预计」值</span></label>
+              <label>预计工时（小时）</label>
               <el-input-number
                 v-model="createForm.planHours"
                 :min="0"
@@ -3214,7 +3374,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           />
         </div>
         <div class="field span-2">
-          <label>简要说明<span class="optional">200 字以内</span></label>
+          <label>简要说明</label>
           <el-input
             v-model="basicForm.summary"
             type="textarea"
@@ -3225,17 +3385,38 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           />
         </div>
         <div class="field">
-          <label>所属部门<span class="optional">默认总公司</span></label>
-          <el-select v-model="basicForm.deptId" filterable clearable placeholder="默认总公司">
-            <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
+          <label>关联原始需求<span class="optional">可多选</span></label>
+          <el-select
+            v-model="basicForm.requirementIds"
+            multiple
+            filterable
+            remote
+            reserve-keyword
+            collapse-tags
+            collapse-tags-tooltip
+            :remote-method="searchBasicRequirements"
+            :loading="basicRequirementLoading"
+            placeholder="输入需求名称 / 编号搜索"
+            @visible-change="(visible: boolean) => visible && searchBasicRequirements()"
+          >
+            <el-option
+              v-for="item in basicRequirementOptions"
+              :key="item.id"
+              :label="item.label"
+              :value="item.id"
+            />
           </el-select>
         </div>
         <div class="field">
-          <label>关联客户</label>
+          <label>
+            关联客户
+            <span v-if="basicRequirementLocked" class="optional">由原始需求带入</span>
+          </label>
           <el-select
             v-model="basicForm.customerId"
             filterable
             clearable
+            :disabled="basicRequirementLocked"
             :loading="customerLoading"
             placeholder="不关联客户"
           >
@@ -3248,11 +3429,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </el-select>
         </div>
         <div class="field">
-          <label>合同金额（元）<span class="optional">影响立项审批层级</span></label>
+          <label>所属部门</label>
+          <el-select v-model="basicForm.deptId" filterable clearable placeholder="默认总公司">
+            <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>合同金额（元）</label>
           <el-input-number v-model="basicForm.contractAmount" :min="0" :step="1000" controls-position="right" />
         </div>
         <div class="field">
-          <label>预计工时（小时）<span class="optional">详情卡片的「预计」值</span></label>
+          <label>预计工时（小时）</label>
           <el-input-number
             v-model="basicForm.planHours"
             :min="0"
@@ -3261,7 +3448,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           />
         </div>
         <div class="field span-2">
-          <label>计划周期<span class="optional">清空即未排期</span></label>
+          <label>计划周期</label>
           <div class="basic-range">
             <el-date-picker
               v-model="basicForm.planStart"

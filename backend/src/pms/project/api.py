@@ -264,6 +264,8 @@ class ProjectBasicIn(BaseModel):
     summary: str | None = Field(default=None, max_length=200)
     #: 关联客户；传 0 表示解除关联
     customerId: int | None = Field(default=None, ge=0)
+    #: 关联原始需求；不传表示不修改，传空列表表示清空
+    requirementIds: list[int] | None = None
     deptId: int | None = Field(default=None, ge=0)
     contractAmount: float | None = Field(default=None, ge=0)
     # 项目级预计工时（小时）：填了就用它，详情卡片按「预计 / 实际」展示
@@ -574,8 +576,10 @@ async def project_detail(
     # 前端据此决定是否展示合同额列/指标（与后端下发口径一致）
     data["canViewAmount"] = can_view_amount
     data["canManage"] = await is_project_manager(session, context, project)
-    # 立项时关联的原始需求（可选、可多条），详情里回显
-    data["requirementIds"] = await service.requirement_ids_of(session, project_id)
+    # 立项时关联的原始需求（可选、可多条），详情里回显；briefs 供前端直接显示名称
+    requirement_ids = await service.requirement_ids_of(session, project_id)
+    data["requirementIds"] = requirement_ids
+    data["requirements"] = await service.requirement_briefs(session, requirement_ids)
     # 项目周报只对项目经理与领导层开放，前端据此决定是否显示「周报」页签
     from pms.weekly import service as weekly_service
 
@@ -635,6 +639,7 @@ async def update_project(
         project_name=body.projectName,
         summary=body.summary,
         customer_id=body.customerId,
+        requirement_ids=body.requirementIds,
         dept_id=body.deptId,
         contract_amount=body.contractAmount,
         plan_hours=body.planHours,
