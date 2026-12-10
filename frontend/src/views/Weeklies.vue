@@ -558,7 +558,7 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'CONFIRMED' ? 'success' : 'warning'" size="small" effect="plain">
+            <el-tag :type="row.status === 'CONFIRMED' ? 'success' : 'warning'" size="small">
               {{ STATUS_LABEL[row.status] || row.status }}
             </el-tag>
           </template>

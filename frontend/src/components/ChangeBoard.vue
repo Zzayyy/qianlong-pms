@@ -1358,7 +1358,6 @@ watch(
                   <el-tag
                     size="small"
                     :type="row.status === 'APPROVED' ? 'success' : row.status === 'REJECTED' ? 'danger' : 'warning'"
-                    effect="plain"
                   >
                     {{ approvalLabels[row.status] || row.status }}
                   </el-tag>

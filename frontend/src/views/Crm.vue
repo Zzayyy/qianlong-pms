@@ -1530,7 +1530,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-tag
                 :type="statusTagType(row.status)"
                 size="small"
-                effect="plain"
                 class="tag-trigger"
                 title="点击切换客户状态"
               >
@@ -1549,7 +1548,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-tag v-else :type="statusTagType(row.status)" size="small" effect="plain">
+            <el-tag v-else :type="statusTagType(row.status)" size="small">
               {{ customerStatusLabel(row.status) }}
             </el-tag>
           </template>
@@ -1684,7 +1683,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="reqStatusTagType(row.status)" size="small" effect="plain">
+            <el-tag :type="reqStatusTagType(row.status)" size="small">
               {{ reqStatusLabel(row.status) }}
             </el-tag>
           </template>
@@ -1762,7 +1761,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-tag
                 :type="stageTagType(row.stage)"
                 size="small"
-                effect="plain"
                 class="tag-trigger"
                 title="点击推进商机阶段"
               >
@@ -1781,7 +1779,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-tag v-else :type="stageTagType(row.stage)" size="small" effect="plain">
+            <el-tag v-else :type="stageTagType(row.stage)" size="small">
               {{ oppStageLabel(row.stage) }}
             </el-tag>
           </template>
@@ -1820,7 +1818,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-tag
                 :type="statusTagType(row.status)"
                 size="small"
-                effect="plain"
                 class="tag-trigger"
                 title="点击切换商机状态"
               >
@@ -1839,7 +1836,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-tag v-else :type="statusTagType(row.status)" size="small" effect="plain">
+            <el-tag v-else :type="statusTagType(row.status)" size="small">
               {{ oppStatusLabel(row.status) }}
             </el-tag>
           </template>
@@ -1939,7 +1936,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="dialog-id-meta">
           <div class="dialog-id-line">
             <span class="dialog-id-name">{{ customerForm.customerName || '未命名' }}</span>
-            <el-tag :type="statusTagType(customerForm.status)" size="small" effect="plain">
+            <el-tag :type="statusTagType(customerForm.status)" size="small">
               {{ customerStatusLabel(customerForm.status) }}
             </el-tag>
           </div>
@@ -2053,7 +2050,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </p>
           </div>
           <div class="detail-tags">
-            <el-tag :type="statusTagType(contactCustomer.status)" size="small" effect="plain">
+            <el-tag :type="statusTagType(contactCustomer.status)" size="small">
               {{ customerStatusLabel(contactCustomer.status) }}
             </el-tag>
           </div>
@@ -2210,7 +2207,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <el-tag :type="priorityTagType(reqForm.priority)" size="small" effect="plain">
               {{ reqPriorityLabel(reqForm.priority) }}
             </el-tag>
-            <el-tag :type="reqStatusTagType(reqForm.status)" size="small" effect="plain">
+            <el-tag :type="reqStatusTagType(reqForm.status)" size="small">
               {{ reqStatusLabel(reqForm.status) }}
             </el-tag>
           </div>
@@ -2380,7 +2377,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <el-tag :type="priorityTagType(reqDetail.priority)" size="small" effect="plain">
               {{ reqPriorityLabel(reqDetail.priority) }}
             </el-tag>
-            <el-tag :type="reqStatusTagType(reqDetail.status)" size="small" effect="plain">
+            <el-tag :type="reqStatusTagType(reqDetail.status)" size="small">
               {{ reqStatusLabel(reqDetail.status) }}
             </el-tag>
           </div>
@@ -2466,10 +2463,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="dialog-id-meta">
           <div class="dialog-id-line">
             <span class="dialog-id-name">{{ oppForm.oppName || '未命名' }}</span>
-            <el-tag :type="stageTagType(oppForm.stage)" size="small" effect="plain">
+            <el-tag :type="stageTagType(oppForm.stage)" size="small">
               {{ oppStageLabel(oppForm.stage) }}
             </el-tag>
-            <el-tag :type="statusTagType(oppForm.status)" size="small" effect="plain">
+            <el-tag :type="statusTagType(oppForm.status)" size="small">
               {{ oppStatusLabel(oppForm.status) }}
             </el-tag>
           </div>
@@ -2721,10 +2718,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </p>
           </div>
           <div class="detail-tags">
-            <el-tag :type="stageTagType(followOpp.stage)" size="small" effect="plain">
+            <el-tag :type="stageTagType(followOpp.stage)" size="small">
               {{ oppStageLabel(followOpp.stage) }}
             </el-tag>
-            <el-tag :type="statusTagType(followOpp.status)" size="small" effect="plain">
+            <el-tag :type="statusTagType(followOpp.status)" size="small">
               {{ oppStatusLabel(followOpp.status) }}
             </el-tag>
           </div>

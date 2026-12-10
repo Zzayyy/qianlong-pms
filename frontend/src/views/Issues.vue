@@ -12,7 +12,7 @@ import {
   type IssueItem
 } from '@/api'
 import { htmlToText } from '@/utils/richText'
-import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
+import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
 
@@ -40,13 +40,17 @@ const SEVERITY: Record<string, { label: string; type: 'info' | 'success' | 'warn
   URGENT: { label: '紧急', type: 'danger' }
 }
 const PRIORITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
-const STATUS: Record<string, { label: string; type: 'info' | 'success' | 'warning' | 'danger' }> = {
-  OPEN: { label: '待处理', type: 'danger' },
+const STATUS: Record<
+  string,
+  { label: string; type: 'primary' | 'info' | 'success' | 'warning' | 'danger' }
+> = {
+  OPEN: { label: '待处理', type: 'primary' },
   CLOSED: { label: '已关闭', type: 'success' }
 }
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
-const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
+const statusMeta = (value: string): DictItem =>
+  STATUS[value] || { label: value || '—', type: 'info' }
 /** 已关闭问题展示关闭结论；未关闭统一显示真实状态。 */
 const stateMeta = (row: any) =>
   row.status === 'CLOSED' && row.resolution
@@ -467,14 +471,13 @@ onUnmounted(() => {
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
             <div class="status-cell">
-              <el-tag size="small" :type="stateMeta(row).type" effect="plain">
+              <el-tag size="small" :type="stateMeta(row).type">
                 {{ stateMeta(row).label }}
               </el-tag>
               <el-tag
                 v-if="isRejected(row)"
                 size="small"
-                type="danger"
-                effect="plain"
+                :type="rejectMeta(row).type"
                 :title="row.rejectReason || ''"
               >
                 {{ rejectMeta(row).label }}

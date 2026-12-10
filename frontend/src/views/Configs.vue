@@ -261,7 +261,7 @@ onMounted(load)
                   <el-tag v-if="isDirty(row)" size="small" type="warning" effect="plain">
                     未保存
                   </el-tag>
-                  <el-tag v-if="isMuted(row)" size="small" type="info" effect="plain">已停用</el-tag>
+                  <el-tag v-if="isMuted(row)" size="small" type="info">已停用</el-tag>
                 </div>
                 <div class="config-remark">{{ row.remark || '未登记说明' }}</div>
               </div>

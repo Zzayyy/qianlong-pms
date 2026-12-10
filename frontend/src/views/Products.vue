@@ -276,7 +276,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusMeta(row.status).type" effect="plain">
+            <el-tag size="small" :type="statusMeta(row.status).type">
               {{ statusMeta(row.status).label }}
             </el-tag>
           </template>
@@ -398,7 +398,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
           <div class="detail-tags">
             <el-tag size="small" effect="plain">{{ categoryText(detailRow.category) }}</el-tag>
-            <el-tag size="small" effect="plain" :type="statusMeta(detailRow.status).type">
+            <el-tag size="small" :type="statusMeta(detailRow.status).type">
               {{ statusMeta(detailRow.status).label }}
             </el-tag>
           </div>

@@ -284,7 +284,7 @@ onMounted(async () => {
               <el-tag size="small" effect="plain" class="scope-tag">{{ row.scopeLabel }}</el-tag>
               <span class="name-text">{{ row.name }}</span>
               <el-tag v-if="row.builtin" size="small" effect="plain">内置</el-tag>
-              <el-tag v-if="row.effective" size="small" type="success" effect="plain">
+              <el-tag v-if="row.effective" size="small" type="success">
                 当前在用
               </el-tag>
             </div>

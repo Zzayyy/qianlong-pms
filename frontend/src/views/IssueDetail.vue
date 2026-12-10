@@ -14,7 +14,7 @@ import {
   type IssueDetailData
 } from '@/api'
 import { applyImageUrls, inlineImageIds, plainToHtml } from '@/utils/richText'
-import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
+import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
 import { setPageTitle } from '@/utils/pageTitle'
 import { useUserStore } from '@/stores/user'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
@@ -36,8 +36,11 @@ const SEVERITY: Record<string, { label: string; type: 'info' | 'success' | 'warn
   URGENT: { label: '紧急', type: 'danger' }
 }
 const PRIORITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
-const STATUS: Record<string, { label: string; type: 'info' | 'success' | 'warning' | 'danger' }> = {
-  OPEN: { label: '待处理', type: 'danger' },
+const STATUS: Record<
+  string,
+  { label: string; type: 'primary' | 'info' | 'success' | 'warning' | 'danger' }
+> = {
+  OPEN: { label: '待处理', type: 'primary' },
   CLOSED: { label: '已关闭', type: 'success' }
 }
 
@@ -124,7 +127,8 @@ const openInlineImage = (event: MouseEvent) => {
 }
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
-const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
+const statusMeta = (value: string): DictItem =>
+  STATUS[value] || { label: value || '—', type: 'info' }
 /** 已关闭问题的关闭结论；未关闭或旧数据为空时返回 null。 */
 const resolutionMeta = computed(() =>
   detail.value?.status === 'CLOSED' && detail.value?.resolution
@@ -329,13 +333,13 @@ onBeforeUnmount(revokeImageUrls)
         <h2 class="issue-title">{{ detail?.title || '' }}</h2>
       </div>
       <div class="top-actions">
-        <el-tag :type="statusMeta(detail?.status || '').type" effect="light">
+        <el-tag :type="statusMeta(detail?.status || '').type">
           {{ statusMeta(detail?.status || '').label }}
         </el-tag>
-        <el-tag v-if="resolutionMeta" :type="resolutionMeta.type" effect="plain">
+        <el-tag v-if="resolutionMeta" :type="resolutionMeta.type">
           {{ resolutionMeta.label }}
         </el-tag>
-        <el-tag v-if="rejectMeta" :type="rejectMeta.type" effect="light">
+        <el-tag v-if="rejectMeta" :type="rejectMeta.type">
           {{ rejectMeta.label }}
         </el-tag>
         <template v-if="canEdit">
@@ -508,7 +512,7 @@ onBeforeUnmount(revokeImageUrls)
             <div>
               <dt>状态</dt>
               <dd>
-                <el-tag size="small" :type="statusMeta(detail?.status || '').type" effect="plain">
+                <el-tag size="small" :type="statusMeta(detail?.status || '').type">
                   {{ statusMeta(detail?.status || '').label }}
                 </el-tag>
               </dd>

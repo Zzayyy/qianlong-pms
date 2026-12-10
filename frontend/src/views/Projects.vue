@@ -2747,7 +2747,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <!-- 当前阶段：进行中 / 已排期的优先，全部完成时显示「全部完成」 -->
         <el-table-column label="当前阶段" min-width="240">
           <template #default="{ row }">
-            <el-tag v-if="row.currentStageStatus === 'DONE'" size="small" type="success" effect="plain">
+            <el-tag v-if="row.currentStageStatus === 'DONE'" size="small" type="success">
               {{ row.currentStage || '全部完成' }}
             </el-tag>
             <div v-else-if="row.currentStage">
@@ -3294,7 +3294,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <el-tag
               :type="weeklyReport.status === 'CONFIRMED' ? 'success' : 'warning'"
               size="small"
-              effect="plain"
             >
               {{ WEEKLY_STATUS_LABEL[weeklyReport.status] || weeklyReport.status }}
             </el-tag>
@@ -3420,7 +3419,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-table-column>
               <el-table-column label="状态" width="100">
                 <template #default="{ row }">
-                  <el-tag size="small" effect="plain">
+                  <el-tag size="small">
                     {{ LOG_STATUS_LABEL[row.status] || row.status }}
                   </el-tag>
                 </template>
@@ -3733,11 +3732,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                       :content="`计划 ${row.planEnd} 结束，已超 ${stageOverdueDays(row)} 天`"
                       placement="top"
                     >
-                      <el-tag size="small" effect="plain" :type="stageStatusMeta(row).type">
+                      <el-tag size="small" :type="stageStatusMeta(row).type">
                         {{ stageStatusMeta(row).label }}
                       </el-tag>
                     </el-tooltip>
-                    <el-tag v-else size="small" effect="plain" :type="stageStatusMeta(row).type">
+                    <el-tag v-else size="small" :type="stageStatusMeta(row).type">
                       {{ stageStatusMeta(row).label }}
                     </el-tag>
                   </template>
@@ -3831,7 +3830,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-table-column>
               <el-table-column label="状态" width="92">
                 <template #default="{ row }">
-                  <el-tag size="small" effect="plain" :type="issueStatusMeta(row.status).type">
+                  <el-tag size="small" :type="issueStatusMeta(row.status).type">
                     {{ issueStatusMeta(row.status).label }}
                   </el-tag>
                 </template>
@@ -3912,7 +3911,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-table-column>
               <el-table-column label="状态" width="100">
                 <template #default="{ row }">
-                  <el-tag size="small" effect="plain">
+                  <el-tag size="small">
                     {{ LOG_STATUS_LABEL[row.status] || row.status }}
                   </el-tag>
                 </template>
@@ -4083,7 +4082,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-table-column>
               <el-table-column label="状态" width="96">
                 <template #default="{ row }">
-                  <el-tag size="small" effect="plain" :type="dictOf(RISK_STATUS, row.status).type">
+                  <el-tag size="small" :type="dictOf(RISK_STATUS, row.status).type">
                     {{ dictOf(RISK_STATUS, row.status).label }}
                   </el-tag>
                 </template>
@@ -4312,7 +4311,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   <el-tag
                     :type="row.status === 'CONFIRMED' ? 'success' : 'warning'"
                     size="small"
-                    effect="plain"
                   >
                     {{ WEEKLY_STATUS_LABEL[row.status] || row.status }}
                   </el-tag>

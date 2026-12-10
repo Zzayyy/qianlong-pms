@@ -395,7 +395,7 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag :type="statusTone(row.reportStatus)" size="small" effect="plain">
+                <el-tag :type="statusTone(row.reportStatus)" size="small">
                   {{ statusLabel(row.reportStatus) }}
                 </el-tag>
               </template>

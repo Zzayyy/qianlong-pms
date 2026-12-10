@@ -550,7 +550,7 @@ const issueStatusLabel: Record<string, string> = {
   CLOSED: '已关闭'
 }
 const issueStatusTone: Record<string, string> = {
-  OPEN: 'danger',
+  OPEN: 'primary',
   CLOSED: 'success'
 }
 

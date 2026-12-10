@@ -276,7 +276,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="状态" width="96" class-name="pms-mobile-hide">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small" effect="plain">
+            <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
               {{ row.status === 'ENABLED' ? '启用' : '停用' }}
             </el-tag>
           </template>

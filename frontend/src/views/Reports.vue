@@ -806,7 +806,7 @@ onMounted(async () => {
         <el-table-column prop="projectName" label="项目" min-width="170" show-overflow-tooltip />
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="statusTone(row.status)" size="small" effect="plain">
+            <el-tag :type="statusTone(row.status)" size="small">
               {{ statusLabel(row.status) }}
             </el-tag>
           </template>
@@ -874,7 +874,7 @@ onMounted(async () => {
               <p class="pd-meta">项目指标来自最新进度、工时与风险数据</p>
             </div>
             <div class="pd-tags">
-              <el-tag :type="statusTone(projectMetric.status)" size="small" effect="plain">
+              <el-tag :type="statusTone(projectMetric.status)" size="small">
                 {{ statusLabel(projectMetric.status) }}
               </el-tag>
               <el-tag :type="healthMeta(projectMetric.health).tone" size="small">

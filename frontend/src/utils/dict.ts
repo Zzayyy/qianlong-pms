@@ -52,7 +52,9 @@ export const PRIORITY: Record<string, DictItem> = {
   LOW: { label: '低', type: 'info' }
 }
 
-/** 问题关闭结论（`t_iss_issue.resolution`）：只有 FIXED 计入“已解决”。 */
+/** 问题关闭结论（`t_iss_issue.resolution`）：只有 FIXED 计入“已解决”。
+ *  状态类标签统一浅底填充；“关闭但不解决”的三种结论共用浅灰，靠文字区分。
+ */
 export const ISSUE_RESOLUTION: Record<string, DictItem> = {
   FIXED: { label: '已解决', type: 'success' },
   REJECTED: { label: '不予处理', type: 'info' },

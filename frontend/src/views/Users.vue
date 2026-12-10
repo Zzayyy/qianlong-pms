@@ -500,7 +500,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-table-column label="状态" width="140" class-name="pms-mobile-hide">
           <template #default="{ row }">
             <span class="status-tags">
-              <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small" effect="plain">
+              <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
                 {{ row.status === 'ENABLED' ? '启用' : '停用' }}
               </el-tag>
               <el-tag v-if="row.mustChangePassword" type="warning" size="small" effect="plain">
@@ -672,11 +672,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="edit-meta">
           <div class="edit-line">
             <span class="edit-name">{{ editForm.realName || '未命名' }}</span>
-            <el-tag
-              :type="editForm.status === 'ENABLED' ? 'success' : 'info'"
-              size="small"
-              effect="plain"
-            >
+            <el-tag :type="editForm.status === 'ENABLED' ? 'success' : 'info'" size="small">
               {{ editForm.status === 'ENABLED' ? '启用' : '停用' }}
             </el-tag>
           </div>

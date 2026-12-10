@@ -335,7 +335,7 @@ onMounted(load)
             <span class="role-line">
               <span class="role-name">{{ role.roleName }}</span>
               <el-tag v-if="role.builtin" size="small" effect="plain">内置</el-tag>
-              <el-tag v-if="role.status !== 'ENABLED'" type="info" size="small" effect="plain">停用</el-tag>
+              <el-tag v-if="role.status !== 'ENABLED'" type="info" size="small">停用</el-tag>
             </span>
             <span class="role-line role-meta">
               <span class="role-code">{{ role.roleCode }}</span>

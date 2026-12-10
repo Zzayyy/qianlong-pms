@@ -132,7 +132,7 @@ const ISSUE_STATUS_META: Record<
   string,
   { label: string; type: 'primary' | 'success' | 'warning' | 'info' | 'danger' }
 > = {
-  OPEN: { label: '待处理', type: 'warning' },
+  OPEN: { label: '待处理', type: 'primary' },
   CLOSED: { label: '已关闭', type: 'info' }
 }
 const SEVERITY_META: Record<
@@ -537,7 +537,7 @@ const projectOption = computed(() => {
           </p>
         </div>
         <div class="pd-tags">
-          <el-tag type="primary" size="small" effect="plain">
+          <el-tag type="primary" size="small">
             {{ data.user.status === 'ENABLED' ? '在职' : '停用' }}
           </el-tag>
         </div>
@@ -686,18 +686,10 @@ const projectOption = computed(() => {
                 </div>
                 <div class="row-bottom">
                   <span class="row-tags">
-                    <el-tag
-                      :type="dictOf(PROJECT_STATUS, project.status).type"
-                      size="small"
-                      effect="plain"
-                    >
+                    <el-tag :type="dictOf(PROJECT_STATUS, project.status).type" size="small">
                       {{ dictOf(PROJECT_STATUS, project.status).label }}
                     </el-tag>
-                    <el-tag
-                      :type="dictOf(HEALTH_STATUS, project.health).type"
-                      size="small"
-                      effect="plain"
-                    >
+                    <el-tag :type="dictOf(HEALTH_STATUS, project.health).type" size="small">
                       {{ dictOf(HEALTH_STATUS, project.health).label }}
                     </el-tag>
                   </span>
