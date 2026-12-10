@@ -33,6 +33,28 @@ class TaskStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class SuspendReason(StrEnum):
+    """项目暂停原因：恢复前用来判断阻塞是否解除。"""
+
+    ENV_NOT_READY = "ENV_NOT_READY"
+    REQUIREMENT_CHANGE = "REQUIREMENT_CHANGE"
+    RESOURCE_SHORTAGE = "RESOURCE_SHORTAGE"
+    CUSTOMER_REASON = "CUSTOMER_REASON"
+    PRIORITY_ADJUST = "PRIORITY_ADJUST"
+    OTHER = "OTHER"
+
+
+#: 前端下拉顺序
+SUSPEND_REASONS: tuple[str, ...] = (
+    SuspendReason.ENV_NOT_READY,
+    SuspendReason.REQUIREMENT_CHANGE,
+    SuspendReason.RESOURCE_SHORTAGE,
+    SuspendReason.CUSTOMER_REASON,
+    SuspendReason.PRIORITY_ADJUST,
+    SuspendReason.OTHER,
+)
+
+
 class TaskType(StrEnum):
     """任务类型：需求 / 开发 / 测试 / 文档 / 运维。
 

@@ -41,9 +41,11 @@ from pms.project.progress import (
     project_progress,
 )
 from pms.project.state import (
+    SUSPEND_REASONS,
     TASK_TYPES,
     MilestoneStatus,
     ProjectStatus,
+    SuspendReason,
     TaskStatus,
     assert_task_transit,
     assert_transit,
@@ -60,8 +62,17 @@ _ASSIGNABLE_MEMBER_ROLES: Final[frozenset[str]] = frozenset(
     {"MEMBER", "DEV", "TEST", "IMPL", "OPS", "DESIGN", "SALES"}
 )
 #: 组内角色中文名（变更留痕与前端文案共用一套说法）
-_MEMBER_ROLE_TEXT: Final[dict[str, str]] = {
-    "PM": "项目经理",
+#: 暂停原因中文：变更留痕、通知与前端展示共用
+_SUSPEND_REASON_TEXT: Final[dict[str, str]] = {
+    SuspendReason.ENV_NOT_READY: "环境未就绪",
+    SuspendReason.REQUIREMENT_CHANGE: "需求变更",
+    SuspendReason.RESOURCE_SHORTAGE: "资源不足",
+    SuspendReason.CUSTOMER_REASON: "客户或外部原因",
+    SuspendReason.PRIORITY_ADJUST: "优先级调整",
+    SuspendReason.OTHER: "其他",
+}
+
+_MEMBER_ROLE_TEXT: Final[dict[str, str]] = {    "PM": "项目经理",
     "DIRECTOR": "总监",
     "MEMBER": "成员",
     "DEV": "开发",
@@ -1013,16 +1024,39 @@ async def reject_project(
 
 
 async def change_status(
-    session: AsyncSession, project_id: int, target: str, operator_id: int, reason: str = ""
+    session: AsyncSession,
+    project_id: int,
+    target: str,
+    operator_id: int,
+    reason: str = "",
+    *,
+    suspend_reason: str = "",
+    suspend_note: str = "",
 ) -> PrjProject:
     """通用状态流转（启动 / 挂起 / 完成 / 关闭 / 终止；验收为历史状态，仅保留关闭出口）。
 
-    状态确有变化时写一条「变更项目状态」留痕，`reason` 留空时按状态变化自动生成。
+    暂停必须选择原因（`suspend_reason`），备注可选；恢复或其他流转会清空暂停原因，
+    历史仍留在变更记录里。状态确有变化时写一条「变更项目状态」留痕，`reason`
+    留空时按状态变化自动生成。
     """
     project = await _get_project(session, project_id)
     before_status = project.status
     project.status = assert_transit(project.status, target)
     project.update_by = operator_id
+    log_reason = reason
+    if project.status == ProjectStatus.SUSPENDED:
+        code = (suspend_reason or "").strip().upper()
+        if code not in SUSPEND_REASONS:
+            raise BizRuleError("请选择暂停原因")
+        note = (suspend_note or "").strip()[:200]
+        project.suspend_reason = code
+        project.suspend_note = note
+        log_reason = f"暂停原因：{_SUSPEND_REASON_TEXT.get(code, code)}"
+        if note:
+            log_reason += f"（{note}）"
+    else:
+        project.suspend_reason = ""
+        project.suspend_note = ""
     if project.status == ProjectStatus.IN_PROGRESS and project.actual_start is None:
         project.actual_start = date.today().isoformat()
     if project.status == ProjectStatus.COMPLETED and project.actual_end is None:
@@ -1035,12 +1069,12 @@ async def change_status(
         session,
         project_id=project_id,
         title="变更项目状态",
-        reason=reason,
+        reason=log_reason,
         operator_id=operator_id,
         change_type="SCHEDULE",
         pairs=[("项目状态", _status_text(before_status), _status_text(project.status))],
     )
-    await _notify_project(session, "PROJECT_STATUS_CHANGED", project, operator_id, reason)
+    await _notify_project(session, "PROJECT_STATUS_CHANGED", project, operator_id, log_reason)
     return project
 
 

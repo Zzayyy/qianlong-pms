@@ -45,6 +45,9 @@ class PrjProject(Base, CommonMixin):
     version: Mapped[int] = mapped_column(Integer, default=0)
     remark: Mapped[str] = mapped_column(Text, default="")
     terminate_reason: Mapped[str] = mapped_column(Text, default="")
+    #: 暂停原因（编码）与备注：仅在已暂停状态展示，恢复/流转后清空，历史留在变更记录
+    suspend_reason: Mapped[str] = mapped_column(String(32), default="")
+    suspend_note: Mapped[str] = mapped_column(String(200), default="")
     # 项目级「自动通知」开关：1=开启（默认），0=关闭后不再为该项目的业务事件排队邮件
     notify_enabled: Mapped[int] = mapped_column(Integer, default=1)
 

@@ -76,6 +76,26 @@ export const ISSUE_REJECT_OPTIONS: Record<string, string[]> = {
   PROD: ['BROKER', 'OPS']
 }
 
+/** 项目暂停原因（`t_prj_project.suspend_reason`）：恢复前判断阻塞是否解除。 */
+export const PROJECT_SUSPEND_REASON: Record<string, DictItem> = {
+  ENV_NOT_READY: { label: '环境未就绪', type: 'warning' },
+  REQUIREMENT_CHANGE: { label: '需求变更', type: 'warning' },
+  RESOURCE_SHORTAGE: { label: '资源不足', type: 'warning' },
+  CUSTOMER_REASON: { label: '客户或外部原因', type: 'info' },
+  PRIORITY_ADJUST: { label: '优先级调整', type: 'info' },
+  OTHER: { label: '其他', type: 'info' }
+}
+
+/** 暂停原因下拉顺序。 */
+export const PROJECT_SUSPEND_REASON_OPTIONS = [
+  { value: 'ENV_NOT_READY', label: '环境未就绪' },
+  { value: 'REQUIREMENT_CHANGE', label: '需求变更' },
+  { value: 'RESOURCE_SHORTAGE', label: '资源不足' },
+  { value: 'CUSTOMER_REASON', label: '客户或外部原因' },
+  { value: 'PRIORITY_ADJUST', label: '优先级调整' },
+  { value: 'OTHER', label: '其他' }
+]
+
 /** 项目组内角色（`t_prj_member.role_in_project`）。 */
 export const MEMBER_ROLE: Record<string, DictItem> = {
   PM: { label: '项目经理', type: 'primary' },

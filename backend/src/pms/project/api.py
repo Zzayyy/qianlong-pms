@@ -202,6 +202,9 @@ def _project_out(
         "retroApproval": int(project.retro_approval or 0),
         "retroDue": project.retro_due,
         "terminateReason": project.terminate_reason,
+        # 暂停原因：仅在已暂停状态有效，恢复后清空
+        "suspendReason": project.suspend_reason,
+        "suspendNote": project.suspend_note,
         "notifyEnabled": project.notify_enabled is None or int(project.notify_enabled) == 1,
     }
 
@@ -281,6 +284,9 @@ class StatusIn(BaseModel):
 
     target: str = Field(min_length=2, max_length=32)
     reason: str = Field(default="", max_length=500)
+    #: 暂停原因（必填，取 SUSPEND_REASONS 编码）与备注（可选）
+    suspendReason: str = Field(default="", max_length=32)
+    suspendNote: str = Field(default="", max_length=200)
 
 
 class StageIn(BaseModel):
@@ -714,7 +720,13 @@ async def change_status(
     终止仍建议填写，会额外写入 `t_prj_project.terminate_reason` 供追溯。
     """
     project = await service.change_status(
-        session, project_id, body.target, context.user_id, reason=body.reason
+        session,
+        project_id,
+        body.target,
+        context.user_id,
+        reason=body.reason,
+        suspend_reason=body.suspendReason,
+        suspend_note=body.suspendNote,
     )
     await session.commit()
     return ok({"id": project.id, "status": project.status})

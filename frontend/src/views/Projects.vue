@@ -86,6 +86,8 @@ import {
   MEMBER_ROLE,
   NODE_STATUS,
   PROJECT_STATUS,
+  PROJECT_SUSPEND_REASON,
+  PROJECT_SUSPEND_REASON_OPTIONS,
   RISK_LEVEL,
   RISK_STATUS,
   dictOf,
@@ -170,6 +172,7 @@ const deptName = (id: unknown) =>
 
 /** 状态编码 → 文案/颜色统一走 `@/utils/dict`，避免页面出现 NOT_STARTED 这类裸编码。 */
 const statusMeta = (code: string) => dictOf(PROJECT_STATUS, code)
+const suspendReasonText = (code: string) => dictOf(PROJECT_SUSPEND_REASON, code).label
 const healthMeta = (code: string) => ({
   label: dictOf(HEALTH_STATUS, code).label,
   key: HEALTH_KEY[String(code || '')] || 'green'
@@ -2657,6 +2660,12 @@ const STATUS_ACTIONS: Record<string, { title: string; tip: string; confirm: stri
 }
 
 const doStatus = async (status: string) => {
+  // 暂停必须选原因：改用弹窗收集原因与备注，不再走简单 confirm
+  if (status === 'SUSPENDED') {
+    suspendForm.value = { reason: '', note: '' }
+    suspendVisible.value = true
+    return
+  }
   const action = STATUS_ACTIONS[status]
   if (action) {
     const resuming =
@@ -2684,6 +2693,31 @@ const doStatus = async (status: string) => {
   await load()
 }
 
+/** 暂停项目：原因必选、备注选填；恢复时后端会清空当前原因，历史留在变更记录。 */
+const suspendVisible = ref(false)
+const suspendSaving = ref(false)
+const suspendForm = ref({ reason: '', note: '' })
+
+const submitSuspend = async () => {
+  if (!suspendForm.value.reason) {
+    ElMessage.warning('请选择暂停原因')
+    return
+  }
+  suspendSaving.value = true
+  try {
+    await changeProjectStatus(detail.value.id, 'SUSPENDED', {
+      suspendReason: suspendForm.value.reason,
+      suspendNote: suspendForm.value.note.trim()
+    })
+    ElMessage.success(`项目已暂停（${suspendReasonText(suspendForm.value.reason)}）`)
+    suspendVisible.value = false
+    await refreshDetail()
+    await load()
+  } finally {
+    suspendSaving.value = false
+  }
+}
+
 /** 可终止的状态：草稿 / 已立项 / 进行中 / 已暂停（审批中走驳回，完成与验收后走关闭）。 */
 const canTerminate = computed(() =>
   ['DRAFT', 'APPROVED', 'IN_PROGRESS', 'SUSPENDED'].includes(String(detail.value.status || ''))
@@ -2709,7 +2743,7 @@ const doTerminate = async () => {
   } catch {
     return
   }
-  await changeProjectStatus(detail.value.id, 'TERMINATED', reason)
+  await changeProjectStatus(detail.value.id, 'TERMINATED', { reason })
   ElMessage.success('项目已终止')
   await refreshDetail()
   await load()
@@ -2918,11 +2952,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <div class="cell-sub">{{ row.projectCode }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="148">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusMeta(row.status).type">
-              {{ statusMeta(row.status).label }}
-            </el-tag>
+            <div class="project-status-cell">
+              <el-tag size="small" :type="statusMeta(row.status).type">
+                {{ statusMeta(row.status).label }}
+              </el-tag>
+              <el-tag
+                v-if="row.status === 'SUSPENDED' && row.suspendReason"
+                size="small"
+                type="info"
+                :title="row.suspendNote || ''"
+              >
+                {{ suspendReasonText(row.suspendReason) }}
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
         <!-- 当前阶段：进行中 / 已排期的优先，全部完成时显示「全部完成」 -->
@@ -3717,6 +3761,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               待补审批{{ detail.retroDue ? ` · 截止 ${detail.retroDue}` : '' }}
             </el-tag>
             <el-tag v-else-if="detail.retroApproval === 2" type="danger">补审批被驳回</el-tag>
+            <el-tag
+              v-if="detail.status === 'SUSPENDED' && detail.suspendReason"
+              type="info"
+              :title="detail.suspendNote || ''"
+            >
+              暂停原因：{{ suspendReasonText(detail.suspendReason) }}
+            </el-tag>
             <span class="health" :class="`is-${healthMeta(detail.health).key}`">
               <i></i>{{ healthMeta(detail.health).label }}
             </span>
@@ -5026,6 +5077,44 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-button @click="docUploadVisible = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="suspendVisible"
+      title="暂停项目"
+      width="min(460px, 94vw)"
+      append-to-body
+    >
+      <div class="suspend-form">
+        <div class="field">
+          <label>暂停原因 <em>*</em></label>
+          <el-select v-model="suspendForm.reason" placeholder="请选择暂停原因" style="width: 100%">
+            <el-option
+              v-for="item in PROJECT_SUSPEND_REASON_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>备注<span class="optional">选填，200 字以内</span></label>
+          <el-input
+            v-model="suspendForm.note"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="补充说明，如预计恢复时间、阻塞事项"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="suspendVisible = false">取消</el-button>
+        <el-button type="warning" :loading="suspendSaving" @click="submitSuspend">
+          暂停项目
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -5195,6 +5284,20 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 11.5px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+/* 状态 + 暂停原因：并排展示，窄列自动换行 */
+.project-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 暂停原因弹窗：字段纵向排列 */
+.suspend-form {
+  display: grid;
+  gap: 14px;
 }
 
 /* 当前阶段副标题固定一行，超出省略，hover 看全文 */
