@@ -3791,7 +3791,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     <div v-if="isDetailView" class="detail-page">
       <div class="detail-bar">
         <el-button link :icon="ArrowLeft" @click="backToList">返回项目列表</el-button>
-        <span class="detail-bar-tip">项目详情</span>
       </div>
 
       <div
@@ -6301,13 +6300,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .detail-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.detail-bar-tip {
-  font-size: 12px;
-  color: var(--pms-text-3);
+  margin-bottom: 8px;
 }
 
 .detail-card {

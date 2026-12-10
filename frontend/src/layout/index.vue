@@ -1600,7 +1600,8 @@ const markAllNotices = async () => {
   transition:
     background-color 0.16s ease,
     color 0.16s ease,
-    border-color 0.16s ease;
+    border-color 0.16s ease,
+    box-shadow 0.18s ease;
 }
 
 .tab:hover {
@@ -1615,9 +1616,19 @@ const markAllNotices = async () => {
 
 .tab.is-active {
   background: var(--pms-primary-selected);
-  border-color: var(--pms-brand-line);
+  border-color: var(--pms-primary);
   color: var(--pms-primary-deep);
   font-weight: 600;
+  /* 选中页签边缘的轻微发光，键盘聚焦时再强化一圈 */
+  box-shadow:
+    0 0 0 2px rgba(53, 109, 243, 0.12),
+    0 2px 8px rgba(53, 109, 243, 0.18);
+}
+
+.tab.is-active:focus-visible {
+  box-shadow:
+    0 0 0 3px rgba(53, 109, 243, 0.22),
+    0 2px 10px rgba(53, 109, 243, 0.26);
 }
 
 .tab.is-active .tab-icon {
