@@ -711,6 +711,7 @@ def _filters(
     reporter_id: int = 0,
     resolved_by: int = 0,
     rejected: bool = False,
+    reject_source: str = "",
 ) -> list[ColumnElement[bool]]:
     """构造查询条件（列表与计数共用）。"""
     conditions: list[ColumnElement[bool]] = [IssIssue.deleted == 0]
@@ -734,6 +735,8 @@ def _filters(
         conditions.append(IssIssue.resolved_by == resolved_by)
     if rejected:
         conditions.append(IssIssue.reject_source != "")
+    if reject_source:
+        conditions.append(IssIssue.reject_source == reject_source.upper())
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -761,6 +764,7 @@ async def list_issues(
     reporter_id: int = 0,
     resolved_by: int = 0,
     rejected: bool = False,
+    reject_source: str = "",
     offset: int = 0,
     limit: int = 10,
 ) -> list[IssIssue]:
@@ -780,6 +784,7 @@ async def list_issues(
                 reporter_id=reporter_id,
                 resolved_by=resolved_by,
                 rejected=rejected,
+                reject_source=reject_source,
             )
         )
         .order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
@@ -804,6 +809,7 @@ async def count_issues(
     reporter_id: int = 0,
     resolved_by: int = 0,
     rejected: bool = False,
+    reject_source: str = "",
 ) -> int:
     """问题条数（与列表条件一致）。"""
     result = await session.execute(
@@ -820,6 +826,7 @@ async def count_issues(
                 reporter_id=reporter_id,
                 resolved_by=resolved_by,
                 rejected=rejected,
+                reject_source=reject_source,
             )
         )
     )

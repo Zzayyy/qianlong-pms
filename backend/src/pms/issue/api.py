@@ -238,10 +238,12 @@ async def list_issues(
     reporterId: Annotated[int, Query()] = 0,
     resolvedById: Annotated[int, Query()] = 0,
     rejected: Annotated[bool, Query()] = False,
+    rejectSource: Annotated[str, Query()] = "",
 ) -> object:
     """分页查询问题；`issueType` 区分 Bug（BUG）与生产问题（PROD）。
 
-    `rejected=true` 只看被驳回待返工的（状态仍在待处理，带驳回来源）。
+    `rejected=true` 只看被驳回待返工的（状态仍在待处理，带驳回来源）；
+    `rejectSource` 再按驳回方收窄（TEST / BROKER / OPS）。
     """
     filters = {
         "issue_type": issueType,
@@ -255,6 +257,7 @@ async def list_issues(
         "reporter_id": reporterId,
         "resolved_by": resolvedById,
         "rejected": rejected,
+        "reject_source": rejectSource,
     }
     rows = await service.list_issues(
         session,

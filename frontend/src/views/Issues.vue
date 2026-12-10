@@ -12,7 +12,7 @@ import {
   type IssueItem
 } from '@/api'
 import { htmlToText } from '@/utils/richText'
-import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
+import { ISSUE_REJECT_OPTIONS, ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
 
@@ -61,17 +61,25 @@ const stateMeta = (row: any) =>
 const isRejected = (row: any) => row.status !== 'CLOSED' && Boolean(row.rejectSource)
 const rejectMeta = (row: any) => dictOf(ISSUE_REJECT_SOURCE, row.rejectSource)
 
-/** 状态筛选：已关闭按结论拆开，查询时再拆回 status + resolution。 */
-const STATUS_FILTERS: { value: string; label: string }[] = [
-  { value: 'OPEN', label: '待处理' },
-  { value: 'REJECTED', label: '被驳回待返工' },
-  { value: 'CLOSED', label: '已关闭（全部）' },
-  { value: 'CLOSED:FIXED', label: '已解决' },
-  { value: 'CLOSED:REJECTED', label: '不予处理' },
-  { value: 'CLOSED:DUPLICATE', label: '重复' },
-  { value: 'CLOSED:CANNOT_REPRO', label: '无法复现' },
-  { value: 'CLOSED:DEFERRED', label: '遗留' }
-]
+/** 状态筛选：已关闭按结论拆开，驳回按驳回方拆开（Bug 只有测试一种）。 */
+const STATUS_FILTERS = computed(() => {
+  const rejectFilters = (ISSUE_REJECT_OPTIONS[issueType.value] || []).map((code) => ({
+    value: `REJECTED:${code}`,
+    label: ISSUE_REJECT_SOURCE[code]?.label || code
+  }))
+  return [
+    { value: 'OPEN', label: '待处理' },
+    // 生产问题有券商 / 运维两个驳回方，保留一个「全部驳回」入口
+    ...(isProd.value ? [{ value: 'REJECTED', label: '被驳回待返工' }] : []),
+    ...rejectFilters,
+    { value: 'CLOSED', label: '已关闭（全部）' },
+    { value: 'CLOSED:FIXED', label: '已解决' },
+    { value: 'CLOSED:REJECTED', label: '不予处理' },
+    { value: 'CLOSED:DUPLICATE', label: '重复' },
+    { value: 'CLOSED:CANNOT_REPRO', label: '无法复现' },
+    { value: 'CLOSED:DEFERRED', label: '遗留' }
+  ]
+})
 
 const options = ref<IssueFormOptions>({
   projects: [],
@@ -131,10 +139,13 @@ const loadOptions = async () => {
 }
 
 const load = async () => {
+  /** 驳回不是独立状态：查待处理 + 驳回来源，`REJECTED:TEST` 可再按驳回方收窄。 */
+  // el-select 清空后 v-model 可能拿到 undefined，先归一化为空串再判断
+  const statusFilter = String(filterStatus.value || '')
+  const rejectedOnly = statusFilter.startsWith('REJECTED')
+  const [statusValue, resolutionValue] = statusFilter.split(':')
+  const rejectSource = rejectedOnly && resolutionValue ? resolutionValue : undefined
   loading.value = true
-  /** 「被驳回待返工」不是独立状态：查待处理 + 驳回来源非空。 */
-  const rejectedOnly = filterStatus.value === 'REJECTED'
-  const [statusValue, resolutionValue] = String(filterStatus.value || '').split(':')
   try {
     const data = await listIssues({
       issueType: issueType.value,
@@ -150,6 +161,7 @@ const load = async () => {
           : statusValue || undefined,
       resolution: statusLocked.value || rejectedOnly ? undefined : resolutionValue || undefined,
       rejected: rejectedOnly || undefined,
+      rejectSource,
       severity: filterSeverity.value || undefined,
       ownerId: scope.value === 'MINE_OWNER' ? me.value : undefined,
       reporterId: scope.value === 'MINE_REPORTER' ? me.value : undefined,
@@ -188,9 +200,10 @@ const onSearch = () => {
 
 /** 切换视角：由我解决时锁定状态为已关闭，切走时把锁定值还原。 */
 const onScopeChange = () => {
+  const current = String(filterStatus.value || '')
   if (statusLocked.value) {
     filterStatus.value = 'CLOSED'
-  } else if (filterStatus.value.startsWith('CLOSED')) {
+  } else if (current.startsWith('CLOSED')) {
     filterStatus.value = ''
   }
   onSearch()
@@ -305,6 +318,10 @@ const syncWidth = () => {
 
 /** 同一个组件在两个菜单下复用，切换路由时按新类型重查。 */
 watch(issueType, () => {
+  // 驳回来源按类型区分：Bug 的「测试驳回」在生产问题里不存在，先清掉
+  if (!STATUS_FILTERS.value.some((item) => item.value === filterStatus.value)) {
+    filterStatus.value = ''
+  }
   page.value.pageNum = 1
   load()
 })
