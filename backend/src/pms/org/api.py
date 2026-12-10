@@ -451,6 +451,9 @@ async def user_list(
     user_ids = [user.id for user in users]
     role_names = await service.list_user_role_names(session, user_ids)
     manager_names = await service.list_user_manager_names(session, user_ids)
+    approve_user_ids = await service.users_with_permission(
+        session, user_ids, "project:approve"
+    )
     items = [
         {
             "id": user.id,
@@ -465,6 +468,8 @@ async def user_list(
             "lockedUntil": user.locked_until,
             "mustChangePassword": bool(user.must_change_password),
             "roles": role_names.get(user.id, []),
+            #: 是否通过生效角色拥有「立项审批」权限，人员管理列表直接打标
+            "canApproveProject": user.id in approve_user_ids,
         }
         for user in users
     ]

@@ -1267,6 +1267,8 @@ export interface RoleItem {
   sort: number
   userCount: number
   permCount: number
+  /** 是否带「项目周期 › 立项审批」权限（project:approve） */
+  approveProject?: boolean
 }
 
 export interface PermissionItem {

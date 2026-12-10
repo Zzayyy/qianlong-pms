@@ -965,6 +965,31 @@ async def get_role(session: AsyncSession, role_id: int) -> SysRole:
     return role
 
 
+async def users_with_permission(
+    session: AsyncSession, user_ids: list[int], perm_code: str
+) -> set[int]:
+    """批量判断用户是否通过生效角色拿到某个权限点（用于列表提示，不做鉴权）。"""
+    ids = [int(item) for item in user_ids if item]
+    if not ids:
+        return set()
+    rows = await session.execute(
+        select(SysUserRole.user_id)
+        .join(SysRole, SysRole.id == SysUserRole.role_id)
+        .join(SysRolePermission, SysRolePermission.role_id == SysRole.id)
+        .join(SysPermission, SysPermission.id == SysRolePermission.perm_id)
+        .where(
+            SysUserRole.user_id.in_(ids),
+            SysUserRole.deleted == 0,
+            SysRole.deleted == 0,
+            SysRole.status == "ENABLED",
+            SysRolePermission.deleted == 0,
+            SysPermission.deleted == 0,
+            SysPermission.perm_code == perm_code,
+        )
+    )
+    return {int(value) for value in rows.scalars().all()}
+
+
 async def list_roles_with_stats(session: AsyncSession) -> list[dict[str, object]]:
     """角色列表（附用户数与权限数，供管理页展示）。"""
     roles = list(
@@ -996,6 +1021,29 @@ async def list_roles_with_stats(session: AsyncSession) -> list[dict[str, object]
             )
         ).all()
     }
+    # 哪些角色带「立项审批」：列表直接打标，避免管理员逐个点开看权限树
+    approve_role_ids: set[int] = set()
+    approve_perm_id = (
+        await session.execute(
+            select(SysPermission.id).where(
+                SysPermission.perm_code == "project:approve", SysPermission.deleted == 0
+            )
+        )
+    ).scalar_one_or_none()
+    if approve_perm_id is not None:
+        approve_role_ids = {
+            int(value)
+            for value in (
+                await session.execute(
+                    select(SysRolePermission.role_id).where(
+                        SysRolePermission.perm_id == approve_perm_id,
+                        SysRolePermission.deleted == 0,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
     return [
         {
             "id": role.id,
@@ -1008,6 +1056,8 @@ async def list_roles_with_stats(session: AsyncSession) -> list[dict[str, object]
             "status": role.status,
             "userCount": user_counts.get(role.id, 0),
             "permCount": perm_counts.get(role.id, 0),
+            #: 是否带「项目周期 › 立项审批」权限（project:approve）
+            "approveProject": role.id in approve_role_ids,
         }
         for role in roles
     ]

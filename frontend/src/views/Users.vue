@@ -495,6 +495,19 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span v-else class="cell-muted">未分配</span>
           </template>
         </el-table-column>
+        <el-table-column label="审批" width="86" class-name="pms-mobile-hide">
+          <template #default="{ row }">
+            <el-tag
+              v-if="row.canApproveProject"
+              size="small"
+              type="success"
+              title="通过生效角色获得 project:approve，可审批项目立项"
+            >
+              可审批
+            </el-tag>
+            <span v-else class="cell-muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="140" class-name="pms-mobile-hide">
           <template #default="{ row }">
             <span class="status-tags">

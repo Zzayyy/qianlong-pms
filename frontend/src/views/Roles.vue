@@ -81,6 +81,11 @@ const menuCodeSet = new Set(MENU_PERMISSIONS.map((item) => item.code))
 const permByCode = computed(
   () => new Map(perms.value.map((perm) => [perm.permCode, perm]))
 )
+/** 当前角色是否可审批立项：勾选「项目周期 › 立项审批」后生效 */
+const canApproveCurrent = computed(() => {
+  const permId = permByCode.value.get('project:approve')?.id
+  return Boolean(permId) && checked.value.includes(String(permId))
+})
 
 /** 菜单权限按模块分组；权限表里没有的编码自动跳过 */
 const menuGroups = computed(() =>
@@ -336,6 +341,14 @@ onMounted(load)
               <span class="role-name">{{ role.roleName }}</span>
               <el-tag v-if="role.builtin" size="small" effect="plain">内置</el-tag>
               <el-tag v-if="role.status !== 'ENABLED'" type="info" size="small">停用</el-tag>
+              <el-tag
+                v-if="role.approveProject"
+                type="success"
+                size="small"
+                title="该角色拥有 project:approve，可审批项目立项"
+              >
+                可审批
+              </el-tag>
             </span>
             <span class="role-line role-meta">
               <span class="role-code">{{ role.roleCode }}</span>
@@ -352,6 +365,7 @@ onMounted(load)
             <h3>
               {{ current.roleName }}
               <span class="detail-code">{{ current.roleCode }}</span>
+              <el-tag v-if="canApproveCurrent" type="success" size="small">可审批立项</el-tag>
             </h3>
             <p class="detail-sub">
               数据范围：{{ scopeLabels[current.dataScope] || current.dataScope }}
