@@ -13,10 +13,12 @@ import {
   weeklyOptions,
   weeklySummary,
   type WeeklyOptions,
+  type WeeklyParticipationRow,
   type WeeklySummaryData,
   type WeeklySummaryRow
 } from '@/api'
 import { mondayOf, toWeekStart, weekLabelOf } from '@/utils/weekly'
+import { useUserStore } from '@/stores/user'
 
 defineOptions({ name: 'WeeklySummaryPage' })
 
@@ -35,6 +37,16 @@ interface DeptNode {
 type TagTone = 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
 const router = useRouter()
+const userStore = useUserStore()
+
+/** 非全公司范围的账号（如部门领导）默认只看自己部门，避免「全部部门」被误认为全公司。 */
+const scopedDefaultDept = () =>
+  userStore.profile?.allScope === false ? String(userStore.profile.deptId || '') : ''
+
+const isScopedUser = computed(() => userStore.profile?.allScope === false)
+const deptPlaceholder = computed(() =>
+  isScopedUser.value ? '全部可见部门' : '全部部门'
+)
 
 const loading = ref(false)
 const weekStart = ref(mondayOf())
@@ -85,6 +97,12 @@ const EMPTY_STATS = {
 
 const summary = computed(() => data.value?.summary || EMPTY_STATS)
 const departments = computed(() => data.value?.departments || [])
+/** 部门视图补充：本部门成员参与、归属其他部门的项目（只读，不计入应报统计）。 */
+const participation = computed<WeeklyParticipationRow[]>(
+  () => data.value?.participation || []
+)
+/** 部门成员的日志与填写率在「人员看板」，这里只给入口。 */
+const canViewPersonBoard = computed(() => userStore.has('report:person:view'))
 const weekLabel = computed(() => data.value?.weekLabel || weekLabelOf(weekStart.value))
 
 const summaryCards = computed(() => [
@@ -163,6 +181,20 @@ const scopeLabel = computed(() => {
   return `${dept?.deptName || '所选部门'}${includeSub.value ? '及下级' : ''}`
 })
 
+/** 空列表原因：本页按「项目归属部门」统计，部门名下无项目时容易被误认为筛选失效。 */
+const emptyDescription = computed(() => {
+  const noOwned = deptId.value && (data.value?.allProjectCount ?? 0) === 0
+  if (noOwned && participation.value.length) {
+    return `${scopeLabel.value}在所选周没有归属项目，下方列出其成员参与的其他部门项目（只读参考）`
+  }
+  if (status.value) return '当前状态筛选下没有项目'
+  if (projectId.value) return '所选项目不在当前筛选范围内'
+  if (noOwned) {
+    return `${scopeLabel.value}在所选周没有归属项目；本页按项目归属部门统计，成员参与的其他部门项目也不计入`
+  }
+  return '当前筛选条件下没有项目'
+})
+
 const loadOptions = async () => {
   const [opts, depts] = await Promise.all([
     weeklyOptions().catch(() => null),
@@ -177,6 +209,10 @@ const loadOptions = async () => {
     parentId: String(item.parentId || ''),
     deptName: item.deptName
   }))
+  const ownDeptId = scopedDefaultDept()
+  if (ownDeptId && deptRows.value.some((item) => item.id === ownDeptId)) {
+    deptId.value = ownDeptId
+  }
 }
 
 const load = async () => {
@@ -223,7 +259,7 @@ const onIncludeSubChange = (value: boolean | string | number) => {
 }
 
 const resetFilters = () => {
-  deptId.value = ''
+  deptId.value = scopedDefaultDept()
   includeSub.value = true
   projectId.value = ''
   status.value = ''
@@ -287,7 +323,7 @@ onMounted(async () => {
           default-expand-all
           filterable
           clearable
-          placeholder="全部部门"
+          :placeholder="deptPlaceholder"
           class="f-dept"
           @change="onDeptChange"
         />
@@ -423,7 +459,60 @@ onMounted(async () => {
         </el-collapse-item>
       </el-collapse>
 
-      <el-empty v-else description="当前筛选条件下没有项目" :image-size="64" />
+      <el-empty v-else :description="emptyDescription" :image-size="64" />
+    </div>
+
+    <div v-if="participation.length" class="pms-card list-card">
+      <div class="list-head">
+        <h3>
+          参与项目
+          <span class="list-note">
+            {{ scopeLabel }}成员参与 · 共 {{ participation.length }} 个
+          </span>
+        </h3>
+        <span class="list-filter-note">
+          只读参考，周报由各项目 PM 生成与确认，不计入上方应报统计
+          <el-button
+            v-if="canViewPersonBoard"
+            link
+            type="primary"
+            class="list-link"
+            @click="router.push('/person-board')"
+          >
+            成员填写情况
+          </el-button>
+        </span>
+      </div>
+
+      <el-table :data="participation" size="small" class="summary-table">
+        <el-table-column label="项目" min-width="200">
+          <template #default="{ row }">
+            <div class="project-cell">
+              <span class="project-name">{{ row.projectName }}</span>
+              <span class="project-code">{{ row.projectCode }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="归属部门" width="130">
+          <template #default="{ row }">{{ row.deptName || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="项目经理" width="110">
+          <template #default="{ row }">{{ row.pmName || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="参与人数" width="100" class-name="pms-mobile-hide">
+          <template #default="{ row }">{{ row.memberCount }} 人</template>
+        </el-table-column>
+        <el-table-column label="周报状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="statusTone(row.reportStatus)" size="small">
+              {{ statusLabel(row.reportStatus) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="确认人" width="100" class-name="pms-mobile-hide">
+          <template #default="{ row }">{{ row.confirmName || '—' }}</template>
+        </el-table-column>
+      </el-table>
     </div>
   </div>
 </template>
@@ -599,6 +688,12 @@ onMounted(async () => {
 .list-filter-note {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+
+.list-link {
+  margin-left: 6px;
+  font-size: 12px;
+  vertical-align: baseline;
 }
 
 .dept-collapse {

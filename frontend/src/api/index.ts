@@ -534,12 +534,29 @@ export interface WeeklySummaryStats {
   confirmRate: number
 }
 
+/** 本部门成员参与、但项目归属其他部门的项目（部门视图只读参考）。 */
+export interface WeeklyParticipationRow {
+  projectId: string
+  projectCode: string
+  projectName: string
+  deptId: string
+  deptName: string
+  pmName: string
+  /** 本部门参与人数（按人去重） */
+  memberCount: number
+  reportStatus: 'GENERATED' | 'CONFIRMED' | 'MISSING'
+  confirmName: string
+  confirmTime: string
+}
+
 export interface WeeklySummaryData {
   weekStart: string
   weekEnd: string
   weekLabel: string
   summary: WeeklySummaryStats
   departments: WeeklySummaryDept[]
+  /** 本部门成员参与的其他部门项目；全公司范围且未选部门时为空 */
+  participation: WeeklyParticipationRow[]
   filteredCount: number
   /** 状态筛选前的项目数（仍受周次/部门/项目筛选影响） */
   allProjectCount: number

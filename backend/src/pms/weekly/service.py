@@ -49,7 +49,7 @@ from pms.worklog.rules import WorklogStatus, round_hours
 
 logger = get_logger(__name__)
 
-#: 项目周报查看权限点（仅授予公司领导 / PMO / 部门领导）
+#: 项目周报查看权限点（仅授予 ADMIN / EXEC / PMO 等全公司范围角色）
 PROJECT_WEEKLY_VIEW_PERM: Final[str] = "weekly:project:view"
 
 #: 参与自动生成的活跃项目状态
@@ -375,6 +375,67 @@ async def _dept_meta(session: AsyncSession, dept_ids: set[int]) -> dict[int, dic
         }
         for dept_id, dept_name, level, sort in rows
     }
+
+
+async def _participating_projects(
+    session: AsyncSession,
+    *,
+    dept_ids: list[int],
+    exclude_ids: set[int],
+    project_id: int = 0,
+) -> list[PrjProject]:
+    """本部门成员参与、但项目归属部门不在本部门的项目（周报汇总只读参考）。
+
+    参与关系取项目成员表；`SECRET` 项目仅对成员 / PM / 归属部门可见，
+    这里整体排除，避免部门视图额外暴露密级项目。
+    """
+    member_project_ids = (
+        select(PrjMember.project_id)
+        .join(SysUser, SysUser.id == PrjMember.user_id)
+        .where(
+            PrjMember.deleted == 0,
+            SysUser.deleted == 0,
+            SysUser.dept_id.in_(dept_ids or [0]),
+        )
+    )
+    conditions = [
+        PrjProject.deleted == 0,
+        PrjProject.id.in_(member_project_ids),
+        PrjProject.secret_level != "SECRET",
+    ]
+    if project_id:
+        conditions.append(PrjProject.id == project_id)
+    rows = (
+        (await session.execute(select(PrjProject).where(*conditions)))
+        .scalars()
+        .all()
+    )
+    return [item for item in rows if int(item.id) not in exclude_ids]
+
+
+async def _dept_member_counts(
+    session: AsyncSession, project_ids: set[int], dept_ids: list[int]
+) -> dict[int, int]:
+    """参与项目里本部门成员数（按人去重）。"""
+    if not project_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                PrjMember.project_id,
+                func.count(func.distinct(PrjMember.user_id)),
+            )
+            .join(SysUser, SysUser.id == PrjMember.user_id)
+            .where(
+                PrjMember.deleted == 0,
+                SysUser.deleted == 0,
+                PrjMember.project_id.in_(project_ids),
+                SysUser.dept_id.in_(dept_ids or [0]),
+            )
+            .group_by(PrjMember.project_id)
+        )
+    ).all()
+    return {int(project_id): int(count) for project_id, count in rows}
 
 
 async def _dept_subtree(session: AsyncSession, dept_ids: list[int]) -> list[int]:
@@ -993,6 +1054,19 @@ async def project_weekly_summary(
     )
 
     project_ids = [int(project.id) for project in projects]
+
+    # 部门视图补充：本部门成员参与、但归属于其他部门的项目，只读参考，
+    # 不计入应报项目与收齐率（周报责任仍在各项目 PM）。
+    owned_ids = set(project_ids)
+    participating: list[PrjProject] = []
+    if dept_ids is not None:
+        participating = await _participating_projects(
+            session,
+            dept_ids=dept_ids,
+            exclude_ids=owned_ids,
+            project_id=project_id,
+        )
+    project_ids += [int(project.id) for project in participating]
     reports: list[WkWeekly] = []
     if project_ids:
         reports = list(
@@ -1026,14 +1100,31 @@ async def project_weekly_summary(
             and _project_in_week(project, start, end)
         )
     ]
+    participating = [
+        project
+        for project in participating
+        if int(project.id) in report_by_project
+        or (
+            str(project.status) in _ACTIVE_STATUSES
+            and _project_in_week(project, start, end)
+        )
+    ]
 
     user_names = await _user_name_map(
         session,
         {int(project.pm_id or 0) for project in projects if project.pm_id}
+        | {int(project.pm_id or 0) for project in participating if project.pm_id}
         | {int(report.confirm_by or 0) for report in reports if report.confirm_by},
     )
     dept_meta = await _dept_meta(
-        session, {int(project.dept_id or 0) for project in projects}
+        session,
+        {int(project.dept_id or 0) for project in projects}
+        | {int(project.dept_id or 0) for project in participating},
+    )
+    member_counts = await _dept_member_counts(
+        session,
+        {int(project.id) for project in participating},
+        dept_ids or [],
     )
 
     rows: list[dict[str, object]] = []
@@ -1073,6 +1164,46 @@ async def project_weekly_summary(
                 "weekLabel": week_label(start),
             }
         )
+
+    participation_rows: list[dict[str, object]] = []
+    for project in participating:
+        project_report = report_by_project.get(int(project.id))
+        dept_key = int(project.dept_id or 0)
+        participation_rows.append(
+            {
+                "projectId": str(project.id),
+                "projectCode": project.project_code,
+                "projectName": project.project_name,
+                "deptId": str(dept_key),
+                "deptName": str((dept_meta.get(dept_key) or {}).get("name") or "")
+                or "未分配部门",
+                "pmName": user_names.get(int(project.pm_id or 0), ""),
+                "memberCount": int(member_counts.get(int(project.id), 0)),
+                "reportStatus": (
+                    str(project_report.status)
+                    if project_report is not None
+                    else "MISSING"
+                ),
+                "confirmName": user_names.get(int(project_report.confirm_by or 0), "")
+                if project_report is not None
+                else "",
+                "confirmTime": _time_text(project_report.confirm_time)
+                if project_report is not None
+                else "",
+            }
+        )
+    if status:
+        participation_rows = [
+            row for row in participation_rows if row["reportStatus"] == status
+        ]
+    participation_rows.sort(
+        key=lambda row: (
+            {"MISSING": 0, "GENERATED": 1, "CONFIRMED": 2}.get(
+                str(row["reportStatus"]), 9
+            ),
+            str(row["projectName"]),
+        )
+    )
 
     all_project_count = len(rows)
     filtered = [row for row in rows if not status or row["reportStatus"] == status]
@@ -1142,6 +1273,7 @@ async def project_weekly_summary(
         "weekLabel": week_label(start),
         "summary": summary,
         "departments": departments,
+        "participation": participation_rows,
         "filteredCount": len(filtered),
         "allProjectCount": all_project_count,
     }
@@ -1158,7 +1290,7 @@ async def list_options(session: AsyncSession, context: AuthContext) -> dict[str,
             .order_by(PrjProject.id.desc())
         )
     elif context.has_permission(PROJECT_WEEKLY_VIEW_PERM):
-        # 部门领导等领导层：只列自己数据范围内的项目，避免下拉里出现无权查看的项目
+        # 非全公司范围但持有汇总权限（当前未授权给部门领导）：只列数据范围内项目
         scoped = select(PrjProject).where(
             PrjProject.deleted == 0, PrjProject.status.in_(_ACTIVE_STATUSES)
         )
@@ -1299,13 +1431,14 @@ async def _get(session: AsyncSession, report_id: int) -> WkWeekly:
 async def can_view_project_weekly(
     session: AsyncSession, context: AuthContext, project: PrjProject
 ) -> bool:
-    """项目周报可见性：项目经理 + 领导层。
+    """项目周报可见性：项目经理 + 管理汇总周报的角色。
 
     口径说明：
     - 项目经理（含组内 PM、PMO、公司领导、系统管理员）必须能看，否则自动生成的
       周报没人核对确认；
-    - 其他角色需具备 `weekly:project:view`，且项目归属部门在其数据范围内
-      （部门领导只看本部门及下级，避免跨部门窥探）；
+    - 其他角色需具备 `weekly:project:view`（当前只授予 ADMIN / EXEC / PMO 等
+      全公司范围角色），且项目归属部门在其数据范围内；
+    - 部门领导不再拥有该权限，只能看自己作为 PM 的项目周报；
     - 项目组成员、普通员工不再默认可见。
     """
     if await is_project_manager(session, context, project):

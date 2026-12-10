@@ -3176,6 +3176,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-select v-model="createForm.deptId" filterable clearable placeholder="默认总公司">
                 <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
               </el-select>
+              <span class="field-hint">
+                按交付责任部门选择，部门看板与周报汇总都按这个部门统计；留空即为总公司
+              </span>
             </div>
             <div class="field">
               <label>关联原始需求<span class="optional">可多选</span></label>
@@ -3558,6 +3561,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <el-select v-model="basicForm.deptId" filterable clearable placeholder="默认总公司">
             <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
           </el-select>
+          <span class="field-hint">
+            按交付责任部门选择，部门看板与周报汇总都按这个部门统计；留空即为总公司
+          </span>
         </div>
         <div class="field">
           <label>合同金额（元）</label>

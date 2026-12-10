@@ -210,6 +210,9 @@ _ROLE_VIEW_ALL: Final[tuple[str, ...]] = (
 ROLE_REVOKES: Final[tuple[tuple[str, str], ...]] = (
     ("DEPT_HEAD", "org:role:view"),
     ("EXEC", "org:role:view"),
+    # 周报汇总（项目维度督办视图）收口到 ADMIN / EXEC / PMO：
+    # 部门领导看不到可催办的项目，留在菜单里只会误导
+    ("DEPT_HEAD", "weekly:project:view"),
     # 产品档案维护收口到「产品总监」：其他角色只保留查看
     ("PMO", "crm:product:manage"),
     ("DEPT_HEAD", "crm:product:manage"),
@@ -357,8 +360,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "project:doc:upload",
             "project:task:manage",
             "project:approve",
-            "weekly:project:view",
-            # 部门领导可维护本部门周总结提示词（全局默认仍由 ADMIN / PMO 维护）
+            # 周报汇总只给「管理汇总周报」的角色（ADMIN / EXEC / PMO）：
+            # 部门领导无法催办其他部门的项目经理，给了也只会看到 0 个项目
             "weekly:prompt:manage",
             # 部门领导只看本部门看板，公司看板不授权
             "report:dept:view",
