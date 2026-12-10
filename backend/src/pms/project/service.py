@@ -6,7 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import (
@@ -80,6 +80,23 @@ class _UnsetType:
 
 
 UNSET = _UnsetType()
+
+#: 列表排序：终态项目沉底，未结束项目按健康度、状态优先级、计划结束日排序
+_TERMINAL_PROJECT_STATUSES: Final[frozenset[str]] = frozenset(
+    {"COMPLETED", "ACCEPTED", "CLOSED", "TERMINATED"}
+)
+_HEALTH_ORDER: Final[dict[str, int]] = {"RED": 0, "YELLOW": 1, "GREEN": 2}
+_STATUS_ORDER: Final[dict[str, int]] = {
+    "APPROVING": 0,
+    "IN_PROGRESS": 1,
+    "SUSPENDED": 2,
+    "APPROVED": 3,
+    "DRAFT": 4,
+}
+#: 列表可选排序：默认风险优先 / 最近更新 / 计划结束日 / 创建时间
+_PROJECT_SORT_MODES: Final[frozenset[str]] = frozenset(
+    {"default", "updated", "deadline", "created"}
+)
 
 _PROJECT_STATUS_TEXT: Final[dict[str, str]] = {
     "DRAFT": "草稿",
@@ -2154,8 +2171,15 @@ async def list_projects(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
+    sort: str = "default",
 ) -> list[PrjProject]:
-    """项目分页列表；`visibility` 由 API 层按当前用户算出，分页前就在库里过滤。"""
+    """项目分页列表；`visibility` 由 API 层按当前用户算出，分页前就在库里过滤。
+
+    排序：未结束优先（终态沉底）固定为第一档；`sort` 控制档内顺序——
+    `default` 风险优先（健康度 → 状态 → 计划结束日）、`updated` 最近更新、
+    `deadline` 计划结束日最近、`created` 创建时间最新；同条件用 id 兜底。
+    """
+    sort_mode = sort if sort in _PROJECT_SORT_MODES else "default"
     stmt = select(PrjProject).where(
         PrjProject.deleted == 0,
         *_project_filters(
@@ -2168,7 +2192,37 @@ async def list_projects(
             visibility=visibility,
         ),
     )
-    stmt = stmt.order_by(PrjProject.id.desc()).offset(offset).limit(limit)
+    # 未结束在前（终态沉底）对所有排序方式都成立，避免历史项目挤占第一屏
+    terminal_condition = PrjProject.status.in_(_TERMINAL_PROJECT_STATUSES)
+    order: list[object] = [case((terminal_condition, 1), else_=0)]
+    if sort_mode == "updated":
+        order += [PrjProject.update_time.desc(), PrjProject.id.desc()]
+    elif sort_mode == "deadline":
+        order += [
+            case((PrjProject.plan_end.is_(None), 1), else_=0),
+            PrjProject.plan_end.asc(),
+            PrjProject.id.desc(),
+        ]
+    elif sort_mode == "created":
+        order.append(PrjProject.id.desc())
+    else:
+        # 默认：风险优先。终态项目不参与计划日排序，统一按最近更新
+        plan_sort = case(
+            (PrjProject.status.in_(_TERMINAL_PROJECT_STATUSES), None),
+            else_=PrjProject.plan_end,
+        )
+        order += [
+            case(_HEALTH_ORDER, value=PrjProject.health, else_=9),
+            case(_STATUS_ORDER, value=PrjProject.status, else_=9),
+            case((plan_sort.is_(None), 1), else_=0),
+            plan_sort.asc(),
+            case(
+                (PrjProject.status.in_(_TERMINAL_PROJECT_STATUSES), PrjProject.update_time),
+                else_=None,
+            ).desc(),
+            PrjProject.id.desc(),
+        ]
+    stmt = stmt.order_by(*order).offset(offset).limit(limit)
     result = await session.execute(stmt)
     return list(result.scalars().all())
 

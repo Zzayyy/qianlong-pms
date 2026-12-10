@@ -112,6 +112,14 @@ const keyword = ref('')
 const deptFilter = ref('')
 const pmFilter = ref('')
 const healthFilter = ref('')
+/** 列表排序：默认风险优先；终态项目始终沉底，由后端统一处理 */
+const sortMode = ref('default')
+const SORT_OPTIONS = [
+  { value: 'default', label: '风险优先' },
+  { value: 'updated', label: '最近更新' },
+  { value: 'deadline', label: '计划结束日' },
+  { value: 'created', label: '创建时间' }
+]
 const loading = ref(false)
 
 /**
@@ -1437,6 +1445,7 @@ const load = async () => {
       deptId: deptFilter.value || undefined,
       pmId: pmFilter.value || undefined,
       health: healthFilter.value || undefined,
+      sort: sortMode.value,
       scope: scopeFilter.value === 'all' ? undefined : scopeFilter.value
     })
     rows.value = data.list || []
@@ -1480,6 +1489,7 @@ const resetFilters = () => {
   deptFilter.value = ''
   pmFilter.value = ''
   healthFilter.value = ''
+  sortMode.value = 'default'
   scopeFilter.value = 'all'
   statusFilter.value = ''
   tab.value = 'RUNNING'
@@ -2879,6 +2889,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :key="code"
             :label="item.label"
             :value="code"
+          />
+        </el-select>
+        <el-select v-model="sortMode" class="f-sort" placeholder="排序方式" @change="search">
+          <el-option
+            v-for="item in SORT_OPTIONS"
+            :key="item.value"
+            :label="`排序：${item.label}`"
+            :value="item.value"
           />
         </el-select>
         <div class="filter-actions">
@@ -5140,6 +5158,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .filter-row :deep(.f-health) {
   flex: 0 0 132px;
+}
+
+.filter-row :deep(.f-sort) {
+  flex: 0 0 150px;
 }
 
 .filter-row :deep(.el-input),
