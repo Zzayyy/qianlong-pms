@@ -576,6 +576,41 @@ const requirementTagText = (item: any) => {
   return text.length > 16 ? `${text.slice(0, 16)}…` : text
 }
 
+/* ------------------------------ 健康度明细 ------------------------------ */
+const healthDetailVisible = ref(false)
+const HEALTH_LEVEL_META: Record<string, DictItem> = {
+  RED: { label: '风险', type: 'danger' },
+  YELLOW: { label: '预警', type: 'warning' },
+  GREEN: { label: '健康', type: 'success' },
+  'N/A': { label: '暂无数据', type: 'info' }
+}
+const healthDetail = computed(
+  () => detail.value?.healthDetail || { dimensions: [], disabled: [], note: '' }
+)
+const healthDimensions = computed(() => (healthDetail.value.dimensions || []) as any[])
+const healthSummary = computed(() => {
+  const dims = healthDimensions.value.filter(
+    (item) => item.level === 'RED' || item.level === 'YELLOW'
+  )
+  if (!dims.length) return '已启用指标均正常'
+  return dims.map((item) => `${item.label} ${item.display}`).join('；')
+})
+const healthProblemCount = computed(
+  () => healthDimensions.value.filter((item) => item.level === 'RED' || item.level === 'YELLOW').length
+)
+const HEALTH_LEVEL_RANK: Record<string, number> = { RED: 0, YELLOW: 1, GREEN: 2, 'N/A': 3 }
+/** CSS 类名：N/A 的斜杠不能直接进 class */
+const healthLevelClass = (level: string) =>
+  String(level || '') === 'N/A' ? 'na' : String(level || '').toLowerCase()
+/** 明细按严重程度排序：风险 → 预警 → 健康 → 暂无数据 */
+const sortedHealthDimensions = computed(() =>
+  [...healthDimensions.value].sort(
+    (a, b) => (HEALTH_LEVEL_RANK[String(a.level)] ?? 9) - (HEALTH_LEVEL_RANK[String(b.level)] ?? 9)
+  )
+)
+const healthLevelMeta = (level: string): DictItem =>
+  HEALTH_LEVEL_META[String(level || '')] || { label: level || '—', type: 'info' }
+
 /**
  * 列表页与详情页是两个实例，详情里的改动不会自动反映到缓存中的列表。
  * 监听列表会展示的字段，一经变化就自增版本号，让列表页重新取数。
@@ -3801,9 +3836,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             >
               暂停原因：{{ suspendReasonText(detail.suspendReason) }}
             </el-tag>
-            <span class="health" :class="`is-${healthMeta(detail.health).key}`">
-              <i></i>{{ healthMeta(detail.health).label }}
-            </span>
+            <el-tooltip
+              :content="`健康度：${healthMeta(detail.health).label} · ${healthSummary}`"
+              placement="top"
+            >
+              <button
+                type="button"
+                class="health health-btn"
+                :class="`is-${healthMeta(detail.health).key}`"
+                title="点击查看健康度明细"
+                @click="healthDetailVisible = true"
+              >
+                <i></i>{{ healthMeta(detail.health).label }}
+                <span class="health-more">明细<ChevronRight :size="11" :stroke-width="2" /></span>
+              </button>
+            </el-tooltip>
             <el-button v-if="canEdit && canManage" link type="primary" @click="openBasic">
               编辑信息
             </el-button>
@@ -5148,6 +5195,50 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="healthDetailVisible"
+      title="项目健康度"
+      width="min(560px, 94vw)"
+      append-to-body
+    >
+      <div class="health-summary-row">
+        <el-tag :type="dictOf(HEALTH_STATUS, detail.health).type" effect="light">
+          {{ dictOf(HEALTH_STATUS, detail.health).label }}
+        </el-tag>
+        <span class="health-note">
+          {{
+            healthDetail.note ||
+            (healthProblemCount ? `主要问题：${healthSummary}` : '已启用指标均正常')
+          }}
+        </span>
+      </div>
+      <div v-if="healthDimensions.length" class="health-dim-list">
+        <div class="health-dim-head">
+          <span>指标</span>
+          <span>当前值</span>
+          <span>判定</span>
+        </div>
+        <div
+          v-for="item in sortedHealthDimensions"
+          :key="item.key"
+          class="health-dim"
+          :class="`is-${healthLevelClass(item.level)}`"
+        >
+          <div class="health-dim-main">
+            <span class="health-dim-label">{{ item.label }}</span>
+            <span class="health-dim-hint">{{ item.hint }}</span>
+          </div>
+          <span class="health-dim-value" :class="`is-${healthLevelClass(item.level)}`">
+            {{ item.display }}
+          </span>
+          <el-tag size="small" :type="healthLevelMeta(item.level).type">
+            {{ healthLevelMeta(item.level).label }}
+          </el-tag>
+        </div>
+      </div>
+      <p v-else class="health-note">暂无可展示的健康度指标</p>
+    </el-dialog>
   </div>
 </template>
 
@@ -5398,6 +5489,137 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .health.is-red i {
   background: var(--pms-red);
+}
+
+/* 健康度徽标可点击看明细：字号对齐状态标签，右侧带「明细」提示 */
+.health-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.health-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.health-btn:hover {
+  color: var(--pms-primary);
+}
+
+.health-btn:hover .health-more {
+  color: var(--pms-primary);
+}
+
+.health-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--pms-text-2);
+}
+
+.health-note {
+  color: var(--pms-text-3);
+}
+
+.health-dim-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 表头与行共用三列：指标 / 当前值 / 判定 */
+.health-dim-head,
+.health-dim {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 76px;
+  align-items: center;
+  gap: 10px;
+}
+
+.health-dim-head {
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.health-dim-head span:nth-child(2),
+.health-dim-head span:nth-child(3) {
+  text-align: right;
+}
+
+.health-dim {
+  padding: 9px 10px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 8px;
+}
+
+.health-dim > .el-tag {
+  justify-self: end;
+}
+
+/* 异常项浅底高亮，扫一眼先看到是哪一项 */
+.health-dim.is-red {
+  border-color: var(--pms-danger-line);
+  background: var(--pms-danger-weak);
+}
+
+.health-dim.is-yellow {
+  border-color: var(--pms-warn-line);
+  background: var(--pms-warn-weak);
+}
+
+.health-dim.is-na {
+  border-style: dashed;
+}
+
+.health-dim-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.health-dim-label {
+  font-size: 13px;
+  color: var(--pms-text);
+}
+
+.health-dim-hint {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.health-dim-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--pms-text-2);
+  text-align: right;
+}
+
+.health-dim-value.is-red {
+  color: var(--pms-danger);
+}
+
+.health-dim-value.is-yellow {
+  color: var(--pms-warn);
+}
+
+.health-dim-value.is-na {
+  font-weight: 400;
+  color: var(--pms-text-3);
 }
 
 .progress-cell {

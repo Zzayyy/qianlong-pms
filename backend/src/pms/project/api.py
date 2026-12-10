@@ -631,8 +631,9 @@ async def project_detail(
     # 读取详情时顺带校准健康度：单项目计算开销小，避免列表长期停留在默认 GREEN
     from pms.report import service as report_service
 
-    health = await report_service.refresh_project_health(session, project_id)
-    data["health"] = health
+    health_detail = await report_service.project_health_snapshot(session, project_id)
+    data["health"] = health_detail["health"]
+    data["healthDetail"] = health_detail
     # 详情读取会写回计划进度与健康度，统一提交
     await session.commit()
     return ok(data)

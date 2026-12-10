@@ -869,6 +869,188 @@ async def _project_fill_rate(
     return round(submitted / required * 100, 2)
 
 
+def _health_dimensions(
+    metric: ProjectMetric, thresholds: HealthThresholds, project: PrjProject
+) -> list[dict[str, object]]:
+    """按维度拆解健康度：只返回已启用的维度，无法计算的维度标记为 N/A。
+
+    前端据此展示「哪一项把健康度拉红/拉黄」，阈值文案与配置保持一致。
+    """
+    items: list[dict[str, object]] = []
+    if thresholds.spi_enabled:
+        available = metric.planned_hours > 0
+        if not available:
+            level = "N/A"
+            display = "未维护计划工时"
+        else:
+            level = (
+                "RED"
+                if metric.spi < thresholds.spi_red
+                else "YELLOW"
+                if metric.spi < thresholds.spi_yellow
+                else "GREEN"
+            )
+            display = f"{metric.spi:.2f}"
+        items.append(
+            {
+                "key": "spi",
+                "label": "进度绩效 SPI",
+                "value": round(metric.spi, 4) if available else None,
+                "display": display,
+                "level": level,
+                "hint": (
+                    f"低于 {thresholds.spi_red:.2f} 判红；"
+                    f"低于 {thresholds.spi_yellow:.2f} 判黄"
+                ),
+            }
+        )
+    if thresholds.cpi_enabled:
+        available = metric.actual_hours > 0
+        if not available:
+            level = "N/A"
+            display = "暂无实际工时"
+        else:
+            level = "RED" if metric.cpi < thresholds.cpi_yellow else "GREEN"
+            display = f"{metric.cpi:.2f}"
+        items.append(
+            {
+                "key": "cpi",
+                "label": "成本绩效 CPI",
+                "value": round(metric.cpi, 4) if available else None,
+                "display": display,
+                "level": level,
+                "hint": f"低于 {thresholds.cpi_yellow:.2f} 判红",
+            }
+        )
+    if thresholds.delay_enabled:
+        available = project.plan_end is not None
+        if not available:
+            level = "N/A"
+            display = "未排期"
+        else:
+            level = (
+                "RED"
+                if metric.delay_days > thresholds.delay_red_days
+                else "YELLOW"
+                if metric.delay_days > thresholds.delay_yellow_days
+                else "GREEN"
+            )
+            display = f"{metric.delay_days} 天"
+        items.append(
+            {
+                "key": "delay",
+                "label": "项目延期",
+                "value": metric.delay_days if available else None,
+                "display": display,
+                "level": level,
+                "hint": (
+                    f"超过 {thresholds.delay_yellow_days} 天判黄；"
+                    f"超过 {thresholds.delay_red_days} 天判红"
+                ),
+            }
+        )
+    if thresholds.risk_high_open:
+        items.append(
+            {
+                "key": "risk",
+                "label": "未关闭高风险",
+                "value": metric.risk_open,
+                "display": f"{metric.risk_open} 项",
+                "level": "RED" if metric.risk_open > 0 else "GREEN",
+                "hint": "存在未关闭的高等级风险即判红",
+            }
+        )
+    if thresholds.log_fill_rate_enabled:
+        start = project.plan_start
+        if start is not None and not isinstance(start, date):
+            start = date.fromisoformat(str(start))
+        started = start is not None and date.today() >= start
+        if not started:
+            level = "N/A"
+            display = "未到计划开始日"
+        else:
+            level = (
+                "RED"
+                if metric.log_fill_rate < thresholds.log_fill_rate_red
+                else "YELLOW"
+                if metric.log_fill_rate < thresholds.log_fill_rate_yellow
+                else "GREEN"
+            )
+            display = f"{metric.log_fill_rate:.0f}%"
+        items.append(
+            {
+                "key": "fillRate",
+                "label": "日志填写率",
+                "value": round(metric.log_fill_rate, 2) if started else None,
+                "display": display,
+                "level": level,
+                "hint": (
+                    f"低于 {thresholds.log_fill_rate_red:.0f}% 判红；"
+                    f"低于 {thresholds.log_fill_rate_yellow:.0f}% 判黄"
+                ),
+            }
+        )
+    if thresholds.open_issue_enabled:
+        items.append(
+            {
+                "key": "issue",
+                "label": "未关闭问题",
+                "value": metric.issue_open,
+                "display": f"{metric.issue_open} 项",
+                "level": "YELLOW" if metric.issue_open > thresholds.open_issue_yellow else "GREEN",
+                "hint": f"超过 {thresholds.open_issue_yellow} 项判黄",
+            }
+        )
+    return items
+
+
+async def project_health_snapshot(
+    session: AsyncSession, project_id: int
+) -> dict[str, object]:
+    """项目详情用的健康度快照：整体结论 + 各维度判定，只计算一次。"""
+    project = await project_service.get_project(session, project_id)
+    if str(project.status) in _HEALTH_TERMINAL:
+        if str(project.health) != "GREEN":
+            project.health = "GREEN"
+            await session.flush()
+        return {
+            "health": "GREEN",
+            "dimensions": [],
+            "disabled": [],
+            "note": "项目已结束，健康度固定为健康",
+        }
+    metric = await project_metric(session, project)
+    if str(project.health) != metric.health:
+        project.health = metric.health
+        await session.flush()
+    thresholds = await _health_thresholds(ConfigService(session))
+    disabled: list[dict[str, str]] = []
+    if not thresholds.spi_enabled:
+        disabled.append({"key": "spi", "label": "进度绩效 SPI"})
+    if not thresholds.cpi_enabled:
+        disabled.append({"key": "cpi", "label": "成本绩效 CPI"})
+    if not thresholds.delay_enabled:
+        disabled.append({"key": "delay", "label": "项目延期"})
+    if not thresholds.risk_high_open:
+        disabled.append({"key": "risk", "label": "未关闭高风险"})
+    if not thresholds.log_fill_rate_enabled:
+        disabled.append({"key": "fillRate", "label": "日志填写率"})
+    if not thresholds.open_issue_enabled:
+        disabled.append({"key": "issue", "label": "未关闭问题"})
+    before_start = False
+    start = project.plan_start
+    if start is not None and not isinstance(start, date):
+        start = date.fromisoformat(str(start))
+    if start is not None:
+        before_start = date.today() < start
+    return {
+        "health": metric.health,
+        "dimensions": _health_dimensions(metric, thresholds, project),
+        "disabled": disabled,
+        "note": "尚未到计划开始日，暂按健康处理" if before_start else "",
+    }
+
+
 async def refresh_project_health(session: AsyncSession, project_id: int) -> str:
     """重算并回写项目健康度（详情打开、日聚合共用）。
 
