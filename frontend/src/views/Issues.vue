@@ -12,8 +12,9 @@ import {
   type IssueItem
 } from '@/api'
 import { htmlToText } from '@/utils/richText'
-import { ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
+import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
+import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
 
 defineOptions({ name: 'IssuesPage' })
 
@@ -41,22 +42,25 @@ const SEVERITY: Record<string, { label: string; type: 'info' | 'success' | 'warn
 const PRIORITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
 const STATUS: Record<string, { label: string; type: 'info' | 'success' | 'warning' | 'danger' }> = {
   OPEN: { label: '待处理', type: 'danger' },
-  IN_PROGRESS: { label: '处理中', type: 'warning' },
   CLOSED: { label: '已关闭', type: 'success' }
 }
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
 const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
-/** 已关闭问题展示关闭结论；其余仍按三态展示。 */
+/** 已关闭问题展示关闭结论；未关闭统一显示真实状态。 */
 const stateMeta = (row: any) =>
   row.status === 'CLOSED' && row.resolution
     ? dictOf(ISSUE_RESOLUTION, row.resolution)
     : statusMeta(row.status)
 
+/** 驳回标记：待处理中被退回返工的附注，不顶替真实状态。 */
+const isRejected = (row: any) => row.status !== 'CLOSED' && Boolean(row.rejectSource)
+const rejectMeta = (row: any) => dictOf(ISSUE_REJECT_SOURCE, row.rejectSource)
+
 /** 状态筛选：已关闭按结论拆开，查询时再拆回 status + resolution。 */
 const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: 'OPEN', label: '待处理' },
-  { value: 'IN_PROGRESS', label: '处理中' },
+  { value: 'REJECTED', label: '被驳回待返工' },
   { value: 'CLOSED', label: '已关闭（全部）' },
   { value: 'CLOSED:FIXED', label: '已解决' },
   { value: 'CLOSED:REJECTED', label: '不予处理' },
@@ -97,7 +101,7 @@ if (['MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScope)) {
   scope.value = rawScope as typeof scope.value
 }
 const rawStatus = String(route.query.status || '').toUpperCase()
-if (['OPEN', 'IN_PROGRESS', 'CLOSED'].includes(rawStatus)) {
+if (['OPEN', 'CLOSED'].includes(rawStatus)) {
   filterStatus.value = rawStatus
 }
 
@@ -109,6 +113,11 @@ const canEditRow = (row: any) =>
   String(row.reporterId || '') === me.value ||
   String(row.ownerId || '') === me.value
 
+/** 驳回只给提报人 / 问题管理员：负责人不能自己交付、自己验收。 */
+const canRejectRow = (row: any) =>
+  canManage.value ||
+  (String(row.reporterId || '') === me.value && String(row.ownerId || '') !== me.value)
+
 const loadOptions = async () => {
   try {
     options.value = await issueOptions()
@@ -119,6 +128,8 @@ const loadOptions = async () => {
 
 const load = async () => {
   loading.value = true
+  /** 「被驳回待返工」不是独立状态：查待处理 + 驳回来源非空。 */
+  const rejectedOnly = filterStatus.value === 'REJECTED'
   const [statusValue, resolutionValue] = String(filterStatus.value || '').split(':')
   try {
     const data = await listIssues({
@@ -128,8 +139,13 @@ const load = async () => {
       keyword: keyword.value.trim() || undefined,
       projectId: filterProject.value || undefined,
       productId: filterProduct.value || undefined,
-      status: statusLocked.value ? 'CLOSED' : statusValue || undefined,
-      resolution: statusLocked.value ? undefined : resolutionValue || undefined,
+      status: statusLocked.value
+        ? 'CLOSED'
+        : rejectedOnly
+          ? 'OPEN'
+          : statusValue || undefined,
+      resolution: statusLocked.value || rejectedOnly ? undefined : resolutionValue || undefined,
+      rejected: rejectedOnly || undefined,
       severity: filterSeverity.value || undefined,
       ownerId: scope.value === 'MINE_OWNER' ? me.value : undefined,
       reporterId: scope.value === 'MINE_REPORTER' ? me.value : undefined,
@@ -226,11 +242,9 @@ const openEdit = (row: any) => {
 /** 查看详情：独立页面，可刷新、可分享。 */
 const viewDetail = (row: any) => router.push(`${listPath.value}/${row.id}`)
 
-/** 操作列状态按钮：待处理 → 处理中 → 已关闭，已关闭可重开。 */
-const nextStatus = (row: any) =>
-  row.status === 'OPEN' ? 'IN_PROGRESS' : row.status === 'IN_PROGRESS' ? 'CLOSED' : 'OPEN'
-const statusActionLabel = (row: any) =>
-  row.status === 'OPEN' ? '处理' : row.status === 'IN_PROGRESS' ? '关闭' : '重开'
+/** 操作列状态按钮：待处理直接关闭（带结论），已关闭可重开。 */
+const nextStatus = (row: any) => (row.status === 'OPEN' ? 'CLOSED' : 'OPEN')
+const statusActionLabel = (row: any) => (row.status === 'OPEN' ? '关闭' : '重开')
 
 const setStatus = async (row: any, status: string, resolution = '') => {
   try {
@@ -263,6 +277,20 @@ const remove = async (row: any) => {
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
   }
+}
+
+/* 驳回：弹窗内勾选驳回类型（Bug 测试 / 生产问题券商或运维）并填写原因 */
+const rejectVisible = ref(false)
+const rejectRow = ref<IssueItem | null>(null)
+
+const openReject = (row: any) => {
+  rejectRow.value = row
+  rejectVisible.value = true
+}
+
+const onRejectSuccess = async () => {
+  rejectRow.value = null
+  await load()
 }
 
 let resizeHandler: (() => void) | null = null
@@ -436,11 +464,22 @@ onUnmounted(() => {
         <el-table-column label="优先级" width="72">
           <template #default="{ row }">{{ PRIORITY[row.priority] || row.priority || '—' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="86">
+        <el-table-column label="状态" width="120">
           <template #default="{ row }">
-            <el-tag size="small" :type="stateMeta(row).type" effect="plain">
-              {{ stateMeta(row).label }}
-            </el-tag>
+            <div class="status-cell">
+              <el-tag size="small" :type="stateMeta(row).type" effect="plain">
+                {{ stateMeta(row).label }}
+              </el-tag>
+              <el-tag
+                v-if="isRejected(row)"
+                size="small"
+                type="danger"
+                effect="plain"
+                :title="row.rejectReason || ''"
+              >
+                {{ rejectMeta(row).label }}
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="负责人" width="90" show-overflow-tooltip>
@@ -468,7 +507,7 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="canManage ? 168 : 140" fixed="right">
+        <el-table-column label="操作" :width="canManage ? 210 : 182" fixed="right">
           <template #default="{ row }">
             <div class="row-ops">
               <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
@@ -500,6 +539,14 @@ onUnmounted(() => {
                 >
                   {{ statusActionLabel(row) }}
                 </el-button>
+                <el-button
+                  v-if="row.status === 'CLOSED' && canRejectRow(row)"
+                  link
+                  type="danger"
+                  @click="openReject(row)"
+                >
+                  驳回
+                </el-button>
                 <el-button v-if="canManage" link type="danger" @click="remove(row)">
                   删除
                 </el-button>
@@ -518,6 +565,14 @@ onUnmounted(() => {
         @size-change="onSizeChange"
       />
     </div>
+
+    <IssueRejectDialog
+      v-model="rejectVisible"
+      :issue-id="String(rejectRow?.id || '')"
+      :issue-type="issueType"
+      :issue-no="rejectRow?.issueNo"
+      @success="onRejectSuccess"
+    />
   </div>
 </template>
 
@@ -621,6 +676,14 @@ onUnmounted(() => {
   color: var(--pms-text-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 状态 + 驳回标记：真实状态在前，被驳回时并排再放一个红标，窄列自动换行 */
+.status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 /* 发现 / 处理双日期：标签 + 日期两行，空值弱化 */

@@ -82,6 +82,13 @@ class StatusIn(BaseModel):
     resolution: str = ""
 
 
+class RejectIn(BaseModel):
+    """驳回入参：`source` 必须是该问题类型允许的驳回来源。"""
+
+    source: str
+    reason: str = Field(min_length=1, max_length=500)
+
+
 async def _project_names(
     session: AsyncSession, project_ids: set[int]
 ) -> dict[int, str]:
@@ -176,6 +183,7 @@ def _out(
     owner_name: str,
     reporter_name: str,
     product_name: str = "",
+    reject_by_name: str = "",
 ) -> dict[str, object]:
     """问题出参。"""
     return {
@@ -200,6 +208,13 @@ def _out(
         "closeDate": service._date_text(issue.close_date),
         "resolvedBy": issue.resolved_by,
         "resolvedAt": service._date_text(issue.resolved_at),
+        #: 驳回：来源 / 原因 / 人 / 时间 / 累计次数；退回待处理时有效
+        "rejectSource": issue.reject_source,
+        "rejectReason": issue.reject_reason,
+        "rejectBy": issue.reject_by,
+        "rejectByName": reject_by_name,
+        "rejectAt": service._date_text(issue.reject_at),
+        "rejectCount": int(issue.reject_count or 0),
         "remark": issue.remark,
         #: 累计工时：工作日志确认后按 issue_id 汇总回写
         "actualHours": float(issue.actual_hours or 0),
@@ -222,8 +237,12 @@ async def list_issues(
     ownerId: Annotated[int, Query()] = 0,
     reporterId: Annotated[int, Query()] = 0,
     resolvedById: Annotated[int, Query()] = 0,
+    rejected: Annotated[bool, Query()] = False,
 ) -> object:
-    """分页查询问题；`issueType` 区分 Bug（BUG）与生产问题（PROD）。"""
+    """分页查询问题；`issueType` 区分 Bug（BUG）与生产问题（PROD）。
+
+    `rejected=true` 只看被驳回待返工的（状态仍在待处理，带驳回来源）。
+    """
     filters = {
         "issue_type": issueType,
         "project_id": projectId,
@@ -235,6 +254,7 @@ async def list_issues(
         "owner_id": ownerId,
         "reporter_id": reporterId,
         "resolved_by": resolvedById,
+        "rejected": rejected,
     }
     rows = await service.list_issues(
         session,
@@ -246,7 +266,10 @@ async def list_issues(
     projects = await _project_names(session, {row.project_id for row in rows})
     products = await _product_names(session, {row.product_id for row in rows})
     names = await _user_names(
-        session, {row.owner_id for row in rows} | {row.reporter_id for row in rows}
+        session,
+        {row.owner_id for row in rows}
+        | {row.reporter_id for row in rows}
+        | {row.reject_by for row in rows},
     )
     return paged(
         [
@@ -256,6 +279,7 @@ async def list_issues(
                 names.get(int(row.owner_id), ""),
                 names.get(int(row.reporter_id), ""),
                 products.get(int(row.product_id), ""),
+                names.get(int(row.reject_by), ""),
             )
             for row in rows
         ],
@@ -379,7 +403,9 @@ async def issue_detail(
     issue = await service.get_issue(session, issue_id)
     projects = await _project_names(session, {issue.project_id})
     products = await _product_names(session, {issue.product_id})
-    names = await _user_names(session, {issue.owner_id, issue.reporter_id})
+    names = await _user_names(
+        session, {issue.owner_id, issue.reporter_id, issue.reject_by}
+    )
     logs = await service.list_logs(session, issue_id)
     log_names = await _user_names(session, {log.operator_id for log in logs})
     attachments = await file_service.list_attachments(
@@ -391,6 +417,7 @@ async def issue_detail(
         names.get(int(issue.owner_id), ""),
         names.get(int(issue.reporter_id), ""),
         products.get(int(issue.product_id), ""),
+        names.get(int(issue.reject_by), ""),
     )
     data["logs"] = [
         {
@@ -558,7 +585,7 @@ async def change_status(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
 ) -> object:
-    """待处理 / 处理中 / 已关闭 互切；关闭必须带结论，重开清空结论与解决归因。"""
+    """待处理 / 已关闭 互切；关闭必须带结论，重开清空结论与解决归因。"""
     issue = await service.change_status(
         session,
         issue_id,
@@ -576,6 +603,38 @@ async def change_status(
             "closeDate": service._date_text(issue.close_date),
             "resolvedBy": issue.resolved_by,
             "resolvedAt": service._date_text(issue.resolved_at),
+        }
+    )
+
+
+@router.post("/{issue_id}/reject", summary="驳回问题")
+async def reject_issue(
+    issue_id: int,
+    body: RejectIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
+) -> object:
+    """驳回负责人本次交付：问题退回待处理，由负责人自测后重新提交。
+
+    Bug 只能由测试驳回；生产问题区分券商驳回 / 运维驳回。
+    负责人不能驳回自己处理的问题，驳回须由提报人或问题管理员发起。
+    """
+    issue = await service.reject_issue(
+        session,
+        issue_id,
+        context,
+        source=body.source,
+        reason=body.reason,
+        can_manage=context.has_permission("issue:manage"),
+    )
+    await session.commit()
+    return ok(
+        {
+            "id": issue.id,
+            "status": issue.status,
+            "rejectSource": issue.reject_source,
+            "rejectReason": issue.reject_reason,
+            "rejectCount": int(issue.reject_count or 0),
         }
     )
 

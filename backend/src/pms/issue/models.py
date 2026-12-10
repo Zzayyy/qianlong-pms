@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Numeric, String, Text
+from sqlalchemy import BigInteger, DateTime, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pms.core.database import Base, CommonMixin
@@ -38,6 +38,15 @@ class IssIssue(Base, CommonMixin):
     resolved_by: Mapped[int] = mapped_column(BigInteger, default=0)
     #: 解决时间：与 `close_date` 同源，独立保留避免重开/重复关闭覆盖归因
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    #: 驳回来源：TEST 测试驳回 / BROKER 券商驳回 / OPS 运维驳回；驳回后退回待处理
+    reject_source: Mapped[str] = mapped_column(String(16), default="")
+    #: 驳回原因：验证方留给负责人的返工说明；重新提交/再次流转时清空
+    reject_reason: Mapped[str] = mapped_column(String(500), default="")
+    #: 最近一次驳回人与驳回时间
+    reject_by: Mapped[int] = mapped_column(BigInteger, default=0)
+    reject_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    #: 累计驳回次数：返工后保留，用于识别反复打回的问题
+    reject_count: Mapped[int] = mapped_column(Integer, default=0)
     #: 发现时间：精确到分钟，便于区分同一天内的问题
     found_date: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     #: 关闭时间：关闭时由系统写入，重开清空

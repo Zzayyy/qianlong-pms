@@ -221,6 +221,22 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
         ),
     },
     {
+        "eventCode": "ISSUE_REJECTED",
+        "name": "问题被驳回",
+        "message": "Bug / 生产问题被测试、券商或运维驳回后退回待处理，收件人为负责人",
+        "receiverRoles": "ISSUE_OWNER",
+        "subject": "【PMS】{{ issue.type }}被驳回：{{ issue.no }} {{ issue.title }}",
+        "body": (
+            "<p>{{ issue.type }} <b>{{ issue.no }}</b>（{{ issue.title }}）被"
+            "<b>{{ reject.source }}</b>，状态已退回「待处理」。</p>"
+            "<p><b>驳回原因：</b>{{ reject.reason }}<br>"
+            "<b>操作人：</b>{{ operator.name }}<br>"
+            "<b>时间：</b>{{ time }}</p>"
+            "<p>请自测通过后重新提交验证。</p>"
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
+        ),
+    },
+    {
         "eventCode": "ISSUE_ESCALATED",
         "name": "问题升级",
         "message": "Bug / 生产问题严重程度或优先级上调为高/紧急后触发，收件人为负责人与项目经理",

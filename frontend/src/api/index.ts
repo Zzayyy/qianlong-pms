@@ -1375,6 +1375,14 @@ export interface IssueItem {
   reporterName: string
   foundDate: string
   closeDate: string
+  /** 驳回：来源 TEST / BROKER / OPS，退回待处理时有效 */
+  rejectSource?: string
+  rejectReason?: string
+  rejectBy?: string
+  rejectByName?: string
+  rejectAt?: string
+  /** 累计驳回次数：返工后保留 */
+  rejectCount?: number
   remark: string
   /** 累计工时：工作日志确认后按关联问题汇总回写 */
   actualHours?: number
@@ -1454,5 +1462,15 @@ export const changeIssueStatus = (id: string, status: string, resolution = '') =
     `/issues/${id}/status`,
     { status, ...(resolution ? { resolution } : {}) }
   )
+
+/** 驳回：仅已关闭的问题可驳回，退回待处理由负责人返工。 */
+export const rejectIssue = (id: string, data: { source: string; reason: string }) =>
+  post<{
+    id: string
+    status: string
+    rejectSource: string
+    rejectReason: string
+    rejectCount: number
+  }>(`/issues/${id}/reject`, data)
 
 export const deleteIssue = (id: string) => del<{ id: string }>(`/issues/${id}`)

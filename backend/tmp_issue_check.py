@@ -56,8 +56,9 @@ async def main() -> None:
             len(await service.list_issues(session, issue_type="PROD")),
         )
         print("count PROD:", await service.count_issues(session, issue_type="PROD"))
-        await service.change_status(session, bug.id, ctx, "IN_PROGRESS", can_manage=True)
-        await service.change_status(session, bug.id, ctx, "CLOSED", can_manage=True)
+        await service.change_status(
+            session, bug.id, ctx, "CLOSED", resolution="FIXED", can_manage=True
+        )
         print("closed:", bug.status, bug.close_date)
         await service.change_status(session, bug.id, ctx, "OPEN", can_manage=True)
         print("reopen:", bug.status, bug.close_date)

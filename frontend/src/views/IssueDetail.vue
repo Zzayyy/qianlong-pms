@@ -14,9 +14,10 @@ import {
   type IssueDetailData
 } from '@/api'
 import { applyImageUrls, inlineImageIds, plainToHtml } from '@/utils/richText'
-import { ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
+import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf } from '@/utils/dict'
 import { setPageTitle } from '@/utils/pageTitle'
 import { useUserStore } from '@/stores/user'
+import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
 
 defineOptions({ name: 'IssueDetailPage' })
 
@@ -37,7 +38,6 @@ const SEVERITY: Record<string, { label: string; type: 'info' | 'success' | 'warn
 const PRIORITY: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
 const STATUS: Record<string, { label: string; type: 'info' | 'success' | 'warning' | 'danger' }> = {
   OPEN: { label: '待处理', type: 'danger' },
-  IN_PROGRESS: { label: '处理中', type: 'warning' },
   CLOSED: { label: '已关闭', type: 'success' }
 }
 
@@ -56,6 +56,7 @@ const FIELD_LABEL: Record<string, string> = {
 const VALUE_LABEL: Record<string, Record<string, string>> = {
   severity: { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' },
   priority: { LOW: '低', MEDIUM: '中', HIGH: '高' },
+  // 历史日志里可能有「处理中」（状态已收敛为两态），保留映射避免显示裸编码
   status: { OPEN: '待处理', IN_PROGRESS: '处理中', CLOSED: '已关闭' },
   resolution: {
     FIXED: '已解决',
@@ -143,6 +144,22 @@ const canEdit = computed(() => {
   )
 })
 
+/** 被驳回待返工：状态仍是待处理，靠驳回来源单独标记。 */
+const rejected = computed(
+  () => detail.value?.status !== 'CLOSED' && Boolean(detail.value?.rejectSource)
+)
+const rejectMeta = computed(() =>
+  rejected.value ? dictOf(ISSUE_REJECT_SOURCE, detail.value?.rejectSource) : null
+)
+const rejectVisible = ref(false)
+/** 驳回只给提报人 / 问题管理员：负责人不能自己交付、自己验收。 */
+const canReject = computed(() => {
+  const row = detail.value
+  if (!row) return false
+  if (canManage.value) return true
+  return String(row.reporterId || '') === me.value && String(row.ownerId || '') !== me.value
+})
+
 const load = async () => {
   const id = issueId.value
   if (!id) {
@@ -183,6 +200,7 @@ const valueText = (field: string, value: string) => {
 const logText = (log: IssueDetailData['logs'][number]) => {
   if (log.action === 'CREATE') return '创建了问题'
   if (log.action === 'DELETE') return '删除了问题'
+  if (log.action === 'REJECT') return `发起了${log.newValue}`
   if (log.action === 'STATUS' && (!log.field || log.field === 'status')) {
     return `将状态从「${valueText('status', log.oldValue)}」改为「${valueText('status', log.newValue)}」`
   }
@@ -317,18 +335,13 @@ onBeforeUnmount(revokeImageUrls)
         <el-tag v-if="resolutionMeta" :type="resolutionMeta.type" effect="plain">
           {{ resolutionMeta.label }}
         </el-tag>
+        <el-tag v-if="rejectMeta" :type="rejectMeta.type" effect="light">
+          {{ rejectMeta.label }}
+        </el-tag>
         <template v-if="canEdit">
           <el-button size="small" @click="goEdit">编辑</el-button>
-          <el-button
-            v-if="detail?.status === 'OPEN'"
-            type="primary"
-            size="small"
-            @click="setStatus('IN_PROGRESS')"
-          >
-            开始处理
-          </el-button>
           <el-dropdown
-            v-else-if="detail?.status === 'IN_PROGRESS'"
+            v-if="detail?.status === 'OPEN'"
             trigger="click"
             @command="(value) => setStatus('CLOSED', value)"
           >
@@ -345,9 +358,20 @@ onBeforeUnmount(revokeImageUrls)
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <el-button v-else type="primary" plain size="small" @click="setStatus('OPEN')">
-            重开
-          </el-button>
+          <template v-else>
+            <el-button
+              v-if="canReject"
+              type="danger"
+              plain
+              size="small"
+              @click="rejectVisible = true"
+            >
+              驳回
+            </el-button>
+            <el-button type="primary" plain size="small" @click="setStatus('OPEN')">
+              重开
+            </el-button>
+          </template>
           <el-button v-if="canManage" type="danger" plain size="small" @click="remove">
             删除
           </el-button>
@@ -509,6 +533,19 @@ onBeforeUnmount(revokeImageUrls)
               <dt>关闭结论</dt>
               <dd>{{ resolutionMeta?.label || '—' }}</dd>
             </div>
+            <div v-if="rejectMeta">
+              <dt>驳回</dt>
+              <dd>
+                {{ rejectMeta.label }} · 待返工
+                <span v-if="Number(detail?.rejectCount || 0) > 1" class="reject-count">
+                  累计 {{ detail?.rejectCount }} 次
+                </span>
+              </dd>
+            </div>
+            <div v-if="rejectMeta && detail?.rejectReason">
+              <dt>驳回原因</dt>
+              <dd>{{ detail?.rejectReason }}</dd>
+            </div>
             <div>
               <dt>累计工时</dt>
               <dd>{{ detail?.actualHours ? `${detail.actualHours} h` : '—' }}</dd>
@@ -522,6 +559,14 @@ onBeforeUnmount(revokeImageUrls)
 
       </aside>
     </div>
+
+    <IssueRejectDialog
+      v-model="rejectVisible"
+      :issue-id="issueId"
+      :issue-type="issueType"
+      :issue-no="detail?.issueNo"
+      @success="load"
+    />
   </div>
 </template>
 
@@ -691,6 +736,12 @@ onBeforeUnmount(revokeImageUrls)
   margin: 0;
   color: var(--pms-text);
   word-break: break-all;
+}
+
+.reject-count {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--pms-danger);
 }
 
 /* 历史记录：编号列表，一行一条 */

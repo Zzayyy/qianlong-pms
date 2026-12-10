@@ -547,12 +547,10 @@ const openIssue = (issue: WorkbenchIssue) => {
 
 const issueStatusLabel: Record<string, string> = {
   OPEN: '待处理',
-  IN_PROGRESS: '处理中',
   CLOSED: '已关闭'
 }
 const issueStatusTone: Record<string, string> = {
   OPEN: 'danger',
-  IN_PROGRESS: 'warning',
   CLOSED: 'success'
 }
 

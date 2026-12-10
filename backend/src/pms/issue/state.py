@@ -17,10 +17,13 @@ class IssueType:
 
 
 class IssueStatus:
-    """问题状态：待处理 → 处理中 → 已关闭（可重开）。关闭结论见 `IssueResolution`。"""
+    """问题状态：待处理 → 已关闭（可重开 / 驳回退回到待处理）。
+
+    状态只回答「结没结」：谁在处理看 `owner_id`，被打回看 `reject_source`，
+    不再单独维护「处理中」，避免与「已指派」重复表达。
+    """
 
     OPEN: Final[str] = "OPEN"
-    IN_PROGRESS: Final[str] = "IN_PROGRESS"
     CLOSED: Final[str] = "CLOSED"
 
 
@@ -32,6 +35,19 @@ class IssueResolution:
     DUPLICATE: Final[str] = "DUPLICATE"
     CANNOT_REPRO: Final[str] = "CANNOT_REPRO"
     DEFERRED: Final[str] = "DEFERRED"
+
+
+class IssueRejectSource:
+    """驳回来源：验证方打回负责人的交付，要其返工后重新提交。
+
+    - `TEST`：测试驳回（Bug 验证不通过）；
+    - `BROKER`：券商驳回（生产问题在券商一侧未通过）；
+    - `OPS`：运维驳回（生产问题上线验证不通过）。
+    """
+
+    TEST: Final[str] = "TEST"
+    BROKER: Final[str] = "BROKER"
+    OPS: Final[str] = "OPS"
 
 
 class Severity:
@@ -54,7 +70,6 @@ class Priority:
 ISSUE_TYPES: Final[tuple[str, ...]] = (IssueType.BUG, IssueType.PROD)
 ISSUE_STATUSES: Final[tuple[str, ...]] = (
     IssueStatus.OPEN,
-    IssueStatus.IN_PROGRESS,
     IssueStatus.CLOSED,
 )
 ISSUE_RESOLUTIONS: Final[tuple[str, ...]] = (
@@ -63,6 +78,16 @@ ISSUE_RESOLUTIONS: Final[tuple[str, ...]] = (
     IssueResolution.DUPLICATE,
     IssueResolution.CANNOT_REPRO,
     IssueResolution.DEFERRED,
+)
+#: 各问题类型允许的驳回来源：Bug 只由测试驳回，生产问题分券商 / 运维
+REJECT_SOURCES: Final[dict[str, tuple[str, ...]]] = {
+    IssueType.BUG: (IssueRejectSource.TEST,),
+    IssueType.PROD: (IssueRejectSource.BROKER, IssueRejectSource.OPS),
+}
+ISSUE_REJECT_SOURCES: Final[tuple[str, ...]] = (
+    IssueRejectSource.TEST,
+    IssueRejectSource.BROKER,
+    IssueRejectSource.OPS,
 )
 SEVERITIES: Final[tuple[str, ...]] = (
     Severity.LOW,

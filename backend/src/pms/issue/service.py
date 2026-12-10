@@ -16,6 +16,8 @@ from pms.issue.state import (
     ISSUE_RESOLUTIONS,
     ISSUE_STATUSES,
     ISSUE_TYPES,
+    REJECT_SOURCES,
+    IssueRejectSource,
     IssueResolution,
     IssueStatus,
 )
@@ -31,7 +33,6 @@ _NO_PREFIX: Final[dict[str, str]] = {"BUG": "BUG", "PROD": "PRD"}
 _ISSUE_TYPE_TEXT: Final[dict[str, str]] = {"BUG": "Bug", "PROD": "生产问题"}
 _STATUS_TEXT: Final[dict[str, str]] = {
     "OPEN": "待处理",
-    "IN_PROGRESS": "处理中",
     "CLOSED": "已关闭",
 }
 _SEVERITY_TEXT: Final[dict[str, str]] = {
@@ -41,6 +42,12 @@ _SEVERITY_TEXT: Final[dict[str, str]] = {
     "URGENT": "紧急",
 }
 _PRIORITY_TEXT: Final[dict[str, str]] = {"LOW": "低", "MEDIUM": "中", "HIGH": "高"}
+#: 驳回来源中文：用于历史记录与通知文案
+_REJECT_TEXT: Final[dict[str, str]] = {
+    IssueRejectSource.TEST: "测试驳回",
+    IssueRejectSource.BROKER: "券商驳回",
+    IssueRejectSource.OPS: "运维驳回",
+}
 _LEVEL_RANK: Final[dict[str, int]] = {
     "LOW": 1,
     "MEDIUM": 2,
@@ -500,7 +507,7 @@ async def change_status(
     resolution: str = "",
     can_manage: bool = False,
 ) -> IssIssue:
-    """流转状态：待处理 / 处理中 / 已关闭。
+    """流转状态：待处理 / 已关闭。
 
     关闭必须选择关闭结论；只有「已解决」写入解决人与解决日期，
     「不予处理 / 重复 / 无法复现 / 遗留」只关闭、不计入解决。
@@ -540,6 +547,12 @@ async def change_status(
         issue.resolution = ""
         issue.resolved_by = 0
         issue.resolved_at = None
+    if value != old_status:
+        # 手动流转即视为已重新接手：清掉返工标记，累计次数保留
+        issue.reject_source = ""
+        issue.reject_reason = ""
+        issue.reject_by = 0
+        issue.reject_at = None
     issue.update_by = context.user_id
     if value != old_status:
         _add_log(session, issue.id, context.user_id, "STATUS", "status", old_status, value)
@@ -568,6 +581,103 @@ async def change_status(
                 "previousStatus": _STATUS_TEXT.get(old_status, old_status),
             },
         )
+    return issue
+
+
+async def _notify_reject(
+    session: AsyncSession,
+    issue: IssIssue,
+    operator_id: int,
+    source_label: str,
+    reason: str,
+) -> None:
+    """驳回后提醒负责人返工：站内 + 邮件各一条，失败不影响主流程。"""
+    owner_id = int(issue.owner_id or 0)
+    if not owner_id:
+        return
+    type_label = "生产问题" if issue.issue_type == "PROD" else "Bug"
+    await notice_service.create_notice(
+        session,
+        receiver_id=owner_id,
+        title=f"你的{type_label} {issue.issue_no} 被{source_label}",
+        content=f"{reason}（请自测通过后再重新提交）",
+        notice_type="ASSIGN",
+        biz_type="ISSUE_PROD" if issue.issue_type == "PROD" else "ISSUE_BUG",
+        biz_id=int(issue.id),
+    )
+    await _notify_issue_email(
+        session,
+        "ISSUE_REJECTED",
+        issue,
+        operator_id,
+        {owner_id},
+        {"reject": {"source": source_label, "reason": reason}},
+    )
+
+
+async def reject_issue(
+    session: AsyncSession,
+    issue_id: int,
+    context: AuthContext,
+    *,
+    source: str,
+    reason: str,
+    can_manage: bool = False,
+) -> IssIssue:
+    """驳回负责人本次交付：状态退回「待处理」，等其自测后重新提交。
+
+    驳回不是关闭结论，只在问题上加一条返工标记（来源 / 原因 / 次数），
+    负责人重新关闭或手动流转时清空标记，历史留在操作日志里。
+
+    权限：负责人不能驳回自己处理的问题，驳回必须来自提报人或问题管理员，
+    否则变成自己交付、自己验收，来源与返工统计都会失真。
+    """
+    issue = await get_issue(session, issue_id)
+    _ensure_can_edit(issue, context, can_manage)
+    if not can_manage and context.user_id == int(issue.owner_id or 0):
+        raise DataForbiddenError("负责人不能驳回自己处理的问题，请由提报人或问题管理员驳回")
+    if issue.status != IssueStatus.CLOSED:
+        raise BizRuleError("只有已关闭的问题可以驳回")
+    value = (source or "").strip().upper()
+    allowed = REJECT_SOURCES.get(str(issue.issue_type or ""), ())
+    if value not in allowed:
+        raise BizRuleError("驳回来源无效")
+    text = (reason or "").strip()
+    if not text:
+        raise BizRuleError("请填写驳回原因")
+    old_status = issue.status
+    old_resolution = str(issue.resolution or "")
+    issue.status = IssueStatus.OPEN
+    issue.close_date = None
+    issue.resolution = ""
+    issue.resolved_by = 0
+    issue.resolved_at = None
+    issue.reject_source = value
+    issue.reject_reason = text[:500]
+    issue.reject_by = context.user_id
+    issue.reject_at = datetime.now().replace(microsecond=0)
+    issue.reject_count = int(issue.reject_count or 0) + 1
+    issue.update_by = context.user_id
+    _add_log(
+        session, issue.id, context.user_id, "STATUS", "status", old_status, issue.status
+    )
+    if old_resolution:
+        _add_log(
+            session, issue.id, context.user_id, "STATUS", "resolution", old_resolution, ""
+        )
+    _add_log(
+        session,
+        issue.id,
+        context.user_id,
+        "REJECT",
+        "reject",
+        "",
+        f"{_REJECT_TEXT.get(value, value)}：{issue.reject_reason}",
+    )
+    await session.flush()
+    await _notify_reject(
+        session, issue, context.user_id, _REJECT_TEXT.get(value, value), issue.reject_reason
+    )
     return issue
 
 
@@ -600,6 +710,7 @@ def _filters(
     owner_id: int = 0,
     reporter_id: int = 0,
     resolved_by: int = 0,
+    rejected: bool = False,
 ) -> list[ColumnElement[bool]]:
     """构造查询条件（列表与计数共用）。"""
     conditions: list[ColumnElement[bool]] = [IssIssue.deleted == 0]
@@ -621,6 +732,8 @@ def _filters(
         conditions.append(IssIssue.reporter_id == reporter_id)
     if resolved_by:
         conditions.append(IssIssue.resolved_by == resolved_by)
+    if rejected:
+        conditions.append(IssIssue.reject_source != "")
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -647,6 +760,7 @@ async def list_issues(
     owner_id: int = 0,
     reporter_id: int = 0,
     resolved_by: int = 0,
+    rejected: bool = False,
     offset: int = 0,
     limit: int = 10,
 ) -> list[IssIssue]:
@@ -665,6 +779,7 @@ async def list_issues(
                 owner_id=owner_id,
                 reporter_id=reporter_id,
                 resolved_by=resolved_by,
+                rejected=rejected,
             )
         )
         .order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
@@ -688,6 +803,7 @@ async def count_issues(
     owner_id: int = 0,
     reporter_id: int = 0,
     resolved_by: int = 0,
+    rejected: bool = False,
 ) -> int:
     """问题条数（与列表条件一致）。"""
     result = await session.execute(
@@ -703,6 +819,7 @@ async def count_issues(
                 owner_id=owner_id,
                 reporter_id=reporter_id,
                 resolved_by=resolved_by,
+                rejected=rejected,
             )
         )
     )

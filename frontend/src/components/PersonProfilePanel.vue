@@ -133,7 +133,6 @@ const ISSUE_STATUS_META: Record<
   { label: string; type: 'primary' | 'success' | 'warning' | 'info' | 'danger' }
 > = {
   OPEN: { label: '待处理', type: 'warning' },
-  IN_PROGRESS: { label: '处理中', type: 'primary' },
   CLOSED: { label: '已关闭', type: 'info' }
 }
 const SEVERITY_META: Record<

@@ -61,6 +61,19 @@ export const ISSUE_RESOLUTION: Record<string, DictItem> = {
   DEFERRED: { label: '遗留', type: 'warning' }
 }
 
+/** 问题驳回来源（`t_iss_issue.reject_source`）：驳回后问题退回待处理待返工。 */
+export const ISSUE_REJECT_SOURCE: Record<string, DictItem> = {
+  TEST: { label: '测试驳回', type: 'danger' },
+  BROKER: { label: '券商驳回', type: 'danger' },
+  OPS: { label: '运维驳回', type: 'danger' }
+}
+
+/** 各问题类型可选的驳回来源：Bug 只有测试，生产问题区分券商 / 运维。 */
+export const ISSUE_REJECT_OPTIONS: Record<string, string[]> = {
+  BUG: ['TEST'],
+  PROD: ['BROKER', 'OPS']
+}
+
 /** 项目组内角色（`t_prj_member.role_in_project`）。 */
 export const MEMBER_ROLE: Record<string, DictItem> = {
   PM: { label: '项目经理', type: 'primary' },
