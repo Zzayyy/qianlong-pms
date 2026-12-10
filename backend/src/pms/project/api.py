@@ -198,7 +198,6 @@ def _project_out(
         "planHours": float(project.plan_hours or 0),
         "planStart": project.plan_start,
         "planEnd": project.plan_end,
-        "approvalLevel": project.approval_level,
         # 补审批状态：0 不涉及，1 待补审批，2 补审批被驳回（项目仍在执行）
         "retroApproval": int(project.retro_approval or 0),
         "retroDue": project.retro_due,
@@ -663,7 +662,7 @@ async def submit(
     """提交审批，审批层级按合同金额阈值自动确定。"""
     project = await service.submit_for_approval(session, project_id, context.user_id)
     await session.commit()
-    return ok({"id": project.id, "status": project.status, "approvalLevel": project.approval_level})
+    return ok({"id": project.id, "status": project.status})
 
 
 @router.post("/{project_id}/approve", summary="立项审批通过")

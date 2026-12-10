@@ -56,8 +56,6 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     # ---- 立项审批 ----
     # false=新建项目直接通过（可立即开展）；true=保留提交/审批/驳回流程，审批前也可排期
     "approval.project.enabled": "false",
-    "approval.project.amountL2": "500000",
-    "approval.project.amountL3": "2000000",
     # 先开工后补审批的补办期限（自然日），逾期在列表/详情提示，不阻断业务
     "project.retro.days": "7",
     # ---- 健康度（08 §2.4）----
@@ -150,8 +148,6 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "change.schedule.roles": "周期变更排期可选角色（英文逗号分隔），如「开发,测试,实施,运维」",
     # 立项审批
     "approval.project.enabled": "新建项目是否走立项审批；false=直接通过并可立即开展，true=需提交领导确认/驳回",
-    "approval.project.amountL2": "立项金额达到该值（元）需部门负责人审批（L2）",
-    "approval.project.amountL3": "立项金额达到该值（元）需公司领导审批（L3）",
     "project.retro.days": "先开工后补审批的补办期限（自然日）；逾期仅高亮提示，不阻断执行",
     # 健康度
     "health.spi.enabled": "进度绩效指数 SPI 是否参与健康度判定；false=不因 SPI 标红/标黄",

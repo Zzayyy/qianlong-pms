@@ -307,7 +307,6 @@ async def _notify_project(
                     "code": project.project_code,
                     "status": _PROJECT_STATUS_TEXT.get(project.status, project.status),
                     "amount": f"{float(project.contract_amount or 0):,.2f}",
-                    "approvalLevel": f"L{project.approval_level or 1}",
                 },
                 "operator": {"name": await mail_service.user_name(session, operator_id)},
                 "reason": reason,
@@ -331,18 +330,6 @@ async def next_project_code(session: AsyncSession, when: date | None = None) -> 
     result = await session.execute(stmt)
     serial = int(result.scalar_one()) + 1
     return f"{prefix}-{year}-{serial:04d}"
-
-
-async def resolve_approval_level(session: AsyncSession, amount: float) -> int:
-    """按合同金额确定立项审批层级（阈值来自系统参数）。"""
-    config = ConfigService(session)
-    level3 = await config.get_int("approval.project.amountL3")
-    level2 = await config.get_int("approval.project.amountL2")
-    if amount >= level3:
-        return 3
-    if amount >= level2:
-        return 2
-    return 1
 
 
 async def replace_requirements(
@@ -543,7 +530,6 @@ async def create_project(
     if director_ids:
         await set_directors(session, project.id, director_ids, context.user_id)
     if auto_approve:
-        project.approval_level = await resolve_approval_level(session, float(contract_amount or 0))
         project.status = ProjectStatus.APPROVED
         await session.flush()
         await freeze_baseline(session, project.id, context.user_id)
@@ -641,8 +627,6 @@ async def update_project_basic(
         project.dept_id = dept_id or await default_dept_id(session)
     if contract_amount is not None:
         project.contract_amount = contract_amount
-        if project.status == ProjectStatus.DRAFT:
-            project.approval_level = await resolve_approval_level(session, float(contract_amount))
     if plan_hours is not None:
         project.plan_hours = plan_hours
     if not isinstance(plan_start, _UnsetType):
@@ -926,7 +910,6 @@ async def submit_for_approval(
         )
     else:
         project.status = assert_transit(project.status, ProjectStatus.APPROVING)
-    project.approval_level = await resolve_approval_level(session, float(project.contract_amount))
     project.update_by = operator_id or project.create_by
     await session.flush()
     await _notify_project(session, "PROJECT_SUBMITTED", project, operator_id)

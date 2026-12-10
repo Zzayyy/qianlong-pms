@@ -782,7 +782,6 @@ const TEMPLATE_VAR_LABELS: Record<string, string> = {
   'project.name': '项目名称',
   'project.code': '项目编号',
   'project.amount': '合同金额',
-  'project.approvalLevel': '审批层级',
   'project.status': '项目状态',
   'change.code': '变更编号',
   'change.title': '变更标题',

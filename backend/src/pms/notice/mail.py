@@ -77,7 +77,6 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             "<p>{{ operator.name }} 提交了项目立项申请，请及时审批。</p>"
             "<p><b>项目：</b>{{ project.name }}（{{ project.code }}）<br>"
             "<b>合同金额：</b>{{ project.amount }} 元<br>"
-            "<b>审批层级：</b>{{ project.approvalLevel }}<br>"
             "<b>提交时间：</b>{{ time }}</p>"
             '<p><a href="{{ link }}" style="color:#1f4fd8;">查看项目详情</a></p>'
         ),
