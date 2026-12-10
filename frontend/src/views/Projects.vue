@@ -83,6 +83,8 @@ import {
   ASSIGNABLE_MEMBER_ROLE,
   HEALTH_KEY,
   HEALTH_STATUS,
+  ISSUE_REJECT_SOURCE,
+  ISSUE_RESOLUTION,
   MEMBER_ROLE,
   NODE_STATUS,
   PROJECT_STATUS,
@@ -730,6 +732,14 @@ const ISSUE_STATUS: Record<
 const issueSeverityMeta = (value: string) => ISSUE_SEVERITY[value] || ISSUE_SEVERITY.MEDIUM
 const issueStatusMeta = (value: string) =>
   ISSUE_STATUS[value] || { label: value || '—', type: 'info' as const }
+/** 状态标签：已关闭显示关闭结论（已解决/不予处理/重复/无法复现/遗留），与问题列表一致 */
+const issueStateMeta = (row: any) =>
+  row.status === 'CLOSED' && row.resolution
+    ? dictOf(ISSUE_RESOLUTION, row.resolution)
+    : issueStatusMeta(row.status)
+const isIssueRejected = (row: any) =>
+  row.status !== 'CLOSED' && Boolean(row.rejectSource)
+const issueRejectMeta = (row: any) => dictOf(ISSUE_REJECT_SOURCE, row.rejectSource)
 const issueTypeLabel = (value: string) => (value === 'PROD' ? '生产问题' : 'Bug')
 
 const loadIssueStats = async () => {
@@ -2427,6 +2437,10 @@ const openWeeklyReport = async (row: any) => {
 
 const toggleWeeklyEdit = () => {
   if (!weeklyReport.value) return
+  if (!weeklyEditing.value) {
+    // 编辑的是周报正文：在「团队日志」页签点编辑时先切回正文，避免看起来没反应
+    weeklyReportTab.value = 'content'
+  }
   if (weeklyEditing.value && weeklyDirty.value) {
     weeklyForm.value = {
       title: weeklyReport.value.title || '',
@@ -3693,11 +3707,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 title="刷新"
                 @click="loadTeamLogs"
               />
-              <span class="pane-spacer"></span>
-              <span class="block-tip">
-                实时数据 · {{ teamLogSummary?.memberCount ?? 0 }} 人参与 /
-                {{ teamLogSummary?.totalHours ?? 0 }} h · 点击日志行查看详情
-              </span>
             </div>
             <el-table
               v-loading="weeklyLogsLoading"
@@ -3751,7 +3760,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
       <template #footer>
         <div class="weekly-footer">
-          <el-button @click="weeklyReportVisible = false">关闭</el-button>
           <span class="pane-spacer"></span>
           <template v-if="weeklyReport && canManage">
             <el-button :loading="weeklyGenerating" @click="regenerateWeekly">重新生成</el-button>
@@ -4179,11 +4187,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="状态" width="92">
+              <el-table-column label="状态" width="148">
                 <template #default="{ row }">
-                  <el-tag size="small" :type="issueStatusMeta(row.status).type">
-                    {{ issueStatusMeta(row.status).label }}
-                  </el-tag>
+                  <div class="issue-state-cell">
+                    <el-tag size="small" :type="issueStateMeta(row).type">
+                      {{ issueStateMeta(row).label }}
+                    </el-tag>
+                    <el-tag
+                      v-if="isIssueRejected(row)"
+                      size="small"
+                      :type="issueRejectMeta(row).type"
+                      :title="row.rejectReason || ''"
+                    >
+                      {{ issueRejectMeta(row).label }}
+                    </el-tag>
+                  </div>
                 </template>
               </el-table-column>
               <el-table-column label="负责人" width="110" show-overflow-tooltip>
@@ -5412,6 +5430,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 /* 状态 + 暂停原因：并排展示，窄列自动换行 */
 .project-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 问题状态 + 驳回来源：与问题列表同一规则 */
+.issue-state-cell {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -7248,6 +7274,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   min-width: 0;
 }
 
+/* 弹窗是纵向布局：按内容高度显示，避免拖拽区外留下可点击空白 */
+.doc-drop.is-dialog {
+  flex: 0 0 auto;
+}
+
 .doc-drop :deep(.el-upload) {
   display: flex;
   width: 100%;
@@ -7381,6 +7412,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   margin-left: 6px;
   font-size: 12px;
   color: var(--pms-text-3);
+}
+
+/* 文档归属里的关联问题编号：保持链接蓝，提示可点击（普通归属文本仍用弱化灰） */
+.el-button.doc-scope {
+  color: var(--pms-primary);
+}
+
+.el-button.doc-scope:hover {
+  color: var(--pms-primary-deep);
+  text-decoration: none;
 }
 
 @media (max-width: 900px) {
