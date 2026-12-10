@@ -562,6 +562,20 @@ watch(
 const detailLoading = ref(false)
 const detail = ref<any>({})
 
+/** 详情头部展示的关联需求：最多 3 条，超出用 +N 收起 */
+const detailRequirements = computed(() => (detail.value?.requirements || []) as any[])
+const visibleDetailRequirements = computed(() => detailRequirements.value.slice(0, 3))
+const extraDetailRequirements = computed(() => detailRequirements.value.slice(3))
+const extraDetailRequirementNames = computed(() =>
+  extraDetailRequirements.value
+    .map((item) => `${item.reqName || '未命名需求'}（${item.reqCode || '—'}）`)
+    .join('、')
+)
+const requirementTagText = (item: any) => {
+  const text = String(item.reqName || item.reqCode || item.id || '')
+  return text.length > 16 ? `${text.slice(0, 16)}…` : text
+}
+
 /**
  * 列表页与详情页是两个实例，详情里的改动不会自动反映到缓存中的列表。
  * 监听列表会展示的字段，一经变化就自增版本号，让列表页重新取数。
@@ -3751,8 +3765,27 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               {{ detail.projectCode }}
               <template v-if="deptName(detail.deptId)"> · {{ deptName(detail.deptId) }}</template>
               · 项目经理 {{ detail.pmName || userName(detail.pmId) }}
+              <template v-if="detail.customerId">
+                · 客户 {{ detail.customerName || '未命名客户'
+                }}<template v-if="detail.customerCode">（{{ detail.customerCode }}）</template>
+              </template>
             </p>
             <p v-if="detail.summary" class="detail-summary">{{ detail.summary }}</p>
+            <div v-if="detailRequirements.length" class="detail-requirements">
+              <span class="req-label">关联需求</span>
+              <el-tag
+                v-for="item in visibleDetailRequirements"
+                :key="String(item.id)"
+                size="small"
+                type="info"
+                :title="`${item.reqName || '未命名需求'}（${item.reqCode || '—'}）· 客户 ${item.customerName || '—'}`"
+              >
+                {{ requirementTagText(item) }}
+              </el-tag>
+              <el-tooltip v-if="extraDetailRequirements.length" :content="extraDetailRequirementNames">
+                <el-tag size="small" type="info">+{{ extraDetailRequirements.length }}</el-tag>
+              </el-tooltip>
+            </div>
           </div>
           <!-- 第一行：状态与设置；第二行：状态流转按钮（用 ops-break 强制换行） -->
           <div class="detail-head-ops">
@@ -6544,6 +6577,20 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 12.5px;
   line-height: 1.7;
   color: var(--pms-text-2);
+}
+
+/* 关联需求标签行：最多 3 条 + N，避免头部被长名称撑开 */
+.detail-requirements {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.detail-requirements .req-label {
+  color: var(--pms-text-3);
 }
 
 .metrics {

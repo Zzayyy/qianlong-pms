@@ -589,6 +589,18 @@ async def project_detail(
     requirement_ids = await service.requirement_ids_of(session, project_id)
     data["requirementIds"] = requirement_ids
     data["requirements"] = await service.requirement_briefs(session, requirement_ids)
+    # 客户名称直接下发，避免前端依赖 CRM 客户列表（分页截断 / 无权限时显示裸 ID）
+    customer_name = ""
+    customer_code = ""
+    if project.customer_id:
+        from pms.crm.models import CrmCustomer
+
+        customer = await session.get(CrmCustomer, project.customer_id)
+        if customer is not None and not customer.deleted:
+            customer_name = str(customer.customer_name or "")
+            customer_code = str(customer.customer_code or "")
+    data["customerName"] = customer_name
+    data["customerCode"] = customer_code
     # 项目周报只对项目经理与领导层开放，前端据此决定是否显示「周报」页签
     from pms.weekly import service as weekly_service
 
