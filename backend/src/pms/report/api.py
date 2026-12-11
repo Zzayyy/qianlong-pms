@@ -10,9 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import DataForbiddenError
-from pms.common.response import ok
+from pms.common.response import ok, paged
 from pms.core.context import AuthContext
-from pms.core.deps import get_session, require_permissions
+from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
 from pms.org.models import SysDept
 from pms.report import service
 
@@ -149,6 +149,35 @@ async def dept_members(
     """部门成员近 N 天负载：已确认工时、参与项目数、日志天数与填写率。"""
     ids = await _resolve_dept_ids(session, context, deptIds, includeSub)
     return ok(await service.dept_member_load(session, ids, days))
+
+
+@router.get("/dept/rejects", summary="部门驳回记录")
+async def dept_rejects(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("report:dept:view"))],
+    pagination: Annotated[Pagination, Depends(get_pagination)],
+    deptIds: Annotated[str, Query()] = "",
+    includeSub: Annotated[bool, Query()] = False,
+    source: Annotated[str, Query()] = "",
+    issueType: Annotated[str, Query()] = "",
+    keyword: Annotated[str, Query()] = "",
+) -> object:
+    """部门范围内的驳回流水，供部门经理及以上查看。
+
+    部门归口：项目所属部门优先，其次负责人部门、提报人部门；
+    来源按新日志的 `old_value` 读取，旧日志从文案里兼容识别。
+    """
+    ids = await _resolve_dept_ids(session, context, deptIds, includeSub)
+    items, total = await service.dept_reject_records(
+        session,
+        ids,
+        source=source,
+        issue_type=issueType,
+        keyword=keyword,
+        offset=pagination.offset,
+        limit=pagination.limit,
+    )
+    return paged(items, total, pagination.page_num, pagination.page_size)
 
 
 @router.get("/project/{project_id}", summary="项目看板")

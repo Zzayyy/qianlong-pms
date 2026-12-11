@@ -7,8 +7,13 @@ from typing import Final
 
 from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from pms.core.context import AuthContext
+from pms.crm.models import CrmProduct
+from pms.issue.models import IssIssue, IssLog
+from pms.issue.service import reject_log_parts
+from pms.issue.state import ISSUE_REJECT_SOURCES, ISSUE_TYPES
 from pms.org.models import SysDept, SysUser
 from pms.project import service as project_service
 from pms.project.models import PrjProject, PrjRisk, PrjTask
@@ -1185,6 +1190,151 @@ async def dept_dashboard(session: AsyncSession, dept_ids: list[int]) -> dict[str
     }
 
 
+async def dept_reject_records(
+    session: AsyncSession,
+    dept_ids: list[int],
+    *,
+    source: str = "",
+    issue_type: str = "",
+    keyword: str = "",
+    offset: int = 0,
+    limit: int = 10,
+) -> tuple[list[dict[str, object]], int]:
+    """部门驳回记录：跨问题的驳回流水，供部门经理及以上查看。
+
+    部门归口：项目所属部门优先；没有项目的生产问题退回负责人部门，
+    再退回提报人部门（产品档案没有部门字段）。按当前归属统计，
+    项目改挂部门后旧记录会跟着变化。
+    """
+    owner_user = aliased(SysUser)
+    reporter_user = aliased(SysUser)
+    dept_expr = case(
+        (PrjProject.dept_id > 0, PrjProject.dept_id),
+        (owner_user.dept_id > 0, owner_user.dept_id),
+        else_=func.coalesce(reporter_user.dept_id, 0),
+    )
+    source_expr = case(
+        (IssLog.old_value.in_(ISSUE_REJECT_SOURCES), IssLog.old_value),
+        (IssLog.new_value.like("测试驳回%"), "TEST"),
+        (IssLog.new_value.like("券商驳回%"), "BROKER"),
+        (IssLog.new_value.like("运维驳回%"), "OPS"),
+        else_="",
+    )
+    conditions = [
+        IssLog.deleted == 0,
+        IssLog.action == "REJECT",
+        IssIssue.deleted == 0,
+        dept_expr.in_(dept_ids or [0]),
+    ]
+    source_value = (source or "").strip().upper()
+    if source_value:
+        conditions.append(source_expr == source_value)
+    kind = (issue_type or "").strip().upper()
+    if kind in ISSUE_TYPES:
+        conditions.append(IssIssue.issue_type == kind)
+    text = (keyword or "").strip()
+    if text:
+        conditions.append(
+            or_(
+                IssIssue.issue_no.like(f"%{text}%"),
+                IssIssue.title.like(f"%{text}%"),
+            )
+        )
+
+    join_issue = IssIssue.id == IssLog.issue_id
+    total = int(
+        (
+            await session.execute(
+                select(func.count(IssLog.id))
+                .select_from(IssLog)
+                .join(IssIssue, join_issue)
+                .outerjoin(
+                    PrjProject,
+                    and_(
+                        PrjProject.id == IssIssue.project_id,
+                        PrjProject.deleted == 0,
+                    ),
+                )
+                .outerjoin(owner_user, owner_user.id == IssIssue.owner_id)
+                .outerjoin(reporter_user, reporter_user.id == IssIssue.reporter_id)
+                .where(*conditions)
+            )
+        ).scalar_one()
+        or 0
+    )
+    if not total:
+        return [], 0
+
+    rows = (
+        await session.execute(
+            select(
+                IssLog,
+                IssIssue,
+                PrjProject.project_name,
+                CrmProduct.product_name,
+                dept_expr.label("dept_id"),
+            )
+            .select_from(IssLog)
+            .join(IssIssue, join_issue)
+            .outerjoin(
+                PrjProject,
+                and_(
+                    PrjProject.id == IssIssue.project_id,
+                    PrjProject.deleted == 0,
+                ),
+            )
+            .outerjoin(owner_user, owner_user.id == IssIssue.owner_id)
+            .outerjoin(reporter_user, reporter_user.id == IssIssue.reporter_id)
+            .outerjoin(
+                CrmProduct,
+                and_(
+                    CrmProduct.id == IssIssue.product_id,
+                    CrmProduct.deleted == 0,
+                ),
+            )
+            .where(*conditions)
+            .order_by(IssLog.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+
+    user_ids: set[int] = set()
+    dept_ids_in_rows: set[int] = set()
+    for log, issue, _project_name, _product_name, dept_id in rows:
+        user_ids.add(int(log.operator_id or 0))
+        user_ids.add(int(issue.owner_id or 0))
+        user_ids.add(int(issue.reporter_id or 0))
+        dept_ids_in_rows.add(int(dept_id or 0))
+    names = await _user_names(session, user_ids)
+    dept_names = await _dept_names(session, sorted(dept_ids_in_rows))
+
+    items: list[dict[str, object]] = []
+    for log, issue, project_name, product_name, dept_id in rows:
+        reject_source, reason = reject_log_parts(log)
+        items.append(
+            {
+                "id": log.id,
+                "issueId": issue.id,
+                "issueNo": issue.issue_no,
+                "issueType": issue.issue_type,
+                "title": issue.title,
+                "source": reject_source,
+                "reason": reason,
+                "rejectAt": log.create_time,
+                "operatorName": names.get(int(log.operator_id or 0), ""),
+                "ownerName": names.get(int(issue.owner_id or 0), ""),
+                "reporterName": names.get(int(issue.reporter_id or 0), ""),
+                "projectId": int(issue.project_id or 0),
+                "projectName": str(project_name or ""),
+                "productName": str(product_name or ""),
+                "deptId": int(dept_id or 0),
+                "deptName": dept_names.get(int(dept_id or 0), ""),
+            }
+        )
+    return items, total
+
+
 async def _trend_points(
     session: AsyncSession, dept_ids: list[int] | None, days: int = 30
 ) -> dict[str, object]:
@@ -1296,6 +1446,24 @@ async def dept_member_load(
             }
             for user_id, real_name, dept_id, hours, projects, log_days in rows
         ],
+    }
+
+
+async def _user_names(session: AsyncSession, user_ids: set[int]) -> dict[int, str]:
+    """批量读取人员显示名（真实姓名优先）。"""
+    ids = {int(item) for item in user_ids if item}
+    if not ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(SysUser.id, SysUser.real_name, SysUser.username).where(
+                SysUser.id.in_(ids)
+            )
+        )
+    ).all()
+    return {
+        int(user_id): str(real_name or username)
+        for user_id, real_name, username in rows
     }
 
 

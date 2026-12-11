@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, type Component } from 'vue'
+import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   Building2,
   CalendarClock,
@@ -12,9 +13,17 @@ import {
   Timer,
   TriangleAlert
 } from 'lucide-vue-next'
-import { deptBoard, deptMembers, projectBoard, reportDepts } from '@/api'
+import {
+  deptBoard,
+  deptMembers,
+  deptRejectRecords,
+  projectBoard,
+  reportDepts,
+  type DeptRejectItem
+} from '@/api'
 import ChartBox from '@/components/ChartBox.vue'
 import PersonProfileDrawer from '@/components/PersonProfileDrawer.vue'
+import { ISSUE_REJECT_SOURCE } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
 
 interface DeptRow {
@@ -36,8 +45,6 @@ interface ProjectMetric {
   status: string
   health: string
   progress: number
-  spi: number
-  cpi: number
   delayDays: number
   plannedHours: number
   actualHours: number
@@ -52,8 +59,6 @@ interface BoardSummary {
   inProgressCount: number
   delayedCount: number
   avgProgress: number
-  avgSpi: number
-  avgCpi: number
   riskOpen: number
   issueOpen: number
   changeCount: number
@@ -111,6 +116,7 @@ type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
 const ALL_DEPT = '__all__'
 
 const store = useUserStore()
+const router = useRouter()
 const loading = ref(false)
 const flatDepts = ref<DeptRow[]>([])
 const deptId = ref('')
@@ -119,8 +125,6 @@ const summary = ref<BoardSummary>({
   inProgressCount: 0,
   delayedCount: 0,
   avgProgress: 0,
-  avgSpi: 0,
-  avgCpi: 0,
   riskOpen: 0,
   issueOpen: 0,
   changeCount: 0,
@@ -164,6 +168,21 @@ const toggleFilter = (key?: string) => {
   if (!key) return
   filterKey.value = filterKey.value === key ? '' : key
 }
+
+/** 项目明细分页：部门下项目多时避免一屏拉太长，筛选后回到第一页。 */
+const PROJECT_PAGE_SIZE = 10
+const projectPage = ref(1)
+const pagedProjects = computed(() => {
+  const start = (projectPage.value - 1) * PROJECT_PAGE_SIZE
+  return filteredProjects.value.slice(start, start + PROJECT_PAGE_SIZE)
+})
+watch([filterKey, keyword], () => {
+  projectPage.value = 1
+})
+watch(filteredProjects, (rows) => {
+  const maxPage = Math.max(1, Math.ceil(rows.length / PROJECT_PAGE_SIZE))
+  if (projectPage.value > maxPage) projectPage.value = maxPage
+})
 
 /* ------------------------------ 成员负载 ------------------------------ */
 const trendDays = ref(30)
@@ -252,6 +271,59 @@ const deptLabel = computed(() => {
 const selectedDeptIds = () => {
   if (deptId.value === ALL_DEPT) return flatDepts.value.map((item) => String(item.id))
   return deptId.value ? [deptId.value] : []
+}
+
+/* ------------------------------ 驳回记录 ------------------------------ */
+const REJECT_PAGE_SIZE = 10
+const rejectRows = ref<DeptRejectItem[]>([])
+const rejectTotal = ref(0)
+const rejectPage = ref(1)
+const rejectSource = ref('')
+const rejectType = ref('')
+const rejectKeyword = ref('')
+const rejectLoading = ref(false)
+
+const loadRejects = async () => {
+  const ids = selectedDeptIds()
+  if (!ids.length) {
+    rejectRows.value = []
+    rejectTotal.value = 0
+    return
+  }
+  rejectLoading.value = true
+  try {
+    const keyword = rejectKeyword.value.trim()
+    const data = await deptRejectRecords(ids, includeSub.value, {
+      pageNum: rejectPage.value,
+      pageSize: REJECT_PAGE_SIZE,
+      ...(rejectSource.value ? { source: rejectSource.value } : {}),
+      ...(rejectType.value ? { issueType: rejectType.value } : {}),
+      ...(keyword ? { keyword } : {})
+    })
+    rejectRows.value = data.list || []
+    rejectTotal.value = Number(data.total || 0)
+  } catch {
+    rejectRows.value = []
+    rejectTotal.value = 0
+  } finally {
+    rejectLoading.value = false
+  }
+}
+
+const searchRejects = () => {
+  rejectPage.value = 1
+  void loadRejects()
+}
+
+const openRejectIssue = (row: DeptRejectItem) => {
+  const base = row.issueType === 'PROD' ? '/prod-issues' : '/bugs'
+  router.push(`${base}/${row.issueId}`)
+}
+
+/** 驳回时间精确到分钟，列表里够用且不挤。 */
+const rejectTime = (value: string) => {
+  const text = String(value || '').replace('T', ' ')
+  return text ? text.slice(0, 16) : '—'
 }
 
 const healthList = computed(() => {
@@ -481,6 +553,13 @@ const loadBoard = async () => {
   } finally {
     loading.value = false
   }
+  await loadRejects()
+}
+
+/** 部门或范围变化：看板与驳回记录都重查，驳回分页回到第一页。 */
+const onScopeChange = () => {
+  rejectPage.value = 1
+  void loadBoard()
 }
 
 /* ------------------------------ 项目下钻 ------------------------------ */
@@ -533,12 +612,6 @@ const openMemberProfile = (member: MemberLoad) => {
   openPerson(member)
 }
 
-const indexTone = (value: number) => {
-  const parsed = Number(value)
-  if (parsed >= 1) return 'index-ok'
-  return parsed >= 0.9 ? 'index-warn' : 'index-bad'
-}
-
 const formatDate = (value: string) => (value ? String(value).slice(0, 10) : '—')
 
 onMounted(async () => {
@@ -566,11 +639,11 @@ onMounted(async () => {
             default-expand-all
             filterable
             placeholder="选择部门"
-            @change="loadBoard"
+            @change="onScopeChange"
           />
         </div>
         <div class="ops-actions">
-          <el-checkbox v-model="includeSub" size="small" @change="loadBoard">含下级部门</el-checkbox>
+          <el-checkbox v-model="includeSub" size="small" @change="onScopeChange">含下级部门</el-checkbox>
           <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="loadBoard" />
         </div>
       </div>
@@ -797,7 +870,7 @@ onMounted(async () => {
           clearable
         />
       </div>
-      <el-table :data="filteredProjects" size="small">
+      <el-table :data="pagedProjects" size="small">
         <template #empty>
           <el-empty
             :description="filterKey || keyword ? '没有匹配的项目' : '当前部门暂无可查看项目'"
@@ -831,16 +904,6 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="SPI" width="76">
-          <template #default="{ row }">
-            <span :class="indexTone(row.spi)">{{ num(row.spi, 2) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="CPI" width="76">
-          <template #default="{ row }">
-            <span :class="indexTone(row.cpi)">{{ num(row.cpi, 2) }}</span>
-          </template>
-        </el-table-column>
         <el-table-column label="延期(天)" width="90">
           <template #default="{ row }">
             <span :class="{ 'delay-bad': Number(row.delayDays) > 0 }">{{ row.delayDays }}</span>
@@ -864,6 +927,110 @@ onMounted(async () => {
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="filteredProjects.length > PROJECT_PAGE_SIZE" class="project-pager">
+        <el-pagination
+          v-model:current-page="projectPage"
+          :page-size="PROJECT_PAGE_SIZE"
+          :total="filteredProjects.length"
+          layout="prev, pager, next"
+          size="small"
+          background
+        />
+      </div>
+    </div>
+
+    <div class="pms-card reject-card">
+      <h3>
+        驳回记录
+        <span class="card-note">按项目 / 负责人所属部门归口 · {{ rejectTotal }} 条</span>
+      </h3>
+      <div class="table-toolbar">
+        <el-select
+          v-model="rejectSource"
+          class="reject-filter"
+          size="small"
+          clearable
+          placeholder="全部驳回方"
+          @change="searchRejects"
+        >
+          <el-option
+            v-for="(meta, key) in ISSUE_REJECT_SOURCE"
+            :key="key"
+            :label="meta.label"
+            :value="key"
+          />
+        </el-select>
+        <el-select
+          v-model="rejectType"
+          class="reject-filter"
+          size="small"
+          clearable
+          placeholder="全部类型"
+          @change="searchRejects"
+        >
+          <el-option label="Bug" value="BUG" />
+          <el-option label="生产问题" value="PROD" />
+        </el-select>
+        <el-input
+          v-model="rejectKeyword"
+          class="table-search"
+          size="small"
+          placeholder="搜索问题编号 / 标题"
+          clearable
+          @keyup.enter="searchRejects"
+          @clear="searchRejects"
+        />
+      </div>
+      <el-table v-loading="rejectLoading" :data="rejectRows" size="small">
+        <template #empty>
+          <el-empty description="当前部门暂无驳回记录" :image-size="64" />
+        </template>
+        <el-table-column label="驳回时间" width="140">
+          <template #default="{ row }">{{ rejectTime(row.rejectAt) }}</template>
+        </el-table-column>
+        <el-table-column label="问题" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openRejectIssue(row as DeptRejectItem)">
+              {{ row.issueNo }}
+            </el-button>
+            <span class="reject-title">{{ row.title }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="86">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.issueType === 'PROD' ? 'warning' : 'info'">
+              {{ row.issueType === 'PROD' ? '生产问题' : 'Bug' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="驳回方" width="96">
+          <template #default="{ row }">
+            <el-tag size="small" type="danger" effect="plain">
+              {{ ISSUE_REJECT_SOURCE[row.source]?.label || row.source || '驳回' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="项目 / 产品" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.projectName || row.productName || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="部门" width="110" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.deptName || '未归口' }}</template>
+        </el-table-column>
+        <el-table-column prop="ownerName" label="负责人" width="100" />
+        <el-table-column prop="operatorName" label="驳回人" width="100" />
+        <el-table-column prop="reason" label="驳回原因" min-width="220" show-overflow-tooltip />
+      </el-table>
+      <div v-if="rejectTotal > REJECT_PAGE_SIZE" class="project-pager">
+        <el-pagination
+          v-model:current-page="rejectPage"
+          :page-size="REJECT_PAGE_SIZE"
+          :total="rejectTotal"
+          layout="prev, pager, next"
+          size="small"
+          background
+          @current-change="loadRejects"
+        />
+      </div>
     </div>
 
     <el-drawer v-model="projectVisible" title="项目看板" size="min(720px, 94vw)">
@@ -888,14 +1055,6 @@ onMounted(async () => {
             <div class="pd-metric">
               <span>进度</span>
               <b>{{ num(projectMetric.progress, 1) }}%</b>
-            </div>
-            <div class="pd-metric">
-              <span>SPI</span>
-              <b :class="indexTone(projectMetric.spi)">{{ num(projectMetric.spi, 2) }}</b>
-            </div>
-            <div class="pd-metric">
-              <span>CPI</span>
-              <b :class="indexTone(projectMetric.cpi)">{{ num(projectMetric.cpi, 2) }}</b>
             </div>
             <div class="pd-metric">
               <span>延期</span>
@@ -1150,6 +1309,23 @@ onMounted(async () => {
 .table-search {
   width: 200px;
   margin-left: auto;
+}
+
+/* 项目明细分页：靠右，与表格留一点间距 */
+.project-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* 驳回记录：来源 / 类型筛选与问题标题 */
+.reject-filter {
+  width: 132px;
+}
+
+.reject-title {
+  margin-left: 6px;
+  color: var(--pms-text-2);
 }
 
 .kpi-icon {
@@ -1743,21 +1919,6 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--pms-text-2);
   text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.index-ok {
-  color: var(--pms-ok);
-  font-variant-numeric: tabular-nums;
-}
-
-.index-warn {
-  color: var(--pms-warn);
-  font-variant-numeric: tabular-nums;
-}
-
-.index-bad {
-  color: var(--pms-danger);
   font-variant-numeric: tabular-nums;
 }
 

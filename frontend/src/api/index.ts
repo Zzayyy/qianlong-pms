@@ -1140,11 +1140,43 @@ export const companyBoard = (days = 30) =>
 export const reportDepts = () =>
   get<{ id: string; parentId: string; deptName: string }[]>('/reports/depts')
 
+/** 部门驳回记录：一次驳回一条，部门按项目/负责人/提报人归口。 */
+export interface DeptRejectItem {
+  id: string
+  issueId: string
+  issueNo: string
+  issueType: string
+  title: string
+  source: string
+  reason: string
+  rejectAt: string
+  operatorName: string
+  ownerName: string
+  reporterName: string
+  projectId: string
+  projectName: string
+  productName: string
+  deptId: string
+  deptName: string
+}
+
 /** 部门看板；`includeSub` 为 true 时连同下级部门一起统计。 */
 export const deptBoard = (deptIds: string[], includeSub = false) =>
   get<Record<string, unknown>>('/reports/dept', {
     deptIds: deptIds.join(','),
     ...(includeSub ? { includeSub: true } : {})
+  })
+
+/** 部门驳回记录（服务端分页，供部门经理及以上查看）。 */
+export const deptRejectRecords = (
+  deptIds: string[],
+  includeSub = false,
+  params: Record<string, unknown> = {}
+) =>
+  get<Page<DeptRejectItem>>('/reports/dept/rejects', {
+    deptIds: deptIds.join(','),
+    ...(includeSub ? { includeSub: true } : {}),
+    ...params
   })
 
 /** 部门近 N 天趋势（读日聚合快照）。 */
