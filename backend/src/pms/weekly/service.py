@@ -1554,6 +1554,63 @@ async def project_weekly_board(
     return page, total
 
 
+async def my_personal_week(
+    session: AsyncSession, context: AuthContext, *, week_start: date | None = None
+) -> dict[str, object]:
+    """本人某一周的个人周总结状态（始终返回一行，没生成时 status=MISSING）。
+
+    `autoPending` 表示「本周有日志、还没到周五 12:10 自动生成时间」；
+    `hasLogs` 供前端区分「无日志未生成」和「还没到时间」。
+    """
+    start, end = week_bounds(week_start)
+    report = await _find_report(
+        session,
+        scope=WeeklyScope.PERSONAL,
+        project_id=0,
+        user_id=context.user_id,
+        start=start,
+    )
+    has_logs = bool(
+        await _week_reporter_ids(session, start, end, {int(context.user_id)})
+    )
+    auto_enabled = await ConfigService(session).get_bool(
+        "weekly.personal.auto.enabled"
+    )
+    cutoff = datetime.combine(start + timedelta(days=4), time(12, 10))
+    auto_pending = (
+        report is None
+        and auto_enabled
+        and has_logs
+        and datetime.now() < cutoff
+    )
+
+    confirm_name = ""
+    if report is not None and report.confirm_by:
+        names = await _user_name_map(session, {int(report.confirm_by)})
+        confirm_name = names.get(int(report.confirm_by), "")
+
+    return {
+        "id": str(report.id) if report is not None else "",
+        "weekStart": start.isoformat(),
+        "weekEnd": end.isoformat(),
+        "weekLabel": week_label(start),
+        "title": report.title if report is not None else "",
+        "status": str(report.status) if report is not None else "MISSING",
+        "source": report.source if report is not None else "",
+        "revision": int(report.revision or 0) if report is not None else 0,
+        "aiUsed": int(report.ai_used or 0) if report is not None else 0,
+        "confirmName": confirm_name,
+        "confirmTime": _time_text(report.confirm_time)
+        if report is not None
+        else "",
+        "createTime": _time_text(report.create_time) if report is not None else "",
+        "autoEnabled": auto_enabled,
+        "autoPending": auto_pending,
+        "hasLogs": has_logs,
+        "isCurrentWeek": start == week_bounds()[0],
+    }
+
+
 async def personal_weekly_summary(
     session: AsyncSession,
     context: AuthContext,
@@ -1925,6 +1982,9 @@ async def list_options(session: AsyncSession, context: AuthContext) -> dict[str,
             for project in projects
         ],
         "autoEnabled": await config.get_bool("weekly.auto.enabled"),
+        "personalAutoEnabled": await config.get_bool(
+            "weekly.personal.auto.enabled"
+        ),
         "aiConfigured": ai_client.is_configured(),
     }
 

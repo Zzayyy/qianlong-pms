@@ -1,22 +1,28 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshCw, Sparkles } from 'lucide-vue-next'
 import {
   confirmWeekly,
   generateWeekly,
   listWeeklies,
+  myWeeklyState,
   projectWeeklyBoard,
+  updateWeekly,
+  weeklyDetail,
   weeklyOptions,
   weeklyPreview,
+  type MyWeeklyState,
   type WeeklyBoardRow,
   type WeeklyItem,
   type WeeklyOptions,
   type WeeklyPreview
 } from '@/api'
+import WeeklyEditor from '@/components/WeeklyEditor.vue'
 import { useUserStore } from '@/stores/user'
 import { confirmWeeklyOverwrite, toWeekStart, weekLabelOf } from '@/utils/weekly'
+import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
 
 defineOptions({ name: 'WeekliesPage' })
 
@@ -47,13 +53,63 @@ const canViewProjectWeekly = computed(
 
 const loading = ref(false)
 const generating = ref(false)
-/** 项目视图是「应报项目 + 周报状态」台账（含未生成），个人视图仍是本人周总结列表。 */
+/** 项目视图是「应报项目 + 周报状态」台账（含未生成），个人视图是单对象卡片。 */
 const projectRows = ref<WeeklyBoardRow[]>([])
-const personalRows = ref<WeeklyItem[]>([])
-const rows = computed<any[]>(() =>
-  tab.value === 'project' ? projectRows.value : personalRows.value
-)
+const personalState = ref<MyWeeklyState | null>(null)
+/** 个人周总结正文：卡片内联预览，不用再点进详情 */
+const personalDetail = ref<WeeklyItem | null>(null)
+const personalExpanded = ref(false)
+/** 卡片内联编辑状态 */
+const personalEditing = ref(false)
+const personalSaving = ref(false)
+const personalForm = reactive({ title: '', content: '' })
+const personalDirty = computed(() => {
+  const detail = personalDetail.value
+  if (!personalEditing.value || !detail) return false
+  return (
+    personalForm.title !== (detail.title || '') ||
+    personalForm.content !== (detail.content || '')
+  )
+})
 const total = ref(0)
+
+const personalHtml = computed(() =>
+  renderMarkdown(stripLeadingTitle(personalDetail.value?.content || ''))
+)
+/** 正常正文完整展示，只有超长内容才折叠兜底 */
+const personalLong = computed(
+  () => (personalDetail.value?.content || '').length > 1200
+)
+
+interface PersonalWeeklyStats {
+  totalHours?: number
+  logCount?: number
+  riskLogCount?: number
+  dateFrom?: string
+  dateTo?: string
+  promptName?: string
+  byProject?: { name: string; hours: number; logCount: number }[]
+}
+
+const personalStats = computed<PersonalWeeklyStats>(
+  () => (personalDetail.value?.stats as PersonalWeeklyStats) || {}
+)
+const personalHours = computed(() => {
+  const value = Number(personalStats.value.totalHours || 0)
+  return Number.isInteger(value) ? String(value) : value.toFixed(1)
+})
+const personalDateRange = computed(() => {
+  const from = personalStats.value.dateFrom
+  const to = personalStats.value.dateTo
+  return from && to ? `${from} ~ ${to}` : ''
+})
+const personalProjects = computed(() => personalStats.value.byProject || [])
+const hasPersonalStats = computed(
+  () =>
+    personalStats.value.logCount !== undefined ||
+    personalStats.value.totalHours !== undefined ||
+    personalStats.value.riskLogCount !== undefined
+)
 const page = reactive({ pageNum: 1, pageSize: 10 })
 const projectFilters = reactive({ weekStart: '', projectId: '', status: '' })
 const personalFilters = reactive({ weekStart: '' })
@@ -79,21 +135,174 @@ const statusTag = (row: any): {
   return { type: 'danger', label: '未生成' }
 }
 
+/** 状态标签的悬浮说明：解释「为什么还没生成」。 */
+const statusHint = (row: any): string => {
+  if (row.status === 'CONFIRMED') return '已确认归档，不再随日志变化'
+  if (row.status === 'GENERATED') return '草稿已生成，请核对并确认'
+  if (row.autoPending) {
+    return tab.value === 'project'
+      ? '本周未到周五 12:00，到时自动生成'
+      : '本周有日志，周五 12:10 自动生成草稿'
+  }
+  if (row.hasLogs === false) {
+    return '本周没有已生效日志，自动生成会跳过；可手动生成'
+  }
+  return tab.value === 'project'
+    ? '该周未生成项目周报，可手动补生成'
+    : '该周未生成周总结，可手动补生成'
+}
+
+/** 个人视图选了别的周时提示一下，避免忘记当前是第几周。 */
+const isOffWeek = computed(
+  () =>
+    Boolean(personalFilters.weekStart) &&
+    Boolean(options.value.weekStart) &&
+    personalFilters.weekStart !== options.value.weekStart
+)
+
+/** 有未保存修改时先确认，返回 true 表示可以继续。 */
+const guardPersonalDirty = async (): Promise<boolean> => {
+  if (!personalEditing.value || !personalDirty.value) return true
+  try {
+    await ElMessageBox.confirm(
+      '有未保存的修改，继续操作会丢弃这些修改。',
+      '未保存的修改',
+      { type: 'warning', confirmButtonText: '继续', cancelButtonText: '继续编辑' }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 刷新列表：编辑中的未保存内容先拦一下。 */
+const refreshList = async () => {
+  if (!(await guardPersonalDirty())) return
+  personalEditing.value = false
+  await loadList()
+}
+
+/** 进入卡片内联编辑。 */
+const startPersonalEdit = () => {
+  const detail = personalDetail.value
+  if (!detail) return
+  personalForm.title = detail.title || ''
+  personalForm.content = detail.content || ''
+  personalEditing.value = true
+}
+
+/** 取消编辑：有改动时再确认一次。 */
+const cancelPersonalEdit = async () => {
+  if (personalDirty.value) {
+    try {
+      await ElMessageBox.confirm('放弃未保存的修改？', '取消编辑', {
+        type: 'warning',
+        confirmButtonText: '放弃修改',
+        cancelButtonText: '继续编辑'
+      })
+    } catch {
+      return
+    }
+  }
+  personalEditing.value = false
+}
+
+/** 保存卡片里的修改：更新正文与标题，不跳页。 */
+const savePersonalEdit = async (): Promise<boolean> => {
+  const detail = personalDetail.value
+  if (!detail) return false
+  if (!personalForm.content.trim()) {
+    ElMessage.warning('周报正文不能为空')
+    return false
+  }
+  personalSaving.value = true
+  try {
+    const updated = await updateWeekly(detail.id, {
+      title: personalForm.title.trim(),
+      content: personalForm.content
+    })
+    personalDetail.value = updated
+    if (personalState.value) {
+      personalState.value.title = updated.title
+      personalState.value.revision = updated.revision
+      personalState.value.status = updated.status
+      personalState.value.source = updated.source
+    }
+    personalEditing.value = false
+    ElMessage.success('已保存修改')
+    return true
+  } catch {
+    return false
+  } finally {
+    personalSaving.value = false
+  }
+}
+
+/** 卡片内确认：有未保存修改先保存，再确认归档。 */
+const confirmPersonal = async () => {
+  if (!personalState.value) return
+  if (personalEditing.value && personalDirty.value) {
+    if (!(await savePersonalEdit())) return
+  }
+  await quickConfirm(personalState.value)
+}
+
+/** 切页签：编辑未保存时拦住。 */
+const beforeTabLeave = async () => {
+  if (!(await guardPersonalDirty())) return false
+  personalEditing.value = false
+  return true
+}
+
+onBeforeRouteLeave(async () => {
+  if (!(await guardPersonalDirty())) return false
+  return true
+})
+
+/** 重置个人筛选：回到本周。 */
+const resetPersonal = async () => {
+  if (!(await guardPersonalDirty())) return
+  personalEditing.value = false
+  personalFilters.weekStart = options.value.weekStart
+  page.pageNum = 1
+  void loadList()
+}
+
+/** 页头副标题与自动生成提示随页签切换，避免项目/个人两个时间混在一起。 */
+const headSubtitle = computed(() =>
+  tab.value === 'project'
+    ? '按周汇总工作日志，AI 生成后由项目经理确认，确认前可自由编辑'
+    : '按周汇总本人日志，AI 生成草稿后由本人确认，确认前可自由编辑'
+)
+
+const autoHint = computed(() => {
+  if (tab.value === 'project') {
+    return options.value.autoEnabled
+      ? '每周五 12:00 自动生成项目周报'
+      : '项目周报自动生成已关闭'
+  }
+  return options.value.personalAutoEnabled === false
+    ? '周总结自动生成已关闭'
+    : '每周五 12:10 自动生成周总结草稿'
+})
+
+/** 空列表原因：项目视图是应报台账，和「没有周报记录」区分开。 */
+const emptyText = computed(() => {
+  if (tab.value !== 'project') {
+    return '本周暂无周总结，周五 12:10 会为有日志的同学自动生成；也可以现在手动生成'
+  }
+  if (projectFilters.projectId || projectFilters.status) {
+    return '当前筛选下没有符合条件的项目'
+  }
+  return '所选周没有应报项目'
+})
+
 /** 依据日志的提示：未选项目说明去哪选，已选则说明这是只读预览。 */
 const previewHint = computed(() =>
   projectFilters.projectId
     ? '预览该项目本周生成周报所依据的日志（只读，不生成、不调用 AI）'
     : '请先在左侧选择项目，再预览生成周报依据的日志'
 )
-
-/** 空列表原因：项目视图是应报台账，和「没有周报记录」区分开。 */
-const emptyText = computed(() => {
-  if (tab.value !== 'project') return '本周还没有生成周报'
-  if (projectFilters.projectId || projectFilters.status) {
-    return '当前筛选下没有符合条件的项目'
-  }
-  return '所选周没有应报项目'
-})
 
 const loadOptions = async () => {
   const data = await weeklyOptions()
@@ -118,14 +327,15 @@ const loadList = async () => {
       total.value = Number(data.total || 0)
       return
     }
-    const data = await listWeeklies({
-      scope: 'PERSONAL',
-      weekStart: personalFilters.weekStart || undefined,
-      pageNum: page.pageNum,
-      pageSize: page.pageSize
+    personalEditing.value = false
+    personalState.value = await myWeeklyState({
+      weekStart: personalFilters.weekStart || undefined
     })
-    personalRows.value = data.list || []
-    total.value = Number(data.total || 0)
+    personalDetail.value = personalState.value.id
+      ? await weeklyDetail(personalState.value.id).catch(() => null)
+      : null
+    personalExpanded.value = false
+    total.value = 0
   } finally {
     loading.value = false
   }
@@ -159,7 +369,13 @@ const onProjectWeekChange = (value: any) => {
   search()
 }
 
-const onPersonalWeekChange = (value: any) => {
+const onPersonalWeekChange = async (value: any) => {
+  if (!(await guardPersonalDirty())) {
+    // 选择器已经改过了，取消时回退到当前已加载的周
+    personalFilters.weekStart = personalState.value?.weekStart || options.value.weekStart
+    return
+  }
+  personalEditing.value = false
   personalFilters.weekStart = toWeekStart(String(value || '')) || options.value.weekStart
   search()
 }
@@ -189,8 +405,14 @@ const openProject = (row: any) => {
 
 /** 生成完成后收起表格刷新，并直接打开详情便于确认。 */
 const afterGenerate = async (item: WeeklyItem, weekStart: string) => {
-  if (tab.value === 'project') projectFilters.weekStart = weekStart
-  else personalFilters.weekStart = weekStart
+  // 个人周总结现在在卡片里内联展示，生成后留在当前页刷新即可，不再跳详情
+  if (tab.value === 'personal') {
+    personalFilters.weekStart = weekStart
+    personalEditing.value = false
+    await loadList()
+    return
+  }
+  projectFilters.weekStart = weekStart
   await loadList()
   await openDetail(item)
 }
@@ -294,6 +516,8 @@ const generateRow = async (row: any) => {
 }
 
 const generatePersonal = async () => {
+  if (!(await guardPersonalDirty())) return
+  personalEditing.value = false
   if (
     !(await confirmWeeklyOverwrite({
       scope: 'PERSONAL',
@@ -505,7 +729,7 @@ onMounted(async () => {
           <span class="head-icon"><Sparkles :size="18" /></span>
           <div>
             <h2>周报总结</h2>
-            <p>按周汇总工作日志，AI 生成后由项目经理确认，确认前可自由编辑</p>
+            <p>{{ headSubtitle }}</p>
           </div>
         </div>
         <div class="head-tags">
@@ -513,7 +737,7 @@ onMounted(async () => {
             {{ options.aiConfigured ? 'AI 已就绪' : 'AI 未配置（降级为数据模板）' }}
           </el-tag>
           <el-tag type="info" effect="plain" size="small">
-            {{ options.autoEnabled ? '每周五 12:00 自动生成项目周报' : '自动生成已关闭' }}
+            {{ autoHint }}
           </el-tag>
           <el-button
             v-if="store.has('weekly:prompt:manage')"
@@ -527,7 +751,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <el-tabs v-model="tab" @tab-change="switchTab">
+      <el-tabs v-model="tab" :before-leave="beforeTabLeave" @tab-change="switchTab">
         <el-tab-pane v-if="canViewProjectWeekly" label="项目周报" name="project">
           <div class="toolbar">
             <el-date-picker
@@ -571,7 +795,7 @@ onMounted(async () => {
             </el-select>
             <el-button @click="reset">重置</el-button>
             <span class="spacer"></span>
-            <el-button :icon="RefreshCw" circle :loading="loading" aria-label="刷新" @click="loadList" />
+            <el-button :icon="RefreshCw" circle :loading="loading" aria-label="刷新" @click="refreshList" />
             <el-tooltip :content="previewHint" placement="top">
               <span>
                 <el-button :disabled="!projectFilters.projectId" @click="openPreview">
@@ -608,9 +832,12 @@ onMounted(async () => {
               style="width: 170px"
               @change="onPersonalWeekChange"
             />
-            <span class="hint">不限周五，任意时间都可生成本周总结；想补写上周也可切换周次</span>
+            <el-button @click="resetPersonal">重置</el-button>
+            <el-tag v-if="isOffWeek" size="small" type="info" effect="plain">
+              非本周
+            </el-tag>
             <span class="spacer"></span>
-            <el-button :icon="RefreshCw" circle :loading="loading" aria-label="刷新" @click="loadList" />
+            <el-button :icon="RefreshCw" circle :loading="loading" aria-label="刷新" @click="refreshList" />
             <el-tooltip
               :content="`按所选周次（${weekLabelOf(personalFilters.weekStart)}）汇总本人日志生成周总结；已有则覆盖并升版本`"
               placement="top"
@@ -623,14 +850,13 @@ onMounted(async () => {
         </el-tab-pane>
       </el-tabs>
 
-      <el-table v-loading="loading" :data="rows" size="small">
-        <el-table-column
-          v-if="tab === 'personal'"
-          label="周次"
-          width="110"
-          prop="weekLabel"
-        />
-        <el-table-column v-if="tab === 'project'" label="项目" min-width="180">
+      <el-table
+        v-if="tab === 'project'"
+        v-loading="loading"
+        :data="projectRows"
+        size="small"
+      >
+        <el-table-column label="项目" min-width="180">
           <template #default="{ row }">
             <span
               class="project-link"
@@ -661,9 +887,11 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="statusTag(row).type" size="small">
-              {{ statusTag(row).label }}
-            </el-tag>
+            <el-tooltip :content="statusHint(row)" placement="top">
+              <el-tag :type="statusTag(row).type" size="small">
+                {{ statusTag(row).label }}
+              </el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="生成" width="110">
@@ -716,7 +944,119 @@ onMounted(async () => {
         </template>
       </el-table>
 
+      <!-- 个人视图：一周只有一条，正文直接内联展示，不再套内层卡片 -->
+      <div v-if="tab === 'personal'" v-loading="loading" class="personal-panel">
+        <template v-if="personalState">
+          <div class="pc-head">
+            <div class="pc-head-left">
+              <span class="pc-week">{{ personalState.weekLabel }}</span>
+              <el-tooltip :content="statusHint(personalState)" placement="top">
+                <el-tag :type="statusTag(personalState).type" size="small">
+                  {{ statusTag(personalState).label }}
+                </el-tag>
+              </el-tooltip>
+            </div>
+
+            <div v-if="personalState.id && !personalEditing" class="pc-actions">
+              <template v-if="personalState.status === 'GENERATED'">
+                <el-button size="small" @click="startPersonalEdit">编辑</el-button>
+                <el-button type="primary" size="small" @click="confirmPersonal">
+                  确认
+                </el-button>
+              </template>
+              <el-button v-else size="small" @click="openDetail(personalState)">
+                查看详情
+              </el-button>
+            </div>
+          </div>
+
+          <div v-if="personalState.id" class="pc-meta">
+            <el-tooltip
+              v-if="personalStats.promptName"
+              :content="`提示词：${personalStats.promptName}`"
+              placement="top"
+            >
+              <span class="pc-pill">
+                {{ SOURCE_LABEL[personalState.source] || personalState.source }}
+              </span>
+            </el-tooltip>
+            <span v-else-if="personalState.source" class="pc-pill">
+              {{ SOURCE_LABEL[personalState.source] || personalState.source }}
+            </span>
+            <span class="pc-pill is-plain">v{{ personalState.revision }}</span>
+            <span v-if="personalDateRange" class="pc-range">
+              <em>统计</em>{{ personalDateRange }}
+            </span>
+            <span
+              v-if="personalDateRange && personalState.createTime"
+              class="pc-meta-dot"
+            >
+              ·
+            </span>
+            <span v-if="personalState.createTime" class="pc-created">
+              <em>生成</em>{{ personalState.createTime }}
+            </span>
+            <span v-if="personalState.confirmName">
+              确认人 {{ personalState.confirmName }}
+            </span>
+            <span v-if="personalState.confirmTime">{{ personalState.confirmTime }}</span>
+          </div>
+          <span v-else class="pc-empty-text">{{ statusHint(personalState) }}</span>
+
+          <div v-if="personalState.id && hasPersonalStats" class="pc-stats">
+            <span class="pc-stat">
+              <em>日志</em><b>{{ personalStats.logCount ?? 0 }}</b> 条
+            </span>
+            <span class="pc-stat">
+              <em>工时</em><b>{{ personalHours }}</b> h
+            </span>
+            <span class="pc-stat">
+              <em>问题/风险</em><b>{{ personalStats.riskLogCount ?? 0 }}</b> 条
+            </span>
+            <span
+              v-for="project in personalProjects"
+              :key="project.name"
+              class="pc-project"
+            >
+              {{ project.name }} · {{ project.hours }}h
+            </span>
+          </div>
+
+          <template v-if="personalState.id">
+            <WeeklyEditor
+              v-if="personalEditing"
+              v-model:title="personalForm.title"
+              v-model:content="personalForm.content"
+              :saving="personalSaving"
+              @save="savePersonalEdit"
+              @cancel="cancelPersonalEdit"
+            />
+            <template v-else>
+              <div
+                class="pc-content"
+                :class="{ 'is-collapsed': personalLong && !personalExpanded }"
+              >
+                <div v-if="personalHtml" class="pc-doc" v-html="personalHtml"></div>
+                <div v-if="personalLong && !personalExpanded" class="pc-fade"></div>
+              </div>
+              <el-button
+                v-if="personalLong"
+                link
+                type="primary"
+                class="pc-expand"
+                @click="personalExpanded = !personalExpanded"
+              >
+                {{ personalExpanded ? '收起' : '展开全文' }}
+              </el-button>
+            </template>
+          </template>
+        </template>
+
+        <el-empty v-else :description="emptyText" :image-size="72" />
+      </div>
+
       <el-pagination
+        v-if="tab === 'project'"
         v-model:current-page="page.pageNum"
         v-model:page-size="page.pageSize"
         :total="total"
@@ -974,7 +1314,9 @@ onMounted(async () => {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin: 4px 0 12px;
+  margin: 4px 0 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--pms-line);
 }
 
 .spacer {
@@ -983,11 +1325,6 @@ onMounted(async () => {
 
 /* 生成按钮置灰的原因直接写出来，避免用户以为按钮坏了 */
 .gen-hint {
-  font-size: 12px;
-  color: var(--pms-text-3, #8b93a7);
-}
-
-.hint {
   font-size: 12px;
   color: var(--pms-text-3, #8b93a7);
 }
@@ -1030,6 +1367,218 @@ onMounted(async () => {
 /* 未生成行里没有内容的列统一用弱化色 */
 .muted {
   color: var(--pms-text-3);
+}
+
+/* 个人周总结：正文直接铺在外层卡片里，不再套内层卡片 */
+.personal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 2px 2px;
+}
+
+.pc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pc-head-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pc-week {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.pc-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+/* 来源 / 版本：小胶囊，和正文区分开但不喧宾夺主 */
+.pc-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f3f5fa;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--pms-text-2);
+}
+
+.pc-pill.is-plain {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pms-line);
+  color: var(--pms-text-2);
+}
+
+/* 统计区间与生成时间：小标签点明含义，颜色区分主次 */
+.pc-range,
+.pc-created {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.pc-range {
+  color: var(--pms-text-2);
+}
+
+.pc-created {
+  color: var(--pms-text-3);
+}
+
+.pc-range em,
+.pc-created em {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.pc-meta-dot {
+  color: var(--pms-text-3);
+  opacity: 0.55;
+}
+
+/* 统计行：数字弱化排版，项目用小标签跟在后面 */
+.pc-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.pc-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.pc-stat em {
+  font-style: normal;
+  color: var(--pms-text-3);
+}
+
+.pc-stat b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-project {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.pc-empty-text {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--pms-text-2);
+}
+
+.pc-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.pc-content {
+  position: relative;
+  margin-top: 4px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--pms-bg-soft);
+}
+
+.pc-content.is-collapsed {
+  max-height: 520px;
+  overflow: hidden;
+}
+
+.pc-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 52px;
+  background: linear-gradient(to bottom, rgba(248, 250, 255, 0), var(--pms-bg-soft));
+  pointer-events: none;
+}
+
+.pc-expand {
+  align-self: flex-start;
+  font-size: 12px;
+}
+
+.pc-doc {
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--pms-text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.pc-doc :deep(h2),
+.pc-doc :deep(h3),
+.pc-doc :deep(h4) {
+  margin: 14px 0 6px;
+  padding-left: 8px;
+  border-left: 3px solid var(--pms-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--pms-text);
+}
+
+.pc-doc :deep(h2:first-child),
+.pc-doc :deep(h3:first-child) {
+  margin-top: 0;
+}
+
+.pc-doc :deep(p) {
+  margin: 6px 0;
+}
+
+.pc-doc :deep(ul),
+.pc-doc :deep(ol) {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.pc-doc :deep(li) {
+  margin: 3px 0;
+}
+
+.pc-doc :deep(li::marker) {
+  color: var(--pms-primary);
+}
+
+.pc-doc :deep(blockquote) {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--pms-primary);
+  border-radius: 0 6px 6px 0;
+  background: var(--pms-bg-soft);
+  color: var(--pms-text-2);
+  font-size: 12.5px;
 }
 
 .pager {

@@ -11,6 +11,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from 'lucide-vue-next'
 import { confirmWeekly, generateWeekly, updateWeekly, weeklyDetail, type WeeklyItem } from '@/api'
+import WeeklyEditor from '@/components/WeeklyEditor.vue'
 import { useUserStore } from '@/stores/user'
 import { setPageTitle } from '@/utils/pageTitle'
 import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
@@ -324,20 +325,14 @@ onBeforeRouteLeave(async () => {
 
       <div class="pms-card body-card">
         <template v-if="editing">
-          <el-input
-            v-model="form.title"
-            maxlength="200"
-            show-word-limit
-            class="edit-title"
-            @input="markDirty"
-          />
-          <el-input
-            v-model="form.content"
-            type="textarea"
-            :rows="24"
-            resize="vertical"
-            placeholder="周报正文（支持 Markdown）"
-            @input="markDirty"
+          <WeeklyEditor
+            v-model:title="form.title"
+            v-model:content="form.content"
+            :saving="saving"
+            @update:title="markDirty"
+            @update:content="markDirty"
+            @save="save"
+            @cancel="toggleEdit"
           />
         </template>
         <div v-else class="markdown-body" v-html="rendered"></div>
@@ -460,10 +455,6 @@ onBeforeRouteLeave(async () => {
 
 .body-card {
   min-height: 320px;
-}
-
-.edit-title {
-  margin-bottom: 10px;
 }
 
 .markdown-body {

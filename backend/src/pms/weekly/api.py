@@ -148,6 +148,20 @@ async def project_board(
     return paged(items, total, pagination.page_num, pagination.page_size)
 
 
+@router.get("/my-week", summary="我的周总结状态")
+async def my_week(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
+    weekStart: Annotated[str, Query()] = "",
+) -> object:
+    """本人所选周的个人周总结状态（始终返回一行，含自动生成时间与是否有日志）。"""
+    return ok(
+        await service.my_personal_week(
+            session, context, week_start=_week_start(weekStart)
+        )
+    )
+
+
 @router.get("/summary", summary="项目周报汇总")
 async def project_summary(
     session: Annotated[AsyncSession, Depends(get_session)],

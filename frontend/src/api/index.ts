@@ -634,8 +634,10 @@ export interface WeeklyOptions {
     /** 当前用户是否该项目的项目经理（决定能否生成周报） */
     canGenerate?: boolean
   }[]
-  /** 每周五 12:00 自动生成开关 */
+  /** 每周五 12:00 自动生成项目周报的开关 */
   autoEnabled: boolean
+  /** 每周五 12:10 自动生成个人周总结草稿的开关 */
+  personalAutoEnabled?: boolean
   aiConfigured: boolean
   /** 能否查看项目周报：领导层或有汇总权限，或本人是任一项目的项目经理 */
   canViewProjectWeekly: boolean
@@ -672,6 +674,31 @@ export interface WeeklyBoardRow {
 /** 项目周报清单（含未生成）：项目经理看自己负责的项目，管理层按数据范围。 */
 export const projectWeeklyBoard = (params: Record<string, unknown>) =>
   get<Page<WeeklyBoardRow>>('/weeklies/project-board', params)
+
+/** 本人某一周的个人周总结状态：始终返回一行，没生成时 status=MISSING。 */
+export interface MyWeeklyState {
+  id: string
+  weekStart: string
+  weekEnd: string
+  weekLabel: string
+  title: string
+  status: 'GENERATED' | 'CONFIRMED' | 'MISSING'
+  source: string
+  revision: number
+  aiUsed: number
+  confirmName: string
+  confirmTime: string
+  createTime: string
+  autoEnabled: boolean
+  /** 本周有日志且还没到周五 12:10 自动生成时间 */
+  autoPending: boolean
+  /** 本周是否有已生效日志 */
+  hasLogs: boolean
+  isCurrentWeek: boolean
+}
+
+export const myWeeklyState = (params: Record<string, unknown>) =>
+  get<MyWeeklyState>('/weeklies/my-week', params)
 
 export const weeklyDetail = (id: string) => get<WeeklyItem>(`/weeklies/${id}`)
 
