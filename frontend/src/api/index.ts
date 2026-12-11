@@ -648,6 +648,31 @@ export const weeklyOptions = () => get<WeeklyOptions>('/weeklies/options')
 export const listWeeklies = (params: Record<string, unknown>) =>
   get<Page<WeeklyItem>>('/weeklies', params)
 
+/** 项目周报清单行：没生成周报的项目也会返回（status=MISSING）。 */
+export interface WeeklyBoardRow {
+  /** 周报 ID；未生成时为空 */
+  id: string
+  projectId: string
+  projectCode: string
+  projectName: string
+  weekStart: string
+  weekLabel: string
+  title: string
+  status: 'GENERATED' | 'CONFIRMED' | 'MISSING'
+  /** 未生成且尚未到自动生成时间（周五 12:00） */
+  autoPending: boolean
+  source: string
+  revision: number
+  aiUsed: number
+  confirmName: string
+  confirmTime: string
+  createTime: string
+}
+
+/** 项目周报清单（含未生成）：项目经理看自己负责的项目，管理层按数据范围。 */
+export const projectWeeklyBoard = (params: Record<string, unknown>) =>
+  get<Page<WeeklyBoardRow>>('/weeklies/project-board', params)
+
 export const weeklyDetail = (id: string) => get<WeeklyItem>(`/weeklies/${id}`)
 
 /** 生成（或重新生成）周报：项目周报需项目经理，个人周总结限本人。AI 汇总耗时较长，单独放宽超时。 */

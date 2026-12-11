@@ -122,6 +122,32 @@ async def list_weeklies(
     return paged(items, total, pagination.page_num, pagination.page_size)
 
 
+@router.get("/project-board", summary="项目周报清单（含未生成）")
+async def project_board(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("weekly:view"))],
+    pagination: Annotated[Pagination, Depends(get_pagination)],
+    weekStart: Annotated[str, Query()] = "",
+    projectId: Annotated[int, Query(ge=0)] = 0,
+    status: Annotated[str, Query()] = "",
+) -> object:
+    """项目周报台账：应报项目 + 当周状态。
+
+    没有周报的项目也会列出（`MISSING`）；本周尚未到自动生成时间时
+    `autoPending=true`，前端显示「待周五自动生成」。
+    """
+    items, total = await service.project_weekly_board(
+        session,
+        context,
+        week_start=_week_start(weekStart),
+        project_id=projectId,
+        status=status,
+        offset=pagination.offset,
+        limit=pagination.page_size,
+    )
+    return paged(items, total, pagination.page_num, pagination.page_size)
+
+
 @router.get("/summary", summary="项目周报汇总")
 async def project_summary(
     session: Annotated[AsyncSession, Depends(get_session)],

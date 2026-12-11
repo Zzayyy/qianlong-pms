@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Final
 
 from sqlalchemy import func, or_, select
@@ -1415,6 +1415,143 @@ async def project_weekly_summary(
         "filteredCount": len(filtered),
         "allProjectCount": all_project_count,
     }
+
+
+async def project_weekly_board(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    week_start: date | None = None,
+    project_id: int = 0,
+    status: str = "",
+    offset: int = 0,
+    limit: int = 20,
+) -> tuple[list[dict[str, object]], int]:
+    """项目周报台账：应报项目 + 当周周报状态（含未生成）。
+
+    与周报列表的区别：没生成周报的项目也会返回（`MISSING`），让项目经理能看清
+    哪些项目还没生成；本周尚未到「周五 12:00 自动生成」时标记 `autoPending`。
+    范围：管理层按数据范围，普通用户只看自己任项目经理的项目。
+    """
+    if status and status not in {
+        WeeklyStatus.GENERATED,
+        WeeklyStatus.CONFIRMED,
+        "MISSING",
+    }:
+        raise ParamError("status 只能是 GENERATED / CONFIRMED / MISSING")
+
+    privileged = (
+        context.is_privileged
+        or context.has_any_role("ADMIN")
+        or context.has_permission(PROJECT_WEEKLY_VIEW_PERM)
+    )
+    if not privileged and not await _is_any_project_pm(session, context.user_id):
+        raise ForbiddenError("无项目周报台账权限")
+
+    start, end = week_bounds(week_start)
+    conditions = [PrjProject.deleted == 0]
+    if privileged:
+        if not context.is_all_scope:
+            conditions.append(
+                PrjProject.dept_id.in_(
+                    sorted(context.visible_dept_ids or {context.dept_id})
+                )
+            )
+    else:
+        pm_member = select(PrjMember.project_id).where(
+            PrjMember.user_id == context.user_id,
+            PrjMember.deleted == 0,
+        )
+        conditions.append(
+            or_(PrjProject.pm_id == context.user_id, PrjProject.id.in_(pm_member))
+        )
+    if project_id:
+        conditions.append(PrjProject.id == project_id)
+    projects = list(
+        (await session.execute(select(PrjProject).where(*conditions))).scalars().all()
+    )
+
+    project_ids = [int(project.id) for project in projects]
+    report_of_project: dict[int, WkWeekly] = {}
+    if project_ids:
+        weeklies = list(
+            (
+                await session.execute(
+                    select(WkWeekly)
+                    .where(
+                        WkWeekly.deleted == 0,
+                        WkWeekly.scope == WeeklyScope.PROJECT,
+                        WkWeekly.week_start == start,
+                        WkWeekly.project_id.in_(project_ids),
+                    )
+                    .order_by(WkWeekly.id.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for item in weeklies:
+            report_of_project.setdefault(int(item.project_id or 0), item)
+
+    confirm_names = await _user_name_map(
+        session,
+        {int(report.confirm_by or 0) for report in report_of_project.values()},
+    )
+
+    # 自动生成时间：所选周的周五 12:00；当前还没到就标记「待自动生成」
+    auto_enabled = await ConfigService(session).get_bool("weekly.auto.enabled")
+    friday_cutoff = datetime.combine(start + timedelta(days=4), time(12, 0))
+    auto_pending = auto_enabled and datetime.now() < friday_cutoff
+
+    rows: list[dict[str, object]] = []
+    for project in projects:
+        report = report_of_project.get(int(project.id))
+        if report is None and not (
+            str(project.status) in _ACTIVE_STATUSES
+            and _project_in_week(project, start, end)
+        ):
+            continue
+        report_status = str(report.status) if report is not None else "MISSING"
+        rows.append(
+            {
+                "id": str(report.id) if report is not None else "",
+                "projectId": str(project.id),
+                "projectCode": project.project_code,
+                "projectName": project.project_name,
+                "weekStart": start.isoformat(),
+                "weekLabel": week_label(start),
+                "title": report.title if report is not None else "",
+                "status": report_status,
+                # 没有周报且尚未到自动生成时间：前端显示「待周五自动生成」
+                "autoPending": report is None and auto_pending,
+                "source": report.source if report is not None else "",
+                "revision": int(report.revision or 0) if report is not None else 0,
+                "aiUsed": int(report.ai_used or 0) if report is not None else 0,
+                "confirmName": confirm_names.get(int(report.confirm_by or 0), "")
+                if report is not None
+                else "",
+                "confirmTime": _time_text(report.confirm_time)
+                if report is not None
+                else "",
+                "createTime": _time_text(report.create_time)
+                if report is not None
+                else "",
+            }
+        )
+
+    if status:
+        rows = [row for row in rows if row["status"] == status]
+    rows.sort(
+        key=lambda row: (
+            {"MISSING": 0, "GENERATED": 1, "CONFIRMED": 2}.get(
+                str(row["status"]), 9
+            ),
+            str(row["projectName"]),
+        )
+    )
+    total = len(rows)
+    page = rows[offset : offset + limit] if limit > 0 else rows
+    return page, total
 
 
 async def personal_weekly_summary(

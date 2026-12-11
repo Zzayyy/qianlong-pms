@@ -7,8 +7,10 @@ import {
   confirmWeekly,
   generateWeekly,
   listWeeklies,
+  projectWeeklyBoard,
   weeklyOptions,
   weeklyPreview,
+  type WeeklyBoardRow,
   type WeeklyItem,
   type WeeklyOptions,
   type WeeklyPreview
@@ -45,7 +47,12 @@ const canViewProjectWeekly = computed(
 
 const loading = ref(false)
 const generating = ref(false)
-const rows = ref<WeeklyItem[]>([])
+/** 项目视图是「应报项目 + 周报状态」台账（含未生成），个人视图仍是本人周总结列表。 */
+const projectRows = ref<WeeklyBoardRow[]>([])
+const personalRows = ref<WeeklyItem[]>([])
+const rows = computed<any[]>(() =>
+  tab.value === 'project' ? projectRows.value : personalRows.value
+)
 const total = ref(0)
 const page = reactive({ pageNum: 1, pageSize: 10 })
 const projectFilters = reactive({ weekStart: '', projectId: '', status: '' })
@@ -59,8 +66,34 @@ const canGenerate = computed(
   () => Boolean(selectedProject.value) && selectedProject.value?.canGenerate !== false
 )
 
-const STATUS_LABEL: Record<string, string> = { GENERATED: '待确认', CONFIRMED: '已确认' }
 const SOURCE_LABEL: Record<string, string> = { AUTO: '自动生成', MANUAL: '手动生成' }
+
+/** 台账状态标签：未生成且尚未到自动生成时间时显示「待自动生成」。 */
+const statusTag = (row: any): {
+  type: 'success' | 'warning' | 'info' | 'danger'
+  label: string
+} => {
+  if (row.status === 'CONFIRMED') return { type: 'success', label: '已确认' }
+  if (row.status === 'GENERATED') return { type: 'warning', label: '待确认' }
+  if (row.autoPending) return { type: 'info', label: '待自动生成' }
+  return { type: 'danger', label: '未生成' }
+}
+
+/** 依据日志的提示：未选项目说明去哪选，已选则说明这是只读预览。 */
+const previewHint = computed(() =>
+  projectFilters.projectId
+    ? '预览该项目本周生成周报所依据的日志（只读，不生成、不调用 AI）'
+    : '请先在左侧选择项目，再预览生成周报依据的日志'
+)
+
+/** 空列表原因：项目视图是应报台账，和「没有周报记录」区分开。 */
+const emptyText = computed(() => {
+  if (tab.value !== 'project') return '本周还没有生成周报'
+  if (projectFilters.projectId || projectFilters.status) {
+    return '当前筛选下没有符合条件的项目'
+  }
+  return '所选周没有应报项目'
+})
 
 const loadOptions = async () => {
   const data = await weeklyOptions()
@@ -73,15 +106,25 @@ const loadList = async () => {
   loading.value = true
   try {
     const isProject = tab.value === 'project'
+    if (isProject) {
+      const data = await projectWeeklyBoard({
+        weekStart: projectFilters.weekStart || undefined,
+        projectId: projectFilters.projectId || undefined,
+        status: projectFilters.status || undefined,
+        pageNum: page.pageNum,
+        pageSize: page.pageSize
+      })
+      projectRows.value = data.list || []
+      total.value = Number(data.total || 0)
+      return
+    }
     const data = await listWeeklies({
-      scope: isProject ? 'PROJECT' : 'PERSONAL',
-      weekStart: (isProject ? projectFilters.weekStart : personalFilters.weekStart) || undefined,
-      projectId: isProject ? projectFilters.projectId || undefined : undefined,
-      status: isProject ? projectFilters.status || undefined : undefined,
+      scope: 'PERSONAL',
+      weekStart: personalFilters.weekStart || undefined,
       pageNum: page.pageNum,
       pageSize: page.pageSize
     })
-    rows.value = data.list || []
+    personalRows.value = data.list || []
     total.value = Number(data.total || 0)
   } finally {
     loading.value = false
@@ -136,6 +179,12 @@ const switchTab = () => {
 /** 详情独立成页：跳转后列表页被 keep-alive 缓存，周次筛选与分页原样保留。 */
 const openDetail = async (row: any) => {
   await router.push(`/weeklies/${String(row.id)}`)
+}
+
+/** 项目名直达项目详情：未生成的行也能先看项目背景再决定是否补生成。 */
+const openProject = (row: any) => {
+  if (!row.projectId) return
+  void router.push(`/projects/${String(row.projectId)}`)
 }
 
 /** 生成完成后收起表格刷新，并直接打开详情便于确认。 */
@@ -215,6 +264,33 @@ const generateProject = async () => {
 const generateFromPreview = async () => {
   preview.visible = false
   await generateProject()
+}
+
+/** 行内补生成：只出现在未生成的项目行，作用范围就是这一行。 */
+const generateRow = async (row: any) => {
+  const weekStart = row.weekStart || projectFilters.weekStart
+  if (
+    !(await confirmWeeklyOverwrite({
+      scope: 'PROJECT',
+      projectId: row.projectId,
+      weekStart
+    }))
+  ) {
+    return
+  }
+  notifyAiHint()
+  generating.value = true
+  try {
+    const item = await generateWeekly({
+      scope: 'PROJECT',
+      projectId: row.projectId,
+      weekStart
+    })
+    ElMessage.success('项目周报已生成，请核对后确认')
+    await afterGenerate(item, item.weekStart)
+  } finally {
+    generating.value = false
+  }
 }
 
 const generatePersonal = async () => {
@@ -491,11 +567,12 @@ onMounted(async () => {
             >
               <el-option label="待确认" value="GENERATED" />
               <el-option label="已确认" value="CONFIRMED" />
+              <el-option label="未生成" value="MISSING" />
             </el-select>
             <el-button @click="reset">重置</el-button>
             <span class="spacer"></span>
             <el-button :icon="RefreshCw" circle :loading="loading" aria-label="刷新" @click="loadList" />
-            <el-tooltip content="先在上方选择项目，可预览生成周报依据的日志" placement="top">
+            <el-tooltip :content="previewHint" placement="top">
               <span>
                 <el-button :disabled="!projectFilters.projectId" @click="openPreview">
                   依据日志
@@ -512,7 +589,7 @@ onMounted(async () => {
                 :disabled="!genProjects.length"
                 @click="openGenerateDialog"
               >
-                生成周报
+                批量生成
               </el-button>
             </el-tooltip>
           </div>
@@ -547,53 +624,95 @@ onMounted(async () => {
       </el-tabs>
 
       <el-table v-loading="loading" :data="rows" size="small">
-        <el-table-column label="周次" width="110" prop="weekLabel" />
         <el-table-column
-          v-if="tab === 'project'"
-          label="项目"
-          min-width="180"
-          prop="projectName"
-          show-overflow-tooltip
+          v-if="tab === 'personal'"
+          label="周次"
+          width="110"
+          prop="weekLabel"
         />
+        <el-table-column v-if="tab === 'project'" label="项目" min-width="180">
+          <template #default="{ row }">
+            <span
+              class="project-link"
+              role="link"
+              tabindex="0"
+              :title="`查看项目详情：${row.projectName}`"
+              @click="openProject(row)"
+              @keydown.enter="openProject(row)"
+            >
+              {{ row.projectName }}
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column label="标题" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-button link type="primary" class="title-link" @click="openDetail(row)">
+            <el-button
+              v-if="row.id"
+              link
+              type="primary"
+              class="title-link"
+              title="查看周报详情"
+              @click="openDetail(row)"
+            >
               {{ row.title || '未命名周报' }}
             </el-button>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'CONFIRMED' ? 'success' : 'warning'" size="small">
-              {{ STATUS_LABEL[row.status] || row.status }}
+            <el-tag :type="statusTag(row).type" size="small">
+              {{ statusTag(row).label }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="生成" width="110">
           <template #default="{ row }">
-            <span class="source-text">
+            <span v-if="row.status === 'MISSING'" class="muted">—</span>
+            <span v-else class="source-text">
               {{ SOURCE_LABEL[row.source] || row.source }}
               <em v-if="!row.aiUsed">（模板）</em>
             </span>
           </template>
         </el-table-column>
         <el-table-column label="版本" width="70">
-          <template #default="{ row }">v{{ row.revision }}</template>
+          <template #default="{ row }">
+            {{ row.status === 'MISSING' ? '—' : `v${row.revision}` }}
+          </template>
         </el-table-column>
         <el-table-column label="确认人" width="110" prop="confirmName">
           <template #default="{ row }">{{ row.confirmName || '—' }}</template>
         </el-table-column>
-        <el-table-column label="生成时间" width="160" prop="createTime" />
+        <el-table-column label="生成时间" width="160">
+          <template #default="{ row }">{{ row.createTime || '—' }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="150">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">查看</el-button>
-            <el-button v-if="row.status === 'GENERATED'" link type="primary" @click="quickConfirm(row)">
-              确认
+            <template v-if="row.id">
+              <el-button link type="primary" @click="openDetail(row)">查看</el-button>
+              <el-button
+                v-if="row.status === 'GENERATED'"
+                link
+                type="primary"
+                @click="quickConfirm(row)"
+              >
+                确认
+              </el-button>
+            </template>
+            <el-button
+              v-else
+              link
+              type="primary"
+              :loading="generating"
+              :disabled="generating"
+              @click="generateRow(row)"
+            >
+              生成
             </el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="本周还没有生成周报" :image-size="72" />
+          <el-empty :description="emptyText" :image-size="72" />
         </template>
       </el-table>
 
@@ -878,9 +997,39 @@ onMounted(async () => {
   text-align: left;
 }
 
+/* 项目名：次级链接（深色、hover 变主色），和蓝色标题区分开 */
+.project-link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.project-link:hover {
+  color: var(--pms-primary-deep);
+  text-decoration: underline;
+}
+
+.project-link:focus-visible {
+  outline: 2px solid var(--pms-primary-weak);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .source-text em {
   font-style: normal;
   color: var(--pms-warn, #9a5b00);
+}
+
+/* 未生成行里没有内容的列统一用弱化色 */
+.muted {
+  color: var(--pms-text-3);
 }
 
 .pager {
