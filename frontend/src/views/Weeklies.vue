@@ -21,10 +21,6 @@ defineOptions({ name: 'WeekliesPage' })
 const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
-/** 项目周报只对领导层（weekly:project:view）与项目经理（project:edit）开放 */
-const canViewProjectWeekly = computed(
-  () => store.has('weekly:project:view') || store.has('project:edit')
-)
 
 const tab = ref<'project' | 'personal'>('project')
 const options = ref<WeeklyOptions>({
@@ -35,8 +31,17 @@ const options = ref<WeeklyOptions>({
   today: '',
   projects: [],
   autoEnabled: true,
-  aiConfigured: false
+  aiConfigured: false,
+  canViewProjectWeekly: false
 })
+
+/**
+ * 项目周报页签的可见性以后端下发为准：领导层 / 有汇总权限 / 本人是任一项目的项目经理。
+ * 之前用 `project:edit` 代理“项目经理”，会漏掉没有该功能权限的项目经理。
+ */
+const canViewProjectWeekly = computed(
+  () => options.value.canViewProjectWeekly || store.has('weekly:project:view')
+)
 
 const loading = ref(false)
 const generating = ref(false)
@@ -408,8 +413,9 @@ watch(
 )
 
 onMounted(async () => {
-  if (!canViewProjectWeekly.value) tab.value = 'personal'
+  // 页签可见性依赖后端下发，先取初始化数据再决定默认页签
   await loadOptions()
+  if (!canViewProjectWeekly.value) tab.value = 'personal'
   await loadList()
   await openGenerateFromQuery()
 })

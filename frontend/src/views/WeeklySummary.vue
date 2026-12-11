@@ -65,7 +65,8 @@ const options = ref<WeeklyOptions>({
   today: '',
   projects: [],
   autoEnabled: true,
-  aiConfigured: false
+  aiConfigured: false,
+  canViewProjectWeekly: false
 })
 
 const STATUS_META: Record<

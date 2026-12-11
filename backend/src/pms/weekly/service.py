@@ -377,6 +377,30 @@ async def _dept_meta(session: AsyncSession, dept_ids: set[int]) -> dict[int, dic
     }
 
 
+async def _is_any_project_pm(session: AsyncSession, user_id: int) -> bool:
+    """当前用户是否任一项目的项目经理（负责人字段或组内 PM 角色）。"""
+    if user_id <= 0:
+        return False
+    owned = await session.execute(
+        select(PrjProject.id)
+        .where(PrjProject.deleted == 0, PrjProject.pm_id == user_id)
+        .limit(1)
+    )
+    if owned.first() is not None:
+        return True
+    rows = (
+        await session.execute(
+            select(PrjMember.project_id, PrjMember.role_in_project).where(
+                PrjMember.user_id == user_id, PrjMember.deleted == 0
+            )
+        )
+    ).all()
+    return any(
+        "PM" in {item.strip().upper() for item in str(value or "").split(",")}
+        for _project_id, value in rows
+    )
+
+
 async def _participating_projects(
     session: AsyncSession,
     *,
@@ -1336,12 +1360,21 @@ async def list_options(session: AsyncSession, context: AuthContext) -> dict[str,
             if int(project.pm_id or 0) == context.user_id
             or int(project.id) in pm_project_ids
         }
+
+    can_view_project_weekly = context.is_privileged or context.has_permission(
+        PROJECT_WEEKLY_VIEW_PERM
+    )
+    if not can_view_project_weekly:
+        can_view_project_weekly = await _is_any_project_pm(session, context.user_id)
     return {
         "weekStart": start.isoformat(),
         "weekEnd": end.isoformat(),
         "weekLabel": week_label(start),
         "prevWeekStart": (start - timedelta(days=7)).isoformat(),
         "today": date.today().isoformat(),
+        # 周报总结「项目周报」页签的可见性：与项目详情页 canViewWeekly 同口径，
+        # 不能用功能权限 project:edit 代理，否则会漏掉没有该权限的项目经理。
+        "canViewProjectWeekly": can_view_project_weekly,
         "projects": [
             {
                 "id": project.id,

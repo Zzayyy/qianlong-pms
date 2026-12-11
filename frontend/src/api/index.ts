@@ -583,6 +583,8 @@ export interface WeeklyOptions {
   /** 每周五 12:00 自动生成开关 */
   autoEnabled: boolean
   aiConfigured: boolean
+  /** 能否查看项目周报：领导层或有汇总权限，或本人是任一项目的项目经理 */
+  canViewProjectWeekly: boolean
 }
 
 /** 周报页面初始化数据：默认周、可生成项目、自动任务与 AI 配置状态。 */
