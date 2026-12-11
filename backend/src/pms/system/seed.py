@@ -179,6 +179,8 @@ PERMISSIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("worklog:manage", "日志管理", "API"),
     ("weekly:view", "周报查看", "API"),
     ("weekly:project:view", "项目周报查看", "API"),
+    ("weekly:summary:view", "周报汇总查看", "API"),
+    ("weekly:personal:read", "个人周总结查阅", "API"),
     ("weekly:prompt:manage", "周报提示词维护", "API"),
     ("report:company:view", "公司看板查看", "API"),
     ("report:dept:view", "部门看板查看", "API"),
@@ -264,6 +266,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "worklog:confirm",
             "worklog:manage",
             "weekly:project:view",
+            "weekly:summary:view",
+            "weekly:personal:read",
             "weekly:prompt:manage",
             "report:company:view",
             "report:dept:view",
@@ -292,6 +296,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "change:approve",
             "worklog:create",
             "weekly:project:view",
+            "weekly:summary:view",
+            "weekly:personal:read",
             "report:company:view",
             "report:dept:view",
             "report:person:view",
@@ -341,6 +347,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "worklog:create",
             "worklog:manage",
             "weekly:project:view",
+            "weekly:summary:view",
+            "weekly:personal:read",
             "weekly:prompt:manage",
             "report:company:view",
             "report:dept:view",
@@ -360,8 +368,10 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "project:doc:upload",
             "project:task:manage",
             "project:approve",
-            # 周报汇总只给「管理汇总周报」的角色（ADMIN / EXEC / PMO）：
-            # 部门领导无法催办其他部门的项目经理，给了也只会看到 0 个项目
+            # 项目周报汇总只给「管理汇总周报」的角色（ADMIN / EXEC / PMO）：
+            # 部门领导无法催办其他部门的项目经理，给了也只会看到 0 个项目；
+            # 个人周总结汇总则对本部门下属可催，单独授权入口权限
+            "weekly:summary:view",
             "weekly:prompt:manage",
             # 部门领导只看本部门看板，公司看板不授权
             "report:dept:view",

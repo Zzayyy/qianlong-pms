@@ -254,6 +254,35 @@ async def job_generate_weeklies() -> dict[str, int]:
     return result
 
 
+async def job_generate_personal_weeklies() -> dict[str, int]:
+    """个人周总结自动生成 + 草稿提醒：每周五 12:10。
+
+    只给本周有已生效日志、且当周还没有记录的员工生成草稿（不覆盖手工内容）；
+    开关 `weekly.personal.auto.enabled`，提醒开关 `weekly.personal.remind.enabled`。
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        config = ConfigService(session)
+        result: dict[str, int] = {"generated": 0, "skipped": 0}
+        if await config.get_bool("weekly.personal.auto.enabled"):
+            result = await weekly_service.auto_generate_personal_weeklies(session)
+        else:
+            logger.info(
+                "个人周总结自动生成已关闭（weekly.personal.auto.enabled=false）"
+            )
+        reminded = 0
+        if await config.get_bool("weekly.personal.remind.enabled"):
+            reminded = await weekly_service.remind_all_personal_drafts(session)
+        await session.commit()
+    logger.info(
+        "个人周总结任务完成：生成 %s 个，跳过 %s 个，提醒 %s 人",
+        result.get("generated", 0),
+        result.get("skipped", 0),
+        reminded,
+    )
+    return {**result, "reminded": reminded}
+
+
 async def _mail_exclusive() -> Any:
     """邮件派发（带分布式锁）。"""
     return await run_exclusive("mail_dispatch", job_dispatch_mail)
@@ -289,6 +318,13 @@ async def _archive_exclusive() -> Any:
 async def _weekly_exclusive() -> Any:
     """项目周报自动生成（带分布式锁）。"""
     return await run_exclusive("weekly_generate", job_generate_weeklies)
+
+
+async def _personal_weekly_exclusive() -> Any:
+    """个人周总结自动生成 + 草稿提醒（带分布式锁）。"""
+    return await run_exclusive(
+        "weekly_personal_generate", job_generate_personal_weeklies
+    )
 
 
 def build_scheduler() -> AsyncIOScheduler:
@@ -337,6 +373,13 @@ def build_scheduler() -> AsyncIOScheduler:
         CronTrigger(day_of_week="fri", hour=12, minute=0),
         id="weekly_generate",
         name="项目周报自动生成（每周五 12:00）",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _personal_weekly_exclusive,
+        CronTrigger(day_of_week="fri", hour=12, minute=10),
+        id="weekly_personal_generate",
+        name="个人周总结草稿生成与提醒（每周五 12:10）",
         replace_existing=True,
     )
     scheduler.add_job(

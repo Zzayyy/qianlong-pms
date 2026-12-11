@@ -81,6 +81,8 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     "crm.opp.winStage": "WON",
     # ---- 周报总结（AI）----
     "weekly.auto.enabled": "true",
+    "weekly.personal.auto.enabled": "true",
+    "weekly.personal.remind.enabled": "true",
     "weekly.ai.maxLogs": "150",
     # ---- 通知与导出 ----
     "notify.mail.enabled": "true",
@@ -171,6 +173,8 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "crm.opp.winStage": "视为赢单的商机阶段编码，转项目前必须处于该阶段",
     # 周报总结
     "weekly.auto.enabled": "每周五 12:00 自动生成项目周报的开关；false=只能手动生成",
+    "weekly.personal.auto.enabled": "每周五 12:10 为有日志的员工自动生成个人周总结草稿的开关",
+    "weekly.personal.remind.enabled": "个人周总结草稿生成后是否自动发送站内提醒（请编辑并确认）",
     "weekly.ai.maxLogs": "送进 AI 的日志条数上限（超出按最近优先截断），控制 token 成本",
     # 通知
     "notify.mail.enabled": "邮件通知开关；false=只发站内信",

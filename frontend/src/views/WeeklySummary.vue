@@ -1,17 +1,23 @@
 <script setup lang="ts">
 /**
- * 项目周报汇总：按周、部门、项目查看收齐情况。
+ * 周报汇总：项目周报（项目维度）与个人周总结（人员维度）两个视图。
  *
- * 以活跃项目为基准，未生成周报的项目也会列出；数据范围由后端按
- * `weekly:project:view` + 部门范围过滤。
+ * - 页面入口权限 `weekly:summary:view`（部门领导只开通个人视图）；
+ * - 项目视图需 `weekly:project:view`，按项目归属部门统计，未生成的项目也会列出；
+ * - 个人视图按人员当前部门统计应报 / 已生成 / 已确认，支持催办；
+ * - 管理层（`weekly:personal:read`）可查阅个人周总结正文，后端会写审计。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ClipboardList, RefreshCw } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { ClipboardList, RefreshCw, Send, Users, FileText, CircleCheck, Timer, FileX, Percent } from 'lucide-vue-next'
 import {
+  personalWeeklySummary,
+  remindPersonalWeeklies,
   reportDepts,
   weeklyOptions,
   weeklySummary,
+  type PersonalSummaryData,
   type WeeklyOptions,
   type WeeklyParticipationRow,
   type WeeklySummaryData,
@@ -37,6 +43,7 @@ interface DeptNode {
 type TagTone = 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 
 /** 非全公司范围的账号（如部门领导）默认只看自己部门，避免「全部部门」被误认为全公司。 */
@@ -57,6 +64,20 @@ const status = ref('')
 const data = ref<WeeklySummaryData | null>(null)
 const deptRows = ref<DeptRow[]>([])
 const openDepts = ref<string[]>([])
+
+/** 汇总视图：项目周报（项目维度）与个人周总结（人员维度）。 */
+type SummaryMode = 'project' | 'personal'
+/** 项目周报汇总只对持有 `weekly:project:view` 的账号开放（部门领导仅有个人视图）。 */
+const canViewProjectSummary = computed(() => userStore.has('weekly:project:view'))
+const mode = ref<SummaryMode>(canViewProjectSummary.value ? 'project' : 'personal')
+const isPersonal = computed(() => mode.value === 'personal')
+const personalData = ref<PersonalSummaryData | null>(null)
+const personalKeyword = ref('')
+const openPersonalDepts = ref<string[]>([])
+/** 管理层可读他人个人周总结正文（详情页会写审计）。 */
+const canReadPersonal = computed(() => userStore.has('weekly:personal:read'))
+const reminding = ref(false)
+
 const options = ref<WeeklyOptions>({
   weekStart: '',
   weekEnd: '',
@@ -109,49 +130,132 @@ const weekLabel = computed(() => data.value?.weekLabel || weekLabelOf(weekStart.
 const summaryCards = computed(() => [
   {
     key: 'projectCount',
+    icon: ClipboardList,
     label: status.value ? '筛选项目' : '应报项目',
     value: summary.value.projectCount,
     note: status.value
-      ? `全部 ${data.value?.allProjectCount ?? summary.value.projectCount} 个`
-      : '已有周报 + 执行期项目',
+      ? `全部 ${data.value?.allProjectCount ?? summary.value.projectCount} 个项目（未按状态过滤）`
+      : '已有周报 + 当周执行期项目',
     tone: 'primary'
   },
   {
     key: 'generated',
+    icon: FileText,
     label: '已生成',
     value: summary.value.generatedCount,
-    note: `覆盖率 ${summary.value.reportRate}%`,
+    note: `覆盖率 ${summary.value.reportRate}%（已生成 / 应报）`,
     tone: 'generated'
   },
   {
     key: 'confirmed',
+    icon: CircleCheck,
     label: '已确认',
     value: summary.value.confirmedCount,
-    note: `确认率 ${summary.value.confirmRate}%`,
+    note: `确认率 ${summary.value.confirmRate}%（已确认 / 应报）`,
     tone: 'confirmed'
   },
   {
     key: 'pending',
+    icon: Timer,
     label: '待确认',
     value: summary.value.pendingCount,
-    note: '已生成未确认',
+    note: '已生成、尚未确认',
     tone: 'pending'
   },
   {
     key: 'missing',
+    icon: FileX,
     label: '未生成',
     value: summary.value.missingCount,
-    note: '尚未生成周报',
+    note: '当周还没有生成周报',
     tone: 'missing'
   },
   {
     key: 'confirmRate',
+    icon: Percent,
     label: '确认率',
     value: `${summary.value.confirmRate}%`,
-    note: `${summary.value.confirmedCount} / ${summary.value.projectCount}`,
+    note: `已确认 ${summary.value.confirmedCount} 个 / 应报 ${summary.value.projectCount} 个`,
     tone: 'rate'
   }
 ])
+
+const EMPTY_PERSONAL_STATS = {
+  headcount: 0,
+  generatedCount: 0,
+  confirmedCount: 0,
+  pendingCount: 0,
+  missingCount: 0,
+  reportRate: 0,
+  confirmRate: 0
+}
+
+const personalSummary = computed(
+  () => personalData.value?.summary || EMPTY_PERSONAL_STATS
+)
+const personalDepartments = computed(() => personalData.value?.departments || [])
+
+const personalCards = computed(() => [
+  {
+    key: 'headcount',
+    icon: Users,
+    label: status.value ? '筛选人数' : '应报人数',
+    value: personalSummary.value.headcount,
+    note: status.value
+      ? `全部 ${personalData.value?.allHeadcount ?? personalSummary.value.headcount} 人（未按状态过滤）`
+      : '应报 = 在职员工（不含系统管理员）',
+    tone: 'primary'
+  },
+  {
+    key: 'generated',
+    icon: FileText,
+    label: '已生成',
+    value: personalSummary.value.generatedCount,
+    note: `提交率 ${personalSummary.value.reportRate}%（已生成 / 应报）`,
+    tone: 'generated'
+  },
+  {
+    key: 'confirmed',
+    icon: CircleCheck,
+    label: '已确认',
+    value: personalSummary.value.confirmedCount,
+    note: `确认率 ${personalSummary.value.confirmRate}%（已确认 / 应报）`,
+    tone: 'confirmed'
+  },
+  {
+    key: 'pending',
+    icon: Timer,
+    label: '待确认',
+    value: personalSummary.value.pendingCount,
+    note: '已生成、尚未确认',
+    tone: 'pending'
+  },
+  {
+    key: 'missing',
+    icon: FileX,
+    label: '未生成',
+    value: personalSummary.value.missingCount,
+    note: '本人还没有提交周总结',
+    tone: 'missing'
+  },
+  {
+    key: 'confirmRate',
+    icon: Percent,
+    label: '确认率',
+    value: `${personalSummary.value.confirmRate}%`,
+    note: `已确认 ${personalSummary.value.confirmedCount} 人 / 应报 ${personalSummary.value.headcount} 人`,
+    tone: 'rate'
+  }
+])
+
+const activeCards = computed(() =>
+  isPersonal.value ? personalCards.value : summaryCards.value
+)
+const activeWeekLabel = computed(() =>
+  isPersonal.value
+    ? personalData.value?.weekLabel || weekLabelOf(weekStart.value)
+    : weekLabel.value
+)
 
 const deptTree = computed<DeptNode[]>(() => {
   const nodes = new Map<string, DeptNode>()
@@ -196,6 +300,16 @@ const emptyDescription = computed(() => {
   return '当前筛选条件下没有项目'
 })
 
+/** 个人视图的空列表原因：区分「没人应报」和「有人但筛选掉了」。 */
+const personalEmptyDescription = computed(() => {
+  if (personalKeyword.value) return '没有匹配的人员'
+  if (status.value) return '当前状态筛选下没有人员'
+  if (deptId.value && (personalData.value?.allHeadcount ?? 0) === 0) {
+    return `${scopeLabel.value}没有应报的在职员工`
+  }
+  return '当前筛选条件下没有应报人员'
+})
+
 const loadOptions = async () => {
   const [opts, depts] = await Promise.all([
     weeklyOptions().catch(() => null),
@@ -219,6 +333,20 @@ const loadOptions = async () => {
 const load = async () => {
   loading.value = true
   try {
+    if (isPersonal.value) {
+      const result = await personalWeeklySummary({
+        weekStart: weekStart.value,
+        deptId: deptId.value || undefined,
+        includeSub: includeSub.value,
+        status: status.value || undefined,
+        keyword: personalKeyword.value || undefined
+      })
+      personalData.value = result
+      openPersonalDepts.value = result.departments.map((item) =>
+        String(item.deptId)
+      )
+      return
+    }
     const result = await weeklySummary({
       weekStart: weekStart.value,
       deptId: deptId.value || undefined,
@@ -231,6 +359,48 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+}
+
+/** 切换汇总视图：项目筛选与姓名关键字互不相干，切换时清空。 */
+const switchMode = (value: SummaryMode) => {
+  if (mode.value === value) return
+  mode.value = value
+  projectId.value = ''
+  personalKeyword.value = ''
+  void load()
+}
+
+const onPersonalKeywordChange = (value: string) => {
+  personalKeyword.value = value
+  void load()
+}
+
+/** 催办当前汇总范围里「未生成 / 待确认」的本人（站内通知）。 */
+const remindPersonal = async () => {
+  reminding.value = true
+  try {
+    const result = await remindPersonalWeeklies({
+      weekStart: weekStart.value,
+      deptId: deptId.value || 0,
+      includeSub: includeSub.value
+    })
+    ElMessage.success(
+      result.count
+        ? `已提醒 ${result.count} 人（${result.weekLabel}）`
+        : '当前范围内没有需要催办的人员'
+    )
+  } finally {
+    reminding.value = false
+  }
+}
+
+/** 管理层查阅他人个人周总结（详情接口会写审计）。 */
+const openPersonalReport = (row: any) => {
+  if (!row.reportId) return
+  void router.push({
+    path: `/weeklies/${row.reportId}`,
+    query: { from: 'summary', mode: 'personal' }
+  })
 }
 
 const onWeekChange = (value: string | null) => {
@@ -263,6 +433,7 @@ const resetFilters = () => {
   deptId.value = scopedDefaultDept()
   includeSub.value = true
   projectId.value = ''
+  personalKeyword.value = ''
   status.value = ''
   weekStart.value = options.value.weekStart || mondayOf()
   void load()
@@ -285,6 +456,8 @@ const openReport = (row: any) => {
 
 onMounted(async () => {
   await loadOptions()
+  // 从个人周总结详情返回时保持个人视图
+  if (route.query.mode === 'personal') mode.value = 'personal'
   await load()
 })
 </script>
@@ -297,16 +470,38 @@ onMounted(async () => {
           <span class="head-icon"><ClipboardList :size="18" :stroke-width="1.8" /></span>
           <div>
             <h2>周报汇总</h2>
-            <p>按周查看各部门项目周报的生成与确认情况，已有周报和执行期项目都会列出</p>
+            <p v-if="isPersonal">
+              按周查看各部门个人周总结的提交与确认情况，应报口径为在职员工
+            </p>
+            <p v-else>
+              按周查看各部门项目周报的生成与确认情况，已有周报和执行期项目都会列出
+            </p>
           </div>
         </div>
         <div class="head-tags">
           <el-tag type="info" effect="plain" size="small">{{ scopeLabel }}</el-tag>
-          <el-tag type="primary" effect="plain" size="small">{{ weekLabel }}</el-tag>
+          <el-tag type="primary" effect="plain" size="small">{{ activeWeekLabel }}</el-tag>
         </div>
       </div>
 
       <div class="filter-row">
+        <div v-if="canViewProjectSummary" class="seg view-seg">
+          <button
+            type="button"
+            :class="{ 'is-active': mode === 'project' }"
+            @click="switchMode('project')"
+          >
+            项目周报
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': mode === 'personal' }"
+            @click="switchMode('personal')"
+          >
+            个人周总结
+          </button>
+        </div>
+        <span v-if="canViewProjectSummary" class="filter-divider"></span>
         <el-date-picker
           v-model="weekStart"
           type="week"
@@ -336,6 +531,18 @@ onMounted(async () => {
           含下级部门
         </el-checkbox>
         <el-select
+          v-model="status"
+          clearable
+          placeholder="全部状态"
+          class="f-status"
+          @change="onStatusChange"
+        >
+          <el-option label="已确认" value="CONFIRMED" />
+          <el-option label="待确认" value="GENERATED" />
+          <el-option label="未生成" value="MISSING" />
+        </el-select>
+        <el-select
+          v-if="!isPersonal"
           v-model="projectId"
           filterable
           clearable
@@ -350,36 +557,38 @@ onMounted(async () => {
             :value="String(project.id)"
           />
         </el-select>
-        <el-select
-          v-model="status"
+        <el-input
+          v-else
+          :model-value="personalKeyword"
           clearable
-          placeholder="全部状态"
-          class="f-status"
-          @change="onStatusChange"
-        >
-          <el-option label="已确认" value="CONFIRMED" />
-          <el-option label="待确认" value="GENERATED" />
-          <el-option label="未生成" value="MISSING" />
-        </el-select>
-        <span class="filter-spacer"></span>
-        <el-button @click="resetFilters">重置</el-button>
-        <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="load" />
+          placeholder="搜索姓名 / 部门"
+          class="f-keyword"
+          @change="onPersonalKeywordChange"
+        />
+        <div class="filter-actions">
+          <el-button @click="resetFilters">重置</el-button>
+          <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="load" />
+        </div>
       </div>
     </div>
 
-    <div class="summary-grid" v-loading="loading">
-      <div
-        v-for="item in summaryCards"
+    <section class="kpi-board" v-loading="loading">
+      <article
+        v-for="item in activeCards"
         :key="item.key"
-        class="summary-stat"
-        :class="`is-${item.tone}`"
+        class="kpi"
+        :class="`tone-${item.tone}`"
+        :title="item.note"
       >
-        <span class="summary-label">{{ item.label }}</span>
-        <b class="summary-value">{{ item.value }}</b>
-        <span class="summary-note">{{ item.note }}</span>
-      </div>
-    </div>
+        <span class="kpi-icon">
+          <component :is="item.icon" :size="16" :stroke-width="1.75" />
+        </span>
+        <span class="kpi-value">{{ item.value }}</span>
+        <span class="kpi-label">{{ item.label }}</span>
+      </article>
+    </section>
 
+    <template v-if="!isPersonal">
     <div class="pms-card list-card" v-loading="loading">
       <div class="list-head">
         <h3>
@@ -515,6 +724,102 @@ onMounted(async () => {
         </el-table-column>
       </el-table>
     </div>
+    </template>
+
+    <div v-if="isPersonal" class="pms-card list-card" v-loading="loading">
+      <div class="list-head">
+        <h3>
+          部门明细
+          <span class="list-note">
+            共 {{ personalData?.allHeadcount ?? 0 }} 人应报
+          </span>
+        </h3>
+        <span class="list-filter-note">
+          显示 {{ personalData?.filteredCount ?? 0 }} /
+          {{ personalData?.allHeadcount ?? 0 }} 人 · 个人周总结由本人生成并确认
+          <el-button
+            type="primary"
+            link
+            :icon="Send"
+            :loading="reminding"
+            class="list-link"
+            @click="remindPersonal"
+          >
+            催办未完成
+          </el-button>
+        </span>
+      </div>
+
+      <el-collapse
+        v-if="personalDepartments.length"
+        v-model="openPersonalDepts"
+        expand-icon-position="left"
+        class="dept-collapse"
+      >
+        <el-collapse-item
+          v-for="dept in personalDepartments"
+          :key="dept.deptId"
+          :name="String(dept.deptId)"
+        >
+          <template #title>
+            <div class="dept-title">
+              <span class="dept-name">{{ dept.deptName }}</span>
+              <span class="dept-count">{{ dept.headcount }} 人</span>
+              <span class="dept-metrics">
+                <span class="dept-metric is-generated">已生成 {{ dept.generatedCount }}</span>
+                <span class="dept-metric is-confirmed">已确认 {{ dept.confirmedCount }}</span>
+                <span class="dept-metric is-pending">待确认 {{ dept.pendingCount }}</span>
+                <span class="dept-metric is-missing">未生成 {{ dept.missingCount }}</span>
+              </span>
+            </div>
+          </template>
+
+          <el-table :data="dept.members" size="small" class="summary-table">
+            <el-table-column label="姓名" min-width="160">
+              <template #default="{ row }">
+                <span class="project-name">{{ row.userName }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag :type="statusTone(row.reportStatus)" size="small">
+                  {{ statusLabel(row.reportStatus) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="生成时间" width="170" class-name="pms-mobile-hide">
+              <template #default="{ row }">{{ row.submitTime || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="确认人" width="110" class-name="pms-mobile-hide">
+              <template #default="{ row }">{{ row.confirmName || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="确认时间" width="170" class-name="pms-mobile-hide">
+              <template #default="{ row }">{{ row.confirmTime || '—' }}</template>
+            </el-table-column>
+            <el-table-column
+              v-if="canReadPersonal"
+              label="操作"
+              width="88"
+              fixed="right"
+            >
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.reportId"
+                  link
+                  type="primary"
+                  @click="openPersonalReport(row)"
+                >
+                  查看
+                </el-button>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-collapse-item>
+      </el-collapse>
+
+      <el-empty v-else :description="personalEmptyDescription" :image-size="64" />
+    </div>
   </div>
 </template>
 
@@ -578,80 +883,150 @@ onMounted(async () => {
   gap: 10px;
 }
 
+/* 视图切换：沿用「客户与商机」页签的分段控件，尺寸略放大 */
+.seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #e3e9f4;
+  border-radius: 10px;
+  background: #eef2f8;
+}
+
+.seg button {
+  height: 32px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pms-text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.seg button:hover {
+  color: var(--pms-text);
+}
+
+.seg button.is-active {
+  background: var(--pms-surface);
+  color: var(--pms-primary-deep);
+  box-shadow: 0 1px 2px rgba(16, 35, 70, 0.08);
+}
+
+.filter-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--pms-line);
+}
+
 .f-week {
-  width: 170px;
+  width: 160px;
 }
 
 .f-dept {
-  width: 220px;
+  width: 210px;
 }
 
 .f-project {
-  width: 230px;
+  width: 220px;
+}
+
+.f-keyword {
+  width: 190px;
 }
 
 .f-status {
-  width: 140px;
+  width: 130px;
 }
 
-.filter-spacer {
-  flex: 1 1 auto;
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  white-space: nowrap;
 }
 
-.summary-grid {
+/* ---------------- 指标卡（与人员看板 / 公司看板同一套视觉） ---------------- */
+.kpi-board {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
-.summary-stat {
+.kpi {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 15px 18px 16px;
+  background: var(--pms-surface);
   border: 1px solid var(--pms-line);
   border-radius: var(--pms-radius);
-  background: var(--pms-surface);
   box-shadow: 0 1px 2px rgba(16, 35, 70, 0.03);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
-.summary-label {
-  font-size: 12px;
-  color: var(--pms-text-3);
+.kpi:hover {
+  border-color: #d6e0f1;
+  box-shadow: 0 4px 12px rgba(16, 35, 70, 0.06);
 }
 
-.summary-value {
-  font-size: 23px;
+.kpi-icon {
+  width: 28px;
+  height: 28px;
+  margin-bottom: 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #f2f5fb;
+  color: var(--pms-text-2);
+}
+
+.kpi-value {
+  font-size: 22px;
   font-weight: 600;
   line-height: 1.2;
+  letter-spacing: -0.01em;
   color: var(--pms-text);
   font-variant-numeric: tabular-nums;
 }
 
-.summary-note {
-  overflow: hidden;
-  font-size: 11px;
+.kpi-label {
+  font-size: 12px;
   color: var(--pms-text-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.summary-stat.is-generated .summary-value,
-.summary-stat.is-rate .summary-value {
+.kpi.tone-primary .kpi-icon,
+.kpi.tone-generated .kpi-icon,
+.kpi.tone-rate .kpi-icon {
+  background: var(--pms-primary-weak);
   color: var(--pms-primary-deep);
 }
 
-.summary-stat.is-confirmed .summary-value {
+.kpi.tone-confirmed .kpi-icon {
+  background: var(--pms-ok-weak);
   color: var(--pms-ok);
 }
 
-.summary-stat.is-pending .summary-value {
+.kpi.tone-pending .kpi-icon {
+  background: var(--pms-warn-weak);
   color: var(--pms-warn);
 }
 
-.summary-stat.is-missing .summary-value {
+.kpi.tone-missing .kpi-icon {
+  background: var(--pms-danger-weak);
   color: var(--pms-danger);
 }
 
@@ -819,7 +1194,7 @@ onMounted(async () => {
 }
 
 @media (max-width: 1200px) {
-  .summary-grid {
+  .kpi-board {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -829,13 +1204,14 @@ onMounted(async () => {
     align-items: flex-start;
   }
 
-  .filter-spacer {
-    display: none;
+  .filter-actions {
+    margin-left: 0;
   }
 
   .f-week,
   .f-dept,
-  .f-project {
+  .f-project,
+  .f-keyword {
     flex: 1 1 180px;
     width: auto;
   }
@@ -851,7 +1227,7 @@ onMounted(async () => {
 }
 
 @media (max-width: 768px) {
-  .summary-grid {
+  .kpi-board {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -859,9 +1235,23 @@ onMounted(async () => {
     padding: 14px;
   }
 
+  .seg {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .seg button {
+    flex: 1 1 auto;
+  }
+
+  .filter-divider {
+    display: none;
+  }
+
   .f-week,
   .f-dept,
   .f-project,
+  .f-keyword,
   .f-status {
     flex: 1 1 100%;
     width: 100%;
@@ -869,10 +1259,6 @@ onMounted(async () => {
 
   .list-filter-note {
     margin-left: 0;
-  }
-
-  .summary-note {
-    white-space: normal;
   }
 
   .dept-metrics {

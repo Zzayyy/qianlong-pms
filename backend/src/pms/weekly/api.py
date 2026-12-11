@@ -2,10 +2,12 @@
 
 权限口径：
 - 页面入口用 `weekly:view`（与工作日志的 `worklog:view` 分开，可单独控制菜单可见性）；
-- 周报汇总只对管理汇总周报的角色开放（权限点 `weekly:project:view`，
-  当前授予 ADMIN / EXEC / PMO）；部门领导看不到汇总，只看自己作为 PM 的项目；
+- 周报汇总页面用 `weekly:summary:view`（ADMIN / EXEC / PMO / DEPT_HEAD）；
+  其中项目周报汇总再要求 `weekly:project:view`（ADMIN / EXEC / PMO），
+  个人周总结汇总与催办只要求 `weekly:summary:view`（部门领导限本部门）；
 - 项目周报的生成 / 编辑 / 确认走项目级校验（项目经理、PMO、系统管理员）；
-- 个人周总结只允许本人操作。
+- 个人周总结只允许本人操作；`weekly:personal:read`（ADMIN / EXEC / PMO）
+  允许管理层查阅正文，非本人查阅会写操作审计。
 """
 
 from __future__ import annotations
@@ -40,6 +42,14 @@ class WeeklyUpdateIn(BaseModel):
 
     title: str = ""
     content: str = Field(min_length=1, max_length=20000)
+
+
+class PersonalRemindIn(BaseModel):
+    """个人周总结催办入参（按部门范围）。"""
+
+    weekStart: str = ""
+    deptId: int = 0
+    includeSub: bool = False
 
 
 def _week_start(text: str) -> date | None:
@@ -138,6 +148,56 @@ async def project_summary(
             include_sub=includeSub,
             project_id=projectId,
             status=status,
+        )
+    )
+
+
+@router.get("/personal-summary", summary="个人周总结汇总")
+async def personal_summary(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[
+        AuthContext, Depends(require_permissions("weekly:summary:view"))
+    ],
+    weekStart: Annotated[str, Query()] = "",
+    deptId: Annotated[int, Query(ge=0)] = 0,
+    includeSub: Annotated[bool, Query()] = False,
+    status: Annotated[str, Query()] = "",
+    keyword: Annotated[str, Query()] = "",
+) -> object:
+    """按周、部门统计个人周总结的提交与确认情况。
+
+    应报口径为数据范围内在职员工（默认排除系统管理员），只返回状态、不含正文；
+    `status` 支持 GENERATED（待确认）/ CONFIRMED（已确认）/ MISSING（未生成）。
+    """
+    return ok(
+        await service.personal_weekly_summary(
+            session,
+            context,
+            week_start=_week_start(weekStart),
+            dept_id=deptId,
+            include_sub=includeSub,
+            status=status,
+            keyword=keyword,
+        )
+    )
+
+
+@router.post("/personal-summary/remind", summary="催办个人周总结")
+async def remind_personal(
+    body: PersonalRemindIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[
+        AuthContext, Depends(require_permissions("weekly:summary:view"))
+    ],
+) -> object:
+    """提醒范围内「未生成 / 待确认」的个人周总结本人（站内通知）。"""
+    return ok(
+        await service.remind_personal_weeklies(
+            session,
+            context,
+            week_start=_week_start(body.weekStart),
+            dept_id=body.deptId,
+            include_sub=body.includeSub,
         )
     )
 

@@ -11,6 +11,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from 'lucide-vue-next'
 import { confirmWeekly, generateWeekly, updateWeekly, weeklyDetail, type WeeklyItem } from '@/api'
+import { useUserStore } from '@/stores/user'
 import { setPageTitle } from '@/utils/pageTitle'
 import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
 import { confirmWeeklyOverwrite } from '@/utils/weekly'
@@ -35,9 +36,13 @@ const SOURCE_LABEL: Record<string, string> = { AUTO: '自动生成', MANUAL: '�
 
 const route = useRoute()
 const router = useRouter()
-const listPath = computed(() =>
-  route.query.from === 'summary' ? '/weekly-summary' : '/weeklies'
-)
+/** 从汇总页进入时回到原视图（个人周总结看完仍回个人视图）。 */
+const listPath = computed(() => {
+  if (route.query.from !== 'summary') return '/weeklies'
+  return route.query.mode === 'personal'
+    ? { path: '/weekly-summary', query: { mode: 'personal' } }
+    : '/weekly-summary'
+})
 
 const weeklyId = computed(() => String(route.params.id || ''))
 const detail = ref<WeeklyItem | null>(null)
@@ -51,8 +56,18 @@ const dirty = ref(false)
 const form = reactive({ title: '', content: '' })
 
 const stats = computed<WeeklyStats>(() => (detail.value?.stats as WeeklyStats) || {})
+const store = useUserStore()
+const isPersonal = computed(() => detail.value?.scope === 'PERSONAL')
+/** 是否本人：个人周总结只有本人能编辑 / 确认 / 重新生成。 */
+const isOwner = computed(
+  () => String(detail.value?.userId || '') === String(store.profile?.id || '')
+)
+/** 管理层查阅他人个人周总结时只读（后端仍会校验权限并写审计）。 */
+const canOperate = computed(() => !isPersonal.value || isOwner.value)
 /** 确认前可编辑；确认后归档只读 */
-const canEdit = computed(() => detail.value?.status === 'GENERATED')
+const canEdit = computed(
+  () => detail.value?.status === 'GENERATED' && canOperate.value
+)
 /** 正文去掉首行一级标题（标题已在页面头部展示，避免重复） */
 const bodyText = computed(() => stripLeadingTitle(detail.value?.content || ''))
 const rendered = computed(() => renderMarkdown(bodyText.value))
@@ -231,7 +246,12 @@ onBeforeRouteLeave(async () => {
         <el-tag :type="detail?.status === 'CONFIRMED' ? 'success' : 'warning'" effect="light">
           {{ STATUS_LABEL[detail?.status || ''] || '—' }}
         </el-tag>
-        <el-button size="small" :loading="generating" @click="regenerate">重新生成</el-button>
+        <el-tag v-if="isPersonal && !isOwner" size="small" type="info" effect="plain">
+          只读查阅
+        </el-tag>
+        <el-button v-if="canOperate" size="small" :loading="generating" @click="regenerate">
+          重新生成
+        </el-button>
         <template v-if="canEdit">
           <el-button size="small" @click="toggleEdit">
             {{ editing ? '取消编辑' : '编辑' }}

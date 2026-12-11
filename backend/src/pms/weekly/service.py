@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.ai import client as ai_client
 from pms.ai.client import AiError
+from pms.audit.service import record_operate
 from pms.common.exceptions import (
     BizRuleError,
     DataForbiddenError,
@@ -29,7 +30,7 @@ from pms.common.logging import get_logger
 from pms.core.config import get_settings
 from pms.core.context import AuthContext
 from pms.notice import service as notice_service
-from pms.org.models import SysDept, SysUser
+from pms.org.models import SysDept, SysRole, SysUser, SysUserRole
 from pms.project.models import PrjMember, PrjProject
 from pms.project.visibility import is_project_manager
 from pms.system.config_service import ConfigService
@@ -51,6 +52,12 @@ logger = get_logger(__name__)
 
 #: 项目周报查看权限点（仅授予 ADMIN / EXEC / PMO 等全公司范围角色）
 PROJECT_WEEKLY_VIEW_PERM: Final[str] = "weekly:project:view"
+
+#: 周报汇总页面与个人周总结汇总 / 催办权限点（额外包含部门领导）
+SUMMARY_VIEW_PERM: Final[str] = "weekly:summary:view"
+
+#: 个人周总结正文查阅权限点（管理层；非本人查阅会写审计）
+PERSONAL_WEEKLY_READ_PERM: Final[str] = "weekly:personal:read"
 
 #: 参与自动生成的活跃项目状态
 _ACTIVE_STATUSES: Final[tuple[str, ...]] = (
@@ -460,6 +467,112 @@ async def _dept_member_counts(
         )
     ).all()
     return {int(project_id): int(count) for project_id, count in rows}
+
+
+async def _personal_dept_ids(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    dept_id: int = 0,
+    include_sub: bool = False,
+) -> list[int] | None:
+    """个人周总结汇总的部门范围；`None` 表示全公司。"""
+    if dept_id:
+        if not context.can_see_dept(dept_id):
+            raise DataForbiddenError("无该部门周报汇总权限")
+        dept_ids = await _dept_subtree(session, [dept_id]) if include_sub else [dept_id]
+        if not context.is_all_scope:
+            allowed: set[int] | frozenset[int] = context.visible_dept_ids or set()
+            dept_ids = [item for item in dept_ids if item in allowed]
+        return dept_ids
+    if context.is_all_scope:
+        return None
+    return sorted(context.visible_dept_ids or {context.dept_id})
+
+
+async def _personal_roster(
+    session: AsyncSession, dept_ids: list[int] | None
+) -> list[SysUser]:
+    """个人周总结应报人员：数据范围内在职员工，默认排除系统管理员。"""
+    admin_ids = (
+        select(SysUserRole.user_id)
+        .join(SysRole, SysRole.id == SysUserRole.role_id)
+        .where(
+            SysRole.role_code == "ADMIN",
+            SysRole.deleted == 0,
+            SysUserRole.deleted == 0,
+        )
+    )
+    conditions = [
+        SysUser.deleted == 0,
+        SysUser.status == "ENABLED",
+        SysUser.id.not_in(admin_ids),
+    ]
+    if dept_ids is not None:
+        conditions.append(SysUser.dept_id.in_(dept_ids or [0]))
+    return list(
+        (
+            await session.execute(select(SysUser).where(*conditions).order_by(SysUser.id))
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _week_reporter_ids(
+    session: AsyncSession, start: date, end: date, user_ids: set[int]
+) -> set[int]:
+    """本周有已生效日志的人（草稿/驳回不计），用于只给有内容的人生成草稿与提醒。"""
+    if not user_ids:
+        return set()
+    rows = (
+        await session.execute(
+            select(WlWorklog.user_id)
+            .where(
+                WlWorklog.deleted == 0,
+                WlWorklog.log_date >= start.isoformat(),
+                WlWorklog.log_date <= end.isoformat(),
+                WlWorklog.status.in_(
+                    [
+                        WorklogStatus.SUBMITTED,
+                        WorklogStatus.PENDING_APPROVE,
+                        WorklogStatus.CONFIRMED,
+                    ]
+                ),
+                WlWorklog.user_id.in_(user_ids),
+            )
+            .distinct()
+        )
+    ).scalars().all()
+    return {int(item) for item in rows}
+
+
+async def _personal_reports_of_week(
+    session: AsyncSession, start: date, user_ids: set[int]
+) -> dict[int, WkWeekly]:
+    """当周个人周总结（一人一条）。"""
+    if not user_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(WkWeekly)
+                .where(
+                    WkWeekly.deleted == 0,
+                    WkWeekly.scope == WeeklyScope.PERSONAL,
+                    WkWeekly.week_start == start,
+                    WkWeekly.user_id.in_(user_ids),
+                )
+                .order_by(WkWeekly.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    result: dict[int, WkWeekly] = {}
+    for item in rows:
+        result.setdefault(int(item.user_id or 0), item)
+    return result
 
 
 async def _dept_subtree(session: AsyncSession, dept_ids: list[int]) -> list[int]:
@@ -1303,6 +1416,272 @@ async def project_weekly_summary(
     }
 
 
+async def personal_weekly_summary(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    week_start: date | None = None,
+    dept_id: int = 0,
+    include_sub: bool = False,
+    status: str = "",
+    keyword: str = "",
+) -> dict[str, object]:
+    """个人周总结汇总：按部门统计「应报人数 / 已生成 / 已确认 / 未生成」。
+
+    口径：
+    - 应报 = 数据范围内在职员工（`ENABLED`），默认排除系统管理员；
+    - 部门按人员当前 `dept_id` 归属，不使用周报里的部门快照；
+    - 只返回提交与确认状态，不返回正文（个人周总结仅本人可读）。
+    """
+    if status and status not in {
+        WeeklyStatus.GENERATED,
+        WeeklyStatus.CONFIRMED,
+        "MISSING",
+    }:
+        raise ParamError("status 只能是 GENERATED / CONFIRMED / MISSING")
+
+    start, end = week_bounds(week_start)
+    dept_ids = await _personal_dept_ids(
+        session, context, dept_id=dept_id, include_sub=include_sub
+    )
+    roster = await _personal_roster(session, dept_ids)
+    report_of_user = await _personal_reports_of_week(
+        session, start, {int(user.id) for user in roster}
+    )
+
+    dept_meta = await _dept_meta(
+        session, {int(user.dept_id or 0) for user in roster}
+    )
+    name_of = {int(user.id): user.real_name for user in roster}
+
+    entries: list[dict[str, object]] = []
+    for user in roster:
+        report = report_of_user.get(int(user.id))
+        dept_key = int(user.dept_id or 0)
+        entries.append(
+            {
+                "userId": str(user.id),
+                "userName": user.real_name,
+                "deptId": str(dept_key),
+                "deptName": str((dept_meta.get(dept_key) or {}).get("name") or "")
+                or "未分配部门",
+                "reportId": str(report.id) if report is not None else "",
+                "reportStatus": (
+                    str(report.status) if report is not None else "MISSING"
+                ),
+                "submitTime": _time_text(report.update_time or report.create_time)
+                if report is not None
+                else "",
+                "confirmName": name_of.get(int(report.confirm_by or 0), "")
+                if report is not None
+                else "",
+                "confirmTime": _time_text(report.confirm_time)
+                if report is not None
+                else "",
+            }
+        )
+
+    all_headcount = len(entries)
+    text = (keyword or "").strip().lower()
+    if text:
+        entries = [
+            entry
+            for entry in entries
+            if text in str(entry["userName"]).lower()
+            or text in str(entry["deptName"]).lower()
+        ]
+    if status:
+        entries = [entry for entry in entries if entry["reportStatus"] == status]
+
+    total = len(entries)
+    confirmed_count = sum(
+        1 for entry in entries if entry["reportStatus"] == WeeklyStatus.CONFIRMED
+    )
+    pending_count = sum(
+        1 for entry in entries if entry["reportStatus"] == WeeklyStatus.GENERATED
+    )
+    missing_count = total - confirmed_count - pending_count
+    generated_count = confirmed_count + pending_count
+    summary = {
+        "headcount": total,
+        "generatedCount": generated_count,
+        "confirmedCount": confirmed_count,
+        "pendingCount": pending_count,
+        "missingCount": missing_count,
+        "reportRate": round(generated_count / total * 100, 1) if total else 0,
+        "confirmRate": round(confirmed_count / total * 100, 1) if total else 0,
+    }
+
+    status_order = {"MISSING": 0, "GENERATED": 1, "CONFIRMED": 2}
+    entries.sort(
+        key=lambda entry: (
+            status_order.get(str(entry["reportStatus"]), 9),
+            str(entry["userName"]),
+        )
+    )
+    group_rows: dict[str, list[dict[str, object]]] = {}
+    for entry in entries:
+        group_rows.setdefault(str(entry["deptId"]), []).append(entry)
+
+    departments: list[dict[str, object]] = []
+    for dept_key, members in group_rows.items():
+        dept_confirmed = sum(
+            1 for entry in members if entry["reportStatus"] == WeeklyStatus.CONFIRMED
+        )
+        dept_pending = sum(
+            1 for entry in members if entry["reportStatus"] == WeeklyStatus.GENERATED
+        )
+        departments.append(
+            {
+                "deptId": dept_key,
+                "deptName": members[0]["deptName"],
+                "headcount": len(members),
+                "generatedCount": dept_confirmed + dept_pending,
+                "confirmedCount": dept_confirmed,
+                "pendingCount": dept_pending,
+                "missingCount": len(members) - dept_confirmed - dept_pending,
+                "members": members,
+            }
+        )
+
+    def _dept_sort_key(item: dict[str, object]) -> tuple[int, int, int]:
+        meta = dept_meta.get(int(str(item["deptId"]))) or {}
+        return (
+            int(str(meta.get("level") or 999)),
+            int(str(meta.get("sort") or 0)),
+            int(str(item["deptId"])),
+        )
+
+    departments.sort(key=_dept_sort_key)
+
+    return {
+        "weekStart": start.isoformat(),
+        "weekEnd": end.isoformat(),
+        "weekLabel": week_label(start),
+        "summary": summary,
+        "departments": departments,
+        "filteredCount": total,
+        "allHeadcount": all_headcount,
+    }
+
+
+async def auto_generate_personal_weeklies(
+    session: AsyncSession, *, week_start: date | None = None
+) -> dict[str, int]:
+    """定时任务：为本周有已生效日志的员工生成个人周总结草稿。
+
+    只补缺：当周已有记录（无论状态 / 来源）一律跳过，避免覆盖员工手工改过的内容。
+    """
+    start, end = week_bounds(week_start)
+    roster = await _personal_roster(session, None)
+    user_ids = {int(user.id) for user in roster}
+    reporters = await _week_reporter_ids(session, start, end, user_ids)
+    existing = await _personal_reports_of_week(session, start, reporters)
+    generated = 0
+    skipped = 0
+    for user in roster:
+        owner_id = int(user.id)
+        if owner_id not in reporters:
+            continue
+        if owner_id in existing:
+            skipped += 1
+            continue
+        await generate(
+            session,
+            scope=WeeklyScope.PERSONAL,
+            user_id=owner_id,
+            operator_id=owner_id,
+            week_start=start,
+            source=WeeklySource.AUTO,
+            notify=False,
+        )
+        generated += 1
+    logger.info(
+        "个人周总结自动生成：生成 %s 个，跳过（已有记录）%s 个", generated, skipped
+    )
+    return {"generated": generated, "skipped": skipped}
+
+
+async def _remind_personal_drafts(
+    session: AsyncSession,
+    *,
+    start: date,
+    end: date,
+    dept_ids: list[int] | None,
+    skip_user_id: int = 0,
+) -> int:
+    """给「已生成未确认 / 尚未生成」的人发站内提醒，返回提醒条数。
+
+    只催有日志或已有草稿的人：整周没日志的人由日志催办负责，避免重复打扰。
+    """
+    roster = await _personal_roster(session, dept_ids)
+    user_ids = {int(user.id) for user in roster}
+    reporters = await _week_reporter_ids(session, start, end, user_ids)
+    reports = await _personal_reports_of_week(session, start, user_ids)
+    label = week_label(start)
+    count = 0
+    for user in roster:
+        owner_id = int(user.id)
+        if owner_id == skip_user_id:
+            continue
+        report = reports.get(owner_id)
+        if owner_id not in reporters and report is None:
+            continue
+        if report is not None and str(report.status) == WeeklyStatus.CONFIRMED:
+            continue
+        if report is None:
+            title = "个人周总结待生成"
+            content = f"{label} 的个人周总结还未生成，请到「周报总结 - 我的周总结」生成并确认。"
+        else:
+            title = "个人周总结待确认"
+            content = f"{label} 的个人周总结草稿已生成，请核对内容并确认。"
+        await notice_service.create_notice(
+            session,
+            receiver_id=owner_id,
+            title=title,
+            content=content,
+            notice_type="REMINDER",
+            biz_type="WEEKLY_PERSONAL_REMIND",
+            biz_id=int(report.id) if report is not None else 0,
+        )
+        count += 1
+    return count
+
+
+async def remind_personal_weeklies(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    week_start: date | None = None,
+    dept_id: int = 0,
+    include_sub: bool = False,
+) -> dict[str, object]:
+    """手动催办：提醒范围内「未生成 / 待确认」的个人周总结本人。"""
+    start, end = week_bounds(week_start)
+    dept_ids = await _personal_dept_ids(
+        session, context, dept_id=dept_id, include_sub=include_sub
+    )
+    count = await _remind_personal_drafts(
+        session,
+        start=start,
+        end=end,
+        dept_ids=dept_ids,
+        skip_user_id=context.user_id,
+    )
+    await session.flush()
+    return {"count": count, "weekLabel": week_label(start)}
+
+
+async def remind_all_personal_drafts(
+    session: AsyncSession, *, week_start: date | None = None
+) -> int:
+    """定时任务用：全公司范围催办「未生成 / 待确认」的个人周总结。"""
+    start, end = week_bounds(week_start)
+    return await _remind_personal_drafts(
+        session, start=start, end=end, dept_ids=None
+    )
+
+
 async def list_options(session: AsyncSession, context: AuthContext) -> dict[str, object]:
     """页面初始化数据：默认周、可生成项目、自动任务开关。"""
     start, end = week_bounds()
@@ -1394,10 +1773,26 @@ async def list_options(session: AsyncSession, context: AuthContext) -> dict[str,
 async def get_report(
     session: AsyncSession, context: AuthContext, report_id: int
 ) -> dict[str, object]:
-    """周报详情（含正文与统计快照）。"""
+    """周报详情（含正文与统计快照）。
+
+    非本人查阅个人周总结时写操作审计，留痕「谁看过谁的周总结」。
+    """
     report = await _get(session, report_id)
     if not await _can_view(session, context, report):
         raise ForbiddenError("无该周报访问权限")
+    if report.scope == WeeklyScope.PERSONAL and int(report.user_id or 0) != context.user_id:
+        await record_operate(
+            user_id=context.user_id,
+            module="weekly",
+            operation="READ PERSONAL WEEKLY",
+            method="GET",
+            url=f"/api/v1/weeklies/{report_id}",
+            params=json.dumps(
+                {"reportId": str(report_id), "ownerId": str(report.user_id)},
+                ensure_ascii=False,
+            ),
+            result="SUCCESS",
+        )
     names = await _project_names(session, [report])
     users = await _user_names(session, [report])
     return _out(
@@ -1496,9 +1891,11 @@ async def _can_manage(
 async def _can_view(
     session: AsyncSession, context: AuthContext, report: WkWeekly
 ) -> bool:
-    """查看权限：个人总结限本人，项目周报限项目经理与领导层。"""
+    """查看权限：个人总结限本人或持有「个人周总结查阅」的管理层；项目周报限 PM 与领导层。"""
     if report.scope == WeeklyScope.PERSONAL:
-        return report.user_id == context.user_id
+        return report.user_id == context.user_id or context.has_permission(
+            PERSONAL_WEEKLY_READ_PERM
+        )
     project = await session.get(PrjProject, report.project_id)
     if project is None or project.deleted:
         return False

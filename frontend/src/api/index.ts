@@ -566,6 +566,60 @@ export interface WeeklySummaryData {
 export const weeklySummary = (params: Record<string, unknown>) =>
   get<WeeklySummaryData>('/weeklies/summary', params)
 
+export interface PersonalSummaryMember {
+  userId: string
+  userName: string
+  deptId: string
+  deptName: string
+  reportId: string
+  reportStatus: 'GENERATED' | 'CONFIRMED' | 'MISSING'
+  submitTime: string
+  confirmName: string
+  confirmTime: string
+}
+
+export interface PersonalSummaryDept {
+  deptId: string
+  deptName: string
+  /** 应报人数 */
+  headcount: number
+  generatedCount: number
+  confirmedCount: number
+  pendingCount: number
+  missingCount: number
+  members: PersonalSummaryMember[]
+}
+
+export interface PersonalSummaryStats {
+  headcount: number
+  generatedCount: number
+  confirmedCount: number
+  pendingCount: number
+  missingCount: number
+  reportRate: number
+  confirmRate: number
+}
+
+export interface PersonalSummaryData {
+  weekStart: string
+  weekEnd: string
+  weekLabel: string
+  summary: PersonalSummaryStats
+  departments: PersonalSummaryDept[]
+  /** 状态 / 关键字筛选后的人数 */
+  filteredCount: number
+  /** 范围内应报人数（不含筛选） */
+  allHeadcount: number
+}
+
+/** 个人周总结汇总：按周 / 部门统计提交与确认情况，只返回状态不含正文。 */
+export const personalWeeklySummary = (params: Record<string, unknown>) =>
+  get<PersonalSummaryData>('/weeklies/personal-summary', params)
+
+/** 催办个人周总结：给范围内未生成 / 待确认的本人发站内通知。 */
+export const remindPersonalWeeklies = (data: Record<string, unknown>) =>
+  post<{ count: number; weekLabel: string }>('/weeklies/personal-summary/remind', data)
+
 export interface WeeklyOptions {
   weekStart: string
   weekEnd: string
