@@ -157,6 +157,11 @@ const rejectMeta = computed(() =>
   rejected.value ? dictOf(ISSUE_REJECT_SOURCE, detail.value?.rejectSource) : null
 )
 const rejectVisible = ref(false)
+/** 驳回记录单独成块；通用历史里不再重复展示 */
+const rejectLogs = computed(() => detail.value?.rejectLogs || [])
+const historyLogs = computed(() =>
+  (detail.value?.logs || []).filter((log) => log.action !== 'REJECT')
+)
 /** 驳回只给提报人 / 问题管理员：负责人不能自己交付、自己验收。 */
 const canReject = computed(() => {
   const row = detail.value
@@ -205,7 +210,11 @@ const valueText = (field: string, value: string) => {
 const logText = (log: IssueDetailData['logs'][number]) => {
   if (log.action === 'CREATE') return '创建了问题'
   if (log.action === 'DELETE') return '删除了问题'
-  if (log.action === 'REJECT') return `发起了${log.newValue}`
+  if (log.action === 'REJECT') {
+    // 新日志来源写在 oldValue，旧日志是「测试驳回：原因」整段
+    const label = ISSUE_REJECT_SOURCE[String(log.oldValue || '').toUpperCase()]?.label
+    return label ? `发起了${label}` : `发起了${log.newValue}`
+  }
   if (log.action === 'STATUS' && (!log.field || log.field === 'status')) {
     return `将状态从「${valueText('status', log.oldValue)}」改为「${valueText('status', log.newValue)}」`
   }
@@ -465,12 +474,32 @@ onBeforeUnmount(revokeImageUrls)
           </div>
         </div>
 
+        <div v-if="rejectLogs.length" class="pms-card">
+          <div class="block-head">
+            <h4>驳回记录<span class="block-count">{{ rejectLogs.length }}</span></h4>
+          </div>
+          <ol class="reject-list">
+            <li v-for="(item, index) in rejectLogs" :key="String(item.id)">
+              <div class="reject-head">
+                <el-tag size="small" type="danger" effect="plain">
+                  {{ ISSUE_REJECT_SOURCE[item.source]?.label || item.source || '驳回' }}
+                </el-tag>
+                <span class="reject-round">第 {{ rejectLogs.length - index }} 次</span>
+                <span class="reject-meta">
+                  {{ timeText(item.createTime) }} · {{ item.operatorName || '未知用户' }}
+                </span>
+              </div>
+              <p class="reject-reason">{{ item.reason || '未填写原因' }}</p>
+            </li>
+          </ol>
+        </div>
+
         <div class="pms-card">
           <div class="block-head">
-            <h4>历史记录<span class="block-count">{{ detail?.logs?.length || 0 }}</span></h4>
+            <h4>历史记录<span class="block-count">{{ historyLogs.length }}</span></h4>
           </div>
-          <ol v-if="detail?.logs?.length" class="log-list">
-            <li v-for="(log, index) in detail.logs" :key="String(log.id)">
+          <ol v-if="historyLogs.length" class="log-list">
+            <li v-for="(log, index) in historyLogs" :key="String(log.id)">
               <span class="log-index">{{ index + 1 }}</span>
               <span class="log-line">
                 {{ timeText(log.createTime) }}，由
@@ -785,6 +814,52 @@ onBeforeUnmount(revokeImageUrls)
 .log-line b {
   color: var(--pms-text);
   font-weight: 600;
+}
+
+/* 驳回记录：来源 + 第几次 + 时间、操作人，原因单独一行 */
+.reject-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reject-list li {
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--pms-line-soft);
+}
+
+.reject-list li:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.reject-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.reject-round {
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.reject-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.reject-reason {
+  margin: 6px 0 0;
+  font-size: 12.8px;
+  line-height: 1.7;
+  color: var(--pms-text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 附件：描述卡底部的紧凑列表，没有附件时只占一行 */

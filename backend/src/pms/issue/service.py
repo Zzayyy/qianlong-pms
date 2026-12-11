@@ -177,6 +177,24 @@ def _add_log(
     )
 
 
+def reject_log_parts(log: IssLog) -> tuple[str, str]:
+    """把一条 REJECT 日志还原为（驳回来源, 驳回原因）。
+
+    新记录把来源写在 `old_value`、原因写在 `new_value`；
+    旧记录的 `new_value` 是「测试驳回：原因」整段文案，这里做兼容解析。
+    """
+    source = str(log.old_value or "").strip().upper()
+    reason = str(log.new_value or "")
+    if source in _REJECT_TEXT:
+        return source, reason
+    for code, label in _REJECT_TEXT.items():
+        for sep in ("：", ":"):
+            prefix = f"{label}{sep}"
+            if reason.startswith(prefix):
+                return code, reason[len(prefix) :]
+    return "", reason
+
+
 async def _notify_assignment(
     session: AsyncSession, issue: IssIssue, owner_id: int, operator_id: int
 ) -> None:
@@ -686,8 +704,8 @@ async def reject_issue(
         context.user_id,
         "REJECT",
         "reject",
-        "",
-        f"{_REJECT_TEXT.get(value, value)}：{issue.reject_reason}",
+        value,
+        issue.reject_reason,
     )
     await session.flush()
     await _notify_reject(

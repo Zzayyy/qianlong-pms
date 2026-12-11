@@ -441,6 +441,23 @@ async def issue_detail(
         }
         for log in logs
     ]
+    #: 驳回记录：从操作日志里单独抽出来，避免和状态/字段变更混在一起
+    reject_logs: list[dict[str, object]] = []
+    for log in logs:
+        if log.action != "REJECT":
+            continue
+        source, reason = service.reject_log_parts(log)
+        reject_logs.append(
+            {
+                "id": log.id,
+                "source": source,
+                "reason": reason,
+                "operatorId": log.operator_id,
+                "operatorName": log_names.get(int(log.operator_id), ""),
+                "createTime": log.create_time,
+            }
+        )
+    data["rejectLogs"] = reject_logs
     data["attachments"] = attachments
     # 前端据此隐藏上传入口：项目成员、提报人、负责人或问题管理员才可传
     data["canUpload"] = await _can_upload(session, context, issue)

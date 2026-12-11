@@ -1544,6 +1544,16 @@ export interface IssueLogItem {
   createTime: string
 }
 
+/** 一次驳回记录：来源已结构化，旧记录由后端兼容解析 */
+export interface IssueRejectLogItem {
+  id: string
+  source: string
+  reason: string
+  operatorId: string
+  operatorName: string
+  createTime: string
+}
+
 export interface IssueAttachment {
   id: string
   fileId: string
@@ -1556,6 +1566,8 @@ export interface IssueAttachment {
 
 export interface IssueDetailData extends IssueItem {
   logs: IssueLogItem[]
+  /** 驳回记录：每次驳回一条，新的在前 */
+  rejectLogs: IssueRejectLogItem[]
   attachments: IssueAttachment[]
   /** 项目成员 / 提报人 / 负责人 / 问题管理员才可上传附件 */
   canUpload?: boolean
