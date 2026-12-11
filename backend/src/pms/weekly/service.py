@@ -34,6 +34,7 @@ from pms.org.models import SysDept, SysRole, SysUser, SysUserRole
 from pms.project.models import PrjMember, PrjProject
 from pms.project.visibility import is_project_manager
 from pms.system.config_service import ConfigService
+from pms.system.models import SysNotice
 from pms.weekly import prompt_service
 from pms.weekly.models import WkWeekly
 from pms.weekly.rules import (
@@ -1609,15 +1610,33 @@ async def _remind_personal_drafts(
     end: date,
     dept_ids: list[int] | None,
     skip_user_id: int = 0,
+    only_active: bool = True,
 ) -> int:
     """给「已生成未确认 / 尚未生成」的人发站内提醒，返回提醒条数。
 
-    只催有日志或已有草稿的人：整周没日志的人由日志催办负责，避免重复打扰。
+    `only_active=True`（自动任务）只催有日志或已有草稿的人，整周没日志的交给
+    日志催办；手动催办传 False，按页面所示范围全覆盖。
+    同一周内已有未读提醒的人会跳过，避免重复点按钮刷屏。
     """
     roster = await _personal_roster(session, dept_ids)
     user_ids = {int(user.id) for user in roster}
     reporters = await _week_reporter_ids(session, start, end, user_ids)
     reports = await _personal_reports_of_week(session, start, user_ids)
+    noticed = set(
+        (
+            await session.execute(
+                select(SysNotice.receiver_id).where(
+                    SysNotice.deleted == 0,
+                    SysNotice.receiver_id.in_(user_ids or {0}),
+                    SysNotice.biz_type == "WEEKLY_PERSONAL_REMIND",
+                    SysNotice.read_status == 0,
+                    SysNotice.create_time >= datetime.now() - timedelta(hours=24),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     label = week_label(start)
     count = 0
     for user in roster:
@@ -1625,9 +1644,11 @@ async def _remind_personal_drafts(
         if owner_id == skip_user_id:
             continue
         report = reports.get(owner_id)
-        if owner_id not in reporters and report is None:
+        if only_active and owner_id not in reporters and report is None:
             continue
         if report is not None and str(report.status) == WeeklyStatus.CONFIRMED:
+            continue
+        if owner_id in noticed:
             continue
         if report is None:
             title = "个人周总结待生成"
@@ -1667,6 +1688,7 @@ async def remind_personal_weeklies(
         end=end,
         dept_ids=dept_ids,
         skip_user_id=context.user_id,
+        only_active=False,
     )
     await session.flush()
     return {"count": count, "weekLabel": week_label(start)}

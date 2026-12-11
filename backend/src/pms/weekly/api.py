@@ -191,15 +191,16 @@ async def remind_personal(
     ],
 ) -> object:
     """提醒范围内「未生成 / 待确认」的个人周总结本人（站内通知）。"""
-    return ok(
-        await service.remind_personal_weeklies(
-            session,
-            context,
-            week_start=_week_start(body.weekStart),
-            dept_id=body.deptId,
-            include_sub=body.includeSub,
-        )
+    result = await service.remind_personal_weeklies(
+        session,
+        context,
+        week_start=_week_start(body.weekStart),
+        dept_id=body.deptId,
+        include_sub=body.includeSub,
     )
+    # 站内通知与业务在同一会话，接口必须显式提交，否则请求结束会回滚
+    await session.commit()
+    return ok(result)
 
 
 @router.post("/generate", summary="生成周报")

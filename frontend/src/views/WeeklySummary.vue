@@ -73,7 +73,6 @@ const mode = ref<SummaryMode>(canViewProjectSummary.value ? 'project' : 'persona
 const isPersonal = computed(() => mode.value === 'personal')
 const personalData = ref<PersonalSummaryData | null>(null)
 const personalKeyword = ref('')
-const openPersonalDepts = ref<string[]>([])
 /** 管理层可读他人个人周总结正文（详情页会写审计）。 */
 const canReadPersonal = computed(() => userStore.has('weekly:personal:read'))
 const reminding = ref(false)
@@ -194,6 +193,35 @@ const personalSummary = computed(
   () => personalData.value?.summary || EMPTY_PERSONAL_STATS
 )
 const personalDepartments = computed(() => personalData.value?.departments || [])
+
+/** 单表展示：把部门分组摊平成行，保留部门块顺序。 */
+const personalRows = computed(() =>
+  personalDepartments.value.flatMap((dept) =>
+    dept.members.map((member) => ({
+      ...member,
+      deptName: dept.deptName,
+      deptHeadcount: dept.headcount,
+      deptGenerated: dept.generatedCount
+    }))
+  )
+)
+
+/** 第一列「部门」按连续同部门合并，其余列正常展示。 */
+const personalSpan = ({ rowIndex, columnIndex }: any) => {
+  if (columnIndex !== 0) return
+  const rows = personalRows.value
+  const current = rows[rowIndex]?.deptId
+  if (!current) return
+  if (rowIndex > 0 && rows[rowIndex - 1]?.deptId === current) return [0, 0]
+  let span = 1
+  while (
+    rowIndex + span < rows.length &&
+    rows[rowIndex + span]?.deptId === current
+  ) {
+    span += 1
+  }
+  return [span, 1]
+}
 
 const personalCards = computed(() => [
   {
@@ -342,9 +370,6 @@ const load = async () => {
         keyword: personalKeyword.value || undefined
       })
       personalData.value = result
-      openPersonalDepts.value = result.departments.map((item) =>
-        String(item.deptId)
-      )
       return
     }
     const result = await weeklySummary({
@@ -386,8 +411,8 @@ const remindPersonal = async () => {
     })
     ElMessage.success(
       result.count
-        ? `已提醒 ${result.count} 人（${result.weekLabel}）`
-        : '当前范围内没有需要催办的人员'
+        ? `已向 ${result.count} 人发送站内提醒（${result.weekLabel}）`
+        : '没有需要提醒的人员（可能已确认，或 24 小时内已提醒过）'
     )
   } finally {
     reminding.value = false
@@ -729,7 +754,7 @@ onMounted(async () => {
     <div v-if="isPersonal" class="pms-card list-card" v-loading="loading">
       <div class="list-head">
         <h3>
-          部门明细
+          人员明细
           <span class="list-note">
             共 {{ personalData?.allHeadcount ?? 0 }} 人应报
           </span>
@@ -750,73 +775,58 @@ onMounted(async () => {
         </span>
       </div>
 
-      <el-collapse
-        v-if="personalDepartments.length"
-        v-model="openPersonalDepts"
-        expand-icon-position="left"
-        class="dept-collapse"
+      <el-table
+        v-if="personalRows.length"
+        :data="personalRows"
+        :span-method="personalSpan"
+        size="small"
+        class="summary-table"
       >
-        <el-collapse-item
-          v-for="dept in personalDepartments"
-          :key="dept.deptId"
-          :name="String(dept.deptId)"
-        >
-          <template #title>
-            <div class="dept-title">
-              <span class="dept-name">{{ dept.deptName }}</span>
-              <span class="dept-count">{{ dept.headcount }} 人</span>
-              <span class="dept-metrics">
-                <span class="dept-metric is-generated">已生成 {{ dept.generatedCount }}</span>
-                <span class="dept-metric is-confirmed">已确认 {{ dept.confirmedCount }}</span>
-                <span class="dept-metric is-pending">待确认 {{ dept.pendingCount }}</span>
-                <span class="dept-metric is-missing">未生成 {{ dept.missingCount }}</span>
+        <el-table-column label="部门" width="150">
+          <template #default="{ row }">
+            <div class="dept-cell">
+              <span class="dept-cell-name">{{ row.deptName }}</span>
+              <span class="dept-cell-count">
+                {{ row.deptHeadcount }} 人 · 已生成 {{ row.deptGenerated }}
               </span>
             </div>
           </template>
-
-          <el-table :data="dept.members" size="small" class="summary-table">
-            <el-table-column label="姓名" min-width="160">
-              <template #default="{ row }">
-                <span class="project-name">{{ row.userName }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag :type="statusTone(row.reportStatus)" size="small">
-                  {{ statusLabel(row.reportStatus) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="生成时间" width="170" class-name="pms-mobile-hide">
-              <template #default="{ row }">{{ row.submitTime || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="确认人" width="110" class-name="pms-mobile-hide">
-              <template #default="{ row }">{{ row.confirmName || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="确认时间" width="170" class-name="pms-mobile-hide">
-              <template #default="{ row }">{{ row.confirmTime || '—' }}</template>
-            </el-table-column>
-            <el-table-column
-              v-if="canReadPersonal"
-              label="操作"
-              width="88"
-              fixed="right"
+        </el-table-column>
+        <el-table-column label="姓名" min-width="150">
+          <template #default="{ row }">
+            <span class="project-name">{{ row.userName }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="statusTone(row.reportStatus)" size="small">
+              {{ statusLabel(row.reportStatus) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="生成时间" width="170" class-name="pms-mobile-hide">
+          <template #default="{ row }">{{ row.submitTime || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="确认人" width="110" class-name="pms-mobile-hide">
+          <template #default="{ row }">{{ row.confirmName || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="确认时间" width="170" class-name="pms-mobile-hide">
+          <template #default="{ row }">{{ row.confirmTime || '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="canReadPersonal" label="操作" width="88">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.reportId"
+              link
+              type="primary"
+              @click="openPersonalReport(row)"
             >
-              <template #default="{ row }">
-                <el-button
-                  v-if="row.reportId"
-                  link
-                  type="primary"
-                  @click="openPersonalReport(row)"
-                >
-                  查看
-                </el-button>
-                <span v-else>—</span>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-collapse-item>
-      </el-collapse>
+              查看
+            </el-button>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+      </el-table>
 
       <el-empty v-else :description="personalEmptyDescription" :image-size="64" />
     </div>
@@ -1170,6 +1180,26 @@ onMounted(async () => {
 
 .summary-table {
   width: 100%;
+}
+
+/* 个人视图：部门列按块合并，块内只显示一次部门名与人数 */
+.dept-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dept-cell-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.dept-cell-count {
+  font-size: 11px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .project-cell {
