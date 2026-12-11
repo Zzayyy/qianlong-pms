@@ -97,6 +97,7 @@ const form = reactive({
   ownerId: '',
   foundDate: nowDateTime(),
   remark: '',
+  rejectable: false,
   notifyOwner: true
 })
 
@@ -305,6 +306,7 @@ const loadDetail = async () => {
   form.ownerId = data.ownerId ? String(data.ownerId) : ''
   form.foundDate = normalizeDateTime(data.foundDate) || form.foundDate
   form.remark = data.remark || ''
+  form.rejectable = Boolean(data.rejectable)
   canUpload.value = data.canUpload !== false
   existingAttachments.value = (data.attachments || []).filter(
     (item) => !IMAGE_EXT.test(String(item.fileName || ''))
@@ -391,7 +393,8 @@ const save = async () => {
       priority: form.priority,
       ownerId: form.ownerId ? String(form.ownerId) : 0,
       foundDate: form.foundDate || null,
-      remark: form.remark || ''
+      remark: form.remark || '',
+      rejectable: form.rejectable
     }
 
     let targetId = issueId.value
@@ -611,6 +614,15 @@ onBeforeUnmount(revokePendingUrls)
             :disabled="!canEditContent"
             placeholder="选择日期时间"
           />
+        </div>
+        <div class="field">
+          <label>可驳回</label>
+          <div class="notify-row">
+            <el-checkbox v-model="form.rejectable" :disabled="!canEditContent">
+              允许驳回
+            </el-checkbox>
+          </div>
+          <span class="field-tip">勾选后，验证方可驳回返工</span>
         </div>
 
         <div class="field span-full">

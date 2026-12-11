@@ -47,6 +47,8 @@ class IssIssue(Base, CommonMixin):
     reject_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     #: 累计驳回次数：返工后保留，用于识别反复打回的问题
     reject_count: Mapped[int] = mapped_column(Integer, default=0)
+    #: 是否可驳回：建单时勾选，验证方（测试 / 券商 / 运维）可打回返工
+    rejectable: Mapped[int] = mapped_column(Integer, default=0)
     #: 发现时间：精确到分钟，便于区分同一天内的问题
     found_date: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     #: 关闭时间：关闭时由系统写入，重开清空

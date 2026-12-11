@@ -1513,6 +1513,8 @@ export interface IssueItem {
   rejectAt?: string
   /** 累计驳回次数：返工后保留 */
   rejectCount?: number
+  /** 是否可驳回：建单时勾选，只有可驳回的问题才能被验证方打回 */
+  rejectable?: boolean
   remark: string
   /** 累计工时：工作日志确认后按关联问题汇总回写 */
   actualHours?: number

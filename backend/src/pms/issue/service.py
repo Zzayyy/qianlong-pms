@@ -265,10 +265,12 @@ async def create_issue(
     owner_id: int = 0,
     found_date: str | None = None,
     remark: str = "",
+    rejectable: bool = False,
 ) -> IssIssue:
     """登记一条问题（所有人可提，类型决定进 Bug 列表还是生产问题列表）。
 
     归属：项目未结束时挂项目（产品可选），项目已结束或没有项目时挂产品。
+    `rejectable`：建单时勾选，只有可驳回的问题才允许验证方打回返工。
     """
     text = (title or "").strip()
     if not text:
@@ -289,6 +291,7 @@ async def create_issue(
         reporter_id=context.user_id,
         found_date=_to_datetime(found_date) or datetime.now(),
         remark=remark or "",
+        rejectable=1 if rejectable else 0,
         create_by=context.user_id,
     )
     session.add(issue)
@@ -340,6 +343,7 @@ def _ensure_no_report_fields_changed(
     product_id: int | None = None,
     severity: str | None = None,
     found_date: str | None = None,
+    rejectable: bool | None = None,
 ) -> None:
     """负责人提交时校验：只允许改处理相关字段，提报内容有变化就拒绝。
 
@@ -359,6 +363,8 @@ def _ensure_no_report_fields_changed(
         blocked.append("严重程度")
     if found_date is not None and _date_text(found_date) != _date_text(issue.found_date):
         blocked.append("发现日期")
+    if rejectable is not None and bool(rejectable) != bool(issue.rejectable):
+        blocked.append("可驳回")
     if blocked:
         raise DataForbiddenError(f"仅提报人或问题管理员可修改{'、'.join(blocked)}")
 
@@ -378,12 +384,13 @@ async def update_issue(
     remark: str | None = None,
     project_id: int | None = None,
     product_id: int | None = None,
+    rejectable: bool | None = None,
 ) -> IssIssue:
     """编辑问题内容与指派（项目 / 产品归属可改，类型不可改）。
 
     权限分层：提报人 / 问题管理员可改全部字段；负责人只能改处理相关字段
-    （负责人、优先级、备注、状态），标题 / 描述 / 归属 / 严重程度 / 发现日期
-    属于提报内容，避免处理人把原始问题改得对不上号。
+    （负责人、优先级、备注、状态），标题 / 描述 / 归属 / 严重程度 / 发现日期 /
+    可驳回属于提报内容，避免处理人把原始问题改得对不上号。
     """
     issue = await get_issue(session, issue_id)
     _ensure_can_edit(issue, context, can_manage)
@@ -398,6 +405,7 @@ async def update_issue(
             product_id=product_id,
             severity=severity,
             found_date=found_date,
+            rejectable=rejectable,
         )
     changes: list[tuple[str, object, object]] = []
     if title is not None:
@@ -447,6 +455,11 @@ async def update_issue(
     if remark is not None and remark != issue.remark:
         changes.append(("remark", issue.remark, remark))
         issue.remark = remark
+    if rejectable is not None and bool(rejectable) != bool(issue.rejectable):
+        changes.append(
+            ("rejectable", "是" if issue.rejectable else "否", "是" if rejectable else "否")
+        )
+        issue.rejectable = 1 if rejectable else 0
     if changes:
         for field, old_value, new_value in changes:
             _add_log(
@@ -638,6 +651,8 @@ async def reject_issue(
         raise DataForbiddenError("负责人不能驳回自己处理的问题，请由提报人或问题管理员驳回")
     if issue.status != IssueStatus.CLOSED:
         raise BizRuleError("只有已关闭的问题可以驳回")
+    if not issue.rejectable:
+        raise BizRuleError("该问题未标记为可驳回，不能驳回")
     value = (source or "").strip().upper()
     allowed = REJECT_SOURCES.get(str(issue.issue_type or ""), ())
     if value not in allowed:

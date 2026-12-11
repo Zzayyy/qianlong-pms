@@ -57,6 +57,8 @@ class IssueIn(BaseModel):
     ownerId: int = 0
     foundDate: str | None = None
     remark: str = ""
+    #: 是否可驳回：勾选后验证方可打回返工；默认不勾选
+    rejectable: bool = False
     #: 登记后是否邮件通知负责人（未指派负责人时无效）
     notifyOwner: bool = True
 
@@ -73,6 +75,7 @@ class IssueUpdateIn(BaseModel):
     remark: str | None = None
     projectId: int | None = None
     productId: int | None = None
+    rejectable: bool | None = None
 
 
 class StatusIn(BaseModel):
@@ -215,6 +218,8 @@ def _out(
         "rejectByName": reject_by_name,
         "rejectAt": service._date_text(issue.reject_at),
         "rejectCount": int(issue.reject_count or 0),
+        #: 是否可驳回：只有勾选的问题才允许验证方驳回
+        "rejectable": bool(issue.rejectable),
         "remark": issue.remark,
         #: 累计工时：工作日志确认后按 issue_id 汇总回写
         "actualHours": float(issue.actual_hours or 0),
@@ -390,6 +395,7 @@ async def create_issue(
         owner_id=body.ownerId,
         found_date=body.foundDate,
         remark=body.remark,
+        rejectable=body.rejectable,
     )
     mail_count = await _notify_owner(session, issue, context.user_id) if body.notifyOwner else 0
     await session.commit()
@@ -576,6 +582,7 @@ async def update_issue(
         remark=data["remark"],
         project_id=data["projectId"],
         product_id=data["productId"],
+        rejectable=data["rejectable"],
     )
     await session.commit()
     return ok({"id": issue.id})

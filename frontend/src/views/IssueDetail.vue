@@ -54,7 +54,8 @@ const FIELD_LABEL: Record<string, string> = {
   foundDate: '发现时间',
   remark: '备注',
   status: '状态',
-  resolution: '关闭结论'
+  resolution: '关闭结论',
+  rejectable: '可驳回'
 }
 const VALUE_LABEL: Record<string, Record<string, string>> = {
   severity: { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' },
@@ -159,7 +160,7 @@ const rejectVisible = ref(false)
 /** 驳回只给提报人 / 问题管理员：负责人不能自己交付、自己验收。 */
 const canReject = computed(() => {
   const row = detail.value
-  if (!row) return false
+  if (!row || !row.rejectable) return false
   if (canManage.value) return true
   return String(row.reporterId || '') === me.value && String(row.ownerId || '') !== me.value
 })
@@ -524,6 +525,10 @@ onBeforeUnmount(revokeImageUrls)
             <div>
               <dt>提报人</dt>
               <dd>{{ detail?.reporterName || '—' }}</dd>
+            </div>
+            <div>
+              <dt>可驳回</dt>
+              <dd>{{ detail?.rejectable ? '是' : '否' }}</dd>
             </div>
             <div>
               <dt>发现时间</dt>

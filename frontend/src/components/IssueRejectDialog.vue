@@ -3,7 +3,7 @@
  * 问题驳回弹窗（Bug 与生产问题共用）。
  *
  * 驳回不是作废：问题退回「待处理」，负责人自测通过后重新提交。
- * Bug 只有「测试驳回」一种来源，用勾选项确认；生产问题区分券商 / 运维，用下拉框选择。
+ * Bug 只有「测试驳回」一种来源；生产问题区分券商 / 运维，单选一个来源。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -27,27 +27,24 @@ const visible = computed({
   set: (value: boolean) => emit('update:modelValue', value)
 })
 
-const isProd = computed(() => String(props.issueType || '').toUpperCase() === 'PROD')
 const sources = computed(
   () => ISSUE_REJECT_OPTIONS[String(props.issueType || '').toUpperCase()] || []
 )
 
-const testReject = ref(true)
 const source = ref('')
 const reason = ref('')
 const submitting = ref(false)
 
 watch(visible, (value) => {
   if (!value) return
-  testReject.value = true
   source.value = sources.value[0] || ''
   reason.value = ''
 })
 
 const submit = async () => {
-  const value = isProd.value ? source.value : testReject.value ? 'TEST' : ''
+  const value = source.value
   if (!value) {
-    ElMessage.warning(isProd.value ? '请选择驳回类型' : '请勾选「测试驳回」')
+    ElMessage.warning('请选择驳回类型')
     return
   }
   const text = reason.value.trim()
@@ -76,15 +73,11 @@ const submit = async () => {
     </p>
     <el-form label-width="84px" @submit.prevent>
       <el-form-item label="驳回类型" required>
-        <el-checkbox v-if="!isProd" v-model="testReject">测试驳回</el-checkbox>
-        <el-select v-else v-model="source" placeholder="请选择驳回类型" style="width: 100%">
-          <el-option
-            v-for="value in sources"
-            :key="value"
-            :label="ISSUE_REJECT_SOURCE[value]?.label || value"
-            :value="value"
-          />
-        </el-select>
+        <el-radio-group v-model="source">
+          <el-radio v-for="value in sources" :key="value" :value="value">
+            {{ ISSUE_REJECT_SOURCE[value]?.label || value }}
+          </el-radio>
+        </el-radio-group>
       </el-form-item>
       <el-form-item label="驳回原因" required>
         <el-input

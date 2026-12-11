@@ -127,8 +127,9 @@ const canEditRow = (row: any) =>
 
 /** 驳回只给提报人 / 问题管理员：负责人不能自己交付、自己验收。 */
 const canRejectRow = (row: any) =>
-  canManage.value ||
-  (String(row.reporterId || '') === me.value && String(row.ownerId || '') !== me.value)
+  Boolean(row.rejectable) &&
+  (canManage.value ||
+    (String(row.reporterId || '') === me.value && String(row.ownerId || '') !== me.value))
 
 const loadOptions = async () => {
   try {
@@ -296,7 +297,7 @@ const remove = async (row: any) => {
   }
 }
 
-/* 驳回：弹窗内勾选驳回类型（Bug 测试 / 生产问题券商或运维）并填写原因 */
+/* 驳回：弹窗内选择驳回类型（Bug 测试 / 生产问题券商或运维）并填写原因 */
 const rejectVisible = ref(false)
 const rejectRow = ref<IssueItem | null>(null)
 
