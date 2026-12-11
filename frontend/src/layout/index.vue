@@ -1566,7 +1566,7 @@ const markAllNotices = async () => {
   display: flex;
   align-items: center;
   padding: 0 12px;
-  background: var(--pms-bg-soft);
+  background: var(--pms-surface);
   border-bottom: 1px solid var(--pms-line);
 }
 

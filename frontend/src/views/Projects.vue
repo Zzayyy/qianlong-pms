@@ -272,6 +272,8 @@ const createForm = ref<any>({
   approvalMode: 'NONE' as 'NONE' | 'RETRO' | 'PRE',
   stages: [] as any[]
 })
+/** 用户手动改过所属部门后，不再跟随项目经理部门自动联动。 */
+const createDeptTouched = ref(false)
 
 /** 新建表单页签：基本信息 / 成员安排 / 时间安排（创建方式固定在最底部）。 */
 const createTab = ref<'basic' | 'member' | 'time'>('basic')
@@ -540,6 +542,18 @@ const ensureMemberId = (id: any) => {
   createForm.value.memberIds = [...ids, key]
 }
 
+/** 人员所属部门：优先人员选项，未加载时退回当前登录人资料。 */
+const deptIdOfUser = (userId: string) => {
+  const hit = users.value.find((item) => String(item.id) === String(userId))
+  const deptId = String(hit?.deptId ?? '')
+  if (deptId && deptId !== '0') return deptId
+  if (String(userId) === String(store.profile?.id || '')) {
+    const own = String(store.profile?.deptId ?? '')
+    return own === '0' ? '' : own
+  }
+  return ''
+}
+
 /** 项目经理改选时：补进项目组；仍指向原项目经理的阶段跟着调整，已单独指定的保持不变。 */
 watch(
   () => createForm.value.pmId,
@@ -549,6 +563,15 @@ watch(
     ensureMemberId(after)
     for (const stage of createForm.value.stages || []) {
       if (!stage.ownerId || String(stage.ownerId) === before) stage.ownerId = after
+    }
+    // 所属部门默认跟随项目经理；用户手动改过部门后不再联动
+    if (!createDeptTouched.value) {
+      const pmDept = deptIdOfUser(after)
+      const fallback =
+        createOptions.value.defaultDeptId ||
+        depts.value.find((dept) => dept.deptCode === 'ROOT')?.id ||
+        ''
+      if (pmDept || fallback) createForm.value.deptId = pmDept || fallback
     }
   }
 )
@@ -1592,9 +1615,12 @@ const loadBase = async () => {
 const openCreate = () => {
   const me = store.profile?.id ? String(store.profile.id) : ''
   const rootDept = depts.value.find((dept) => dept.deptCode === 'ROOT')
+  // 项目归口默认取项目经理部门；项目经理没设部门时才退回系统默认/总公司
+  const defaultDept = deptIdOfUser(me) || createOptions.value.defaultDeptId || rootDept?.id || 0
+  createDeptTouched.value = false
   createForm.value = {
     projectName: '',
-    deptId: createOptions.value.defaultDeptId || rootDept?.id || 0,
+    deptId: defaultDept,
     pmId: store.profile?.id || 0,
     customerId: '',
     summary: '',
@@ -2961,14 +2987,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             {{ item.label }}
           </button>
         </div>
-        <el-input
-          v-model="keyword"
-          class="f-keyword"
-          placeholder="搜索项目名称 / 编号"
-          clearable
-          @keyup.enter="search"
-          @clear="search"
-        />
         <el-select v-model="deptFilter" class="f-dept" placeholder="全部部门" clearable filterable>
           <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
         </el-select>
@@ -2996,6 +3014,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :value="item.value"
           />
         </el-select>
+        <el-input
+          v-model="keyword"
+          class="f-keyword"
+          placeholder="搜索项目名称 / 编号"
+          clearable
+          @keyup.enter="search"
+          @clear="search"
+        />
         <div class="filter-actions">
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
@@ -3172,13 +3198,19 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-input-number v-model="createForm.contractAmount" :min="0" :step="1000" />
             </div>
             <div class="field">
-              <label>所属部门</label>
-              <el-select v-model="createForm.deptId" filterable clearable placeholder="默认总公司">
+              <label class="field-label-row">
+                所属部门
+                <span class="field-hint">默认项目经理部门，可调整</span>
+              </label>
+              <el-select
+                v-model="createForm.deptId"
+                filterable
+                clearable
+                placeholder="默认项目经理部门"
+                @change="createDeptTouched = true"
+              >
                 <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
               </el-select>
-              <span class="field-hint">
-                按交付责任部门选择，部门看板与周报汇总都按这个部门统计；留空即为总公司
-              </span>
             </div>
             <div class="field">
               <label>关联原始需求<span class="optional">可多选</span></label>
@@ -3371,8 +3403,18 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
           <el-tab-pane label="时间安排" name="time">
           <div class="form-grid">
+            <div class="field">
+              <label>预计工时（小时）</label>
+              <el-input-number
+                v-model="createForm.planHours"
+                :min="0"
+                :step="0.5"
+                controls-position="right"
+                style="width: 160px"
+              />
+            </div>
             <div class="field span-2">
-              <label>计划周期<span class="optional">开始与结束一次选完</span></label>
+              <label>计划周期</label>
               <el-date-picker
                 v-model="createPlanRange"
                 type="daterange"
@@ -3381,22 +3423,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 end-placeholder="计划结束"
                 range-separator="~"
                 unlink-panels
-              />
-            </div>
-            <div class="field">
-              <label>预计工时（小时）</label>
-              <el-input-number
-                v-model="createForm.planHours"
-                :min="0"
-                :step="0.5"
-                controls-position="right"
+                style="width: 100%; max-width: 520px"
               />
             </div>
           </div>
           <div class="stage-section">
             <div class="stage-section-head">
               <h4>阶段排期</h4>
-              <span class="section-note">时间可留空；阶段负责人到「成员安排」里选</span>
+              <span class="section-note">可留空，负责人到「成员安排」选</span>
             </div>
             <div v-for="(stage, index) in createForm.stages" :key="stage.stageName" class="stage-draft-row">
               <span class="stage-draft-index">{{ index + 1 }}</span>
@@ -5932,6 +5966,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-label);
 }
 
+/* 标签右侧的轻量说明（如所属部门的默认取数规则） */
+.field-label-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.field-label-row .field-hint {
+  font-weight: 400;
+}
+
 .field em {
   margin-left: 2px;
   font-style: normal;
@@ -5946,6 +5991,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .field :deep(.el-select),
 .field :deep(.el-input-number) {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .optional,

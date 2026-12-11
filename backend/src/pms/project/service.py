@@ -506,7 +506,7 @@ async def create_project(
     阶段负责人同样自动入组，便于其后续上报进度。
     `auto_approve=True` 时跳过审批直接置为 APPROVED 并冻结立项基线；
     `start_now=True` 时在立项通过后继续流转到 IN_PROGRESS（审批模式下忽略）。
-    部门传 0 时回落到「总公司」。
+    部门传 0 时优先取项目经理所属部门，再回落到「总公司」。
     `requirement_ids` 为立项时关联的原始需求（可选、可多条）；需求带客户时，
     项目客户以需求为准自动带入，所选需求跨客户时直接报错。
     `plan_hours` 为立项时填的项目级预计工时（小时），可后补。
@@ -523,7 +523,9 @@ async def create_project(
         summary=summary or "",
         project_type=project_type,
         secret_level=secret_level,
-        dept_id=dept_id or await default_dept_id(session),
+        dept_id=dept_id
+        or await _user_dept_id(session, pm_id)
+        or await default_dept_id(session),
         pm_id=pm_id,
         sponsor_id=sponsor_id or context.user_id,
         customer_id=customer_id,
