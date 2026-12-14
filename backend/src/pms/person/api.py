@@ -64,10 +64,12 @@ async def profile(
     dateFrom: Annotated[str, Query()] = "",
     dateTo: Annotated[str, Query()] = "",
     trendMonths: Annotated[int, Query(ge=6, le=12)] = 6,
+    includeHistory: Annotated[bool, Query()] = False,
 ) -> object:
     """某人区间内的项目、任务、Bug、生产问题、工时与日志情况。
 
     默认最近 30 天；`trendMonths` 控制趋势图月数（6 或 12）。
+    `includeHistory` 为 true 时项目块带上已移出的参与履历（工时仍只算区间内）。
     仅本人、管理范围内人员与直属上级可查看。
     """
     return ok(
@@ -78,5 +80,6 @@ async def profile(
             date_from=dateFrom,
             date_to=dateTo,
             trend_months=trendMonths,
+            include_history=includeHistory,
         )
     )

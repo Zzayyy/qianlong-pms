@@ -194,25 +194,55 @@ async def _project_block(
     end: date,
     hours_by_project: dict[int, float],
     total_hours: float,
+    include_history: bool = False,
 ) -> list[dict[str, object]]:
-    """参与项目：成员关系与统计区间有交集，附本区间投入工时与占比。"""
+    """参与项目：默认只取区间内仍在组的成员关系；开启 include_history 后连已移出的履历一起带上。"""
     stmt = (
         select(PrjMember, PrjProject)
         .join(PrjProject, PrjProject.id == PrjMember.project_id)
         .where(
-            PrjMember.deleted == 0,
             PrjProject.deleted == 0,
             PrjMember.user_id == user_id,
+        )
+    )
+    if include_history:
+        # 移出成员是软删（deleted=1），一并带上才能看到完整参与履历
+        stmt = stmt.where(PrjMember.deleted.in_((0, 1)))
+    else:
+        stmt = stmt.where(
+            PrjMember.deleted == 0,
             PrjMember.status == "ACTIVE",
             (PrjMember.join_date.is_(None)) | (PrjMember.join_date <= end),
             (PrjMember.leave_date.is_(None)) | (PrjMember.leave_date >= start),
         )
-    )
     rows = (await session.execute(stmt)).all()
-    items: list[dict[str, object]] = []
+
+    # 同一项目可能「移出后再加入」：优先取在组的那条，否则取最近一次（id 最大）
+    chosen: dict[int, tuple[PrjMember, PrjProject]] = {}
     for member, project in rows:
+        project_id = int(project.id)
+        prev = chosen.get(project_id)
+        if prev is None:
+            chosen[project_id] = (member, project)
+            continue
+        prev_member = prev[0]
+        prev_active = int(prev_member.deleted or 0) == 0
+        cur_active = int(member.deleted or 0) == 0
+        if (cur_active and not prev_active) or (
+            cur_active == prev_active and int(member.id) > int(prev_member.id)
+        ):
+            chosen[project_id] = (member, project)
+
+    items: list[dict[str, object]] = []
+    for member, project in chosen.values():
         roles = project_service.split_member_roles(member.role_in_project)
         hours = round(hours_by_project.get(int(project.id), 0.0), 2)
+        leave_date = _as_date(member.leave_date)
+        is_history = (
+            int(member.deleted or 0) != 0
+            or str(member.status or "") != "ACTIVE"
+            or (leave_date is not None and leave_date < start)
+        )
         items.append(
             {
                 "projectId": int(project.id),
@@ -227,12 +257,14 @@ async def _project_block(
                 "health": project.health,
                 "progress": round(float(project.progress or 0), 2),
                 "isPm": project.pm_id == user_id or "PM" in roles,
+                "isHistory": is_history,
                 "hours": hours,
                 "ratio": round(hours / total_hours * 100, 2) if total_hours else 0.0,
             }
         )
     items.sort(
         key=lambda item: (
+            1 if item["isHistory"] else 0,
             0 if item["status"] in (ProjectStatus.IN_PROGRESS, ProjectStatus.APPROVED) else 1,
             -float(cast(float, item["hours"])),
             str(item["projectName"]),
@@ -811,6 +843,7 @@ async def profile(
     date_from: str = "",
     date_to: str = "",
     trend_months: int = 6,
+    include_history: bool = False,
 ) -> dict[str, object]:
     """人员工作画像主入口。"""
     user = await session.get(SysUser, user_id)
@@ -834,7 +867,13 @@ async def profile(
             hours_by_issue[issue_id] = hours_by_issue.get(issue_id, 0.0) + hours
 
     projects = await _project_block(
-        session, user_id, start, end, hours_by_project, total_hours
+        session,
+        user_id,
+        start,
+        end,
+        hours_by_project,
+        total_hours,
+        include_history=include_history,
     )
 
     issues = list(

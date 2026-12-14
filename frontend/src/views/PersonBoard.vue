@@ -268,6 +268,7 @@ onMounted(async () => {
           <el-option :value="30" label="近 30 天" />
           <el-option :value="90" label="近 90 天" />
           <el-option :value="180" label="近 180 天" />
+          <el-option :value="365" label="近一年" />
         </el-select>
         <el-input
           v-model="keyword"

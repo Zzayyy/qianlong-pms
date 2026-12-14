@@ -38,7 +38,7 @@ const asDateText = (value: unknown) => {
 const initialFrom = asDateText(route.query.dateFrom) || fallback.from
 const initialTo = asDateText(route.query.dateTo) || fallback.to
 const initialSpan = spanDays(initialFrom, initialTo)
-const days = ref([30, 90, 180].includes(initialSpan) ? initialSpan : 30)
+const days = ref([30, 90, 180, 365].includes(initialSpan) ? initialSpan : 30)
 
 const dateFrom = ref(initialFrom)
 const dateTo = ref(initialTo)
@@ -88,6 +88,7 @@ const goBack = () => {
           <el-option :value="30" label="近 30 天" />
           <el-option :value="90" label="近 90 天" />
           <el-option :value="180" label="近 180 天" />
+          <el-option :value="365" label="近一年" />
         </el-select>
         <el-button circle :icon="RefreshCw" title="刷新" @click="refresh" />
       </div>

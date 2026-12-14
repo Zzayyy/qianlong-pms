@@ -30,6 +30,8 @@ interface PersonProject {
   health: string
   progress: number
   isPm: boolean
+  /** 已移出项目（履历行）：仅在「含已退出」开启时返回 */
+  isHistory?: boolean
   hours: number
   ratio: number
 }
@@ -129,6 +131,8 @@ const loading = ref(false)
 const data = ref<PersonProfile | null>(null)
 const trendScope = ref<'ALL' | 'BUG' | 'PROD'>('ALL')
 const trendMonths = ref(6)
+/** 项目块是否带上已移出的参与履历（工时仍只算所选区间） */
+const includeHistory = ref(false)
 let requestSeq = 0
 
 const ISSUE_STATUS_META: Record<
@@ -176,7 +180,8 @@ const load = async () => {
     const result = (await personProfile(props.userId, {
       dateFrom: props.dateFrom,
       dateTo: props.dateTo,
-      trendMonths: trendMonths.value
+      trendMonths: trendMonths.value,
+      includeHistory: includeHistory.value ? 1 : undefined
     })) as unknown as PersonProfile
     if (current === requestSeq) {
       data.value = result
@@ -203,6 +208,10 @@ watch(
     if (props.userId) load()
   }
 )
+
+watch(includeHistory, () => {
+  if (props.userId) load()
+})
 
 const onTrendMonthsChange = () => {
   if (props.userId) load()
@@ -256,6 +265,17 @@ const issueSections = computed(() => {
     { key: 'bug', label: 'Bug', block: current.bugs },
     { key: 'prod', label: '生产问题', block: current.prodIssues }
   ]
+})
+
+/** 项目块里已移出的履历数量（仅「含已退出」开启时有值） */
+const historyProjectCount = computed(
+  () => (data.value?.projects ?? []).filter((item) => item.isHistory).length
+)
+
+const projectCountText = computed(() => {
+  const total = data.value?.projects.length ?? 0
+  const history = historyProjectCount.value
+  return history ? `${total} 个（含已退出 ${history}）` : `${total} 个`
 })
 
 const issueView = ref<Record<string, 'owned' | 'resolved'>>({
@@ -686,13 +706,19 @@ const projectOption = computed(() => {
           <section class="profile-block block-project">
             <header class="block-head">
               <h4>项目投入</h4>
-              <span class="block-count">{{ data.projects.length }} 个</span>
+              <div class="block-tools">
+                <span class="block-count">{{ projectCountText }}</span>
+                <el-checkbox v-model="includeHistory" size="small" class="block-check">
+                  含已退出
+                </el-checkbox>
+              </div>
             </header>
             <div v-if="data.projects.length" class="block-list">
               <div
                 v-for="project in data.projects"
                 :key="project.projectId"
                 class="list-row"
+                :class="{ 'is-history': project.isHistory }"
               >
                 <div class="row-top">
                   <span class="row-title" :title="project.projectName">
@@ -702,6 +728,9 @@ const projectOption = computed(() => {
                 </div>
                 <div class="row-bottom">
                   <span class="row-tags">
+                    <el-tag v-if="project.isHistory" type="info" size="small" effect="plain">
+                      已退出
+                    </el-tag>
                     <el-tag :type="dictOf(PROJECT_STATUS, project.status).type" size="small">
                       {{ dictOf(PROJECT_STATUS, project.status).label }}
                     </el-tag>
@@ -713,11 +742,14 @@ const projectOption = computed(() => {
                     {{ project.roleText || '成员' }}
                     <template v-if="project.isPm"> · PM</template>
                   </span>
-                  <span class="row-side">{{ num(project.ratio, 0) }}%</span>
+                  <span v-if="project.isHistory" class="row-side">
+                    {{ project.leaveDate ? `${shortDate(project.leaveDate)} 退出` : '已退出' }}
+                  </span>
+                  <span v-else class="row-side">{{ num(project.ratio, 0) }}%</span>
                 </div>
               </div>
             </div>
-            <el-empty v-else description="区间内没有参与项目" :image-size="46" />
+            <el-empty v-else :description="includeHistory ? '暂无参与过的项目' : '区间内没有参与项目'" :image-size="46" />
           </section>
 
           <section
@@ -1046,6 +1078,25 @@ const projectOption = computed(() => {
   height: auto;
   padding: 0;
   font-size: 11.5px;
+}
+
+.block-check {
+  height: auto;
+}
+
+.block-check :deep(.el-checkbox__label) {
+  padding-left: 4px;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.block-check :deep(.el-checkbox__inner) {
+  transform: scale(0.9);
+}
+
+/* 已退出的履历行整体弱化，避免和当前在组项目抢注意力 */
+.list-row.is-history {
+  opacity: 0.88;
 }
 
 .block-switch {
