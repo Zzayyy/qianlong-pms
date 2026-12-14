@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ClipboardList,
   CloudRain,
+  Dices,
   EyeOff,
   FileText,
   FolderKanban,
@@ -81,28 +82,74 @@ const store = useUserStore()
 /* ---------------- 顶栏氛围特效 ---------------- */
 const FX_THEMES = ['stars', 'snow', 'rain', 'aurora', 'ambient', 'off'] as const
 type FxTheme = (typeof FX_THEMES)[number]
+/** 每日随机：按日期固定当天主题，同一天刷新不变，换天才重新抽 */
+const FX_DAILY = 'daily'
+type FxMode = FxTheme | typeof FX_DAILY
+const FX_DAILY_POOL: FxTheme[] = ['stars', 'snow', 'rain', 'aurora', 'ambient']
 const FX_THEME_KEY = 'pms:header-fx'
+const FX_DAILY_KEY = 'pms:header-fx-daily'
 
 const isFxTheme = (value: string): value is FxTheme =>
   (FX_THEMES as readonly string[]).includes(value)
+const isFxMode = (value: string): value is FxMode =>
+  value === FX_DAILY || isFxTheme(value)
+const isPoolTheme = (value: string): value is FxTheme =>
+  (FX_DAILY_POOL as readonly string[]).includes(value)
 
 /** 本地记住上次选的特效主题，读不到（隐身模式等）就回到星尘 */
-const readFxTheme = (): FxTheme => {
+const readFxMode = (): FxMode => {
   try {
     const saved = window.localStorage.getItem(FX_THEME_KEY)
-    if (saved && isFxTheme(saved)) return saved
+    if (saved && isFxMode(saved)) return saved
   } catch {
     /* 存储不可用时用默认值 */
   }
   return 'stars'
 }
 
-const fxTheme = ref<FxTheme>(readFxTheme())
+const pad2 = (value: number) => String(value).padStart(2, '0')
+const todayText = () => {
+  const now = new Date()
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
+}
+
+/**
+ * 每日随机：同一天内保持同一个主题（刷新也不变），换天才重新抽一次。
+ * 抽的时候避开上一次的主题，避免连续两天看起来“没换”。
+ */
+const resolveDailyTheme = (): FxTheme => {
+  const today = todayText()
+  try {
+    const raw = window.localStorage.getItem(FX_DAILY_KEY)
+    if (raw) {
+      const saved = JSON.parse(raw) as { day?: string; theme?: string }
+      if (saved.day === today && saved.theme && isPoolTheme(saved.theme)) return saved.theme
+      const pool = FX_DAILY_POOL.filter((item) => item !== saved.theme)
+      const picked = pool[Math.floor(Math.random() * pool.length)]
+      window.localStorage.setItem(FX_DAILY_KEY, JSON.stringify({ day: today, theme: picked }))
+      return picked
+    }
+  } catch {
+    /* 存储不可用就退回临时随机 */
+  }
+  const picked = FX_DAILY_POOL[Math.floor(Math.random() * FX_DAILY_POOL.length)]
+  try {
+    window.localStorage.setItem(FX_DAILY_KEY, JSON.stringify({ day: today, theme: picked }))
+  } catch {
+    /* 忽略 */
+  }
+  return picked
+}
+
+const initialMode = readFxMode()
+const fxMode = ref<FxMode>(initialMode)
+const fxTheme = ref<FxTheme>(initialMode === FX_DAILY ? resolveDailyTheme() : initialMode)
 
 const setFxTheme = (command: string | number | object) => {
   const next = String(command)
-  if (!isFxTheme(next)) return
-  fxTheme.value = next
+  if (!isFxMode(next)) return
+  fxMode.value = next
+  fxTheme.value = next === FX_DAILY ? resolveDailyTheme() : next
   try {
     window.localStorage.setItem(FX_THEME_KEY, next)
   } catch {
@@ -742,27 +789,31 @@ const markAllNotices = async () => {
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="stars" :class="{ 'is-active': fxTheme === 'stars' }">
+                <el-dropdown-item command="stars" :class="{ 'is-active': fxMode === 'stars' }">
                   <Sparkles :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>星尘</span>
                 </el-dropdown-item>
-                <el-dropdown-item command="snow" :class="{ 'is-active': fxTheme === 'snow' }">
+                <el-dropdown-item command="snow" :class="{ 'is-active': fxMode === 'snow' }">
                   <Snowflake :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>雪花</span>
                 </el-dropdown-item>
-                <el-dropdown-item command="rain" :class="{ 'is-active': fxTheme === 'rain' }">
+                <el-dropdown-item command="rain" :class="{ 'is-active': fxMode === 'rain' }">
                   <CloudRain :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>细雨</span>
                 </el-dropdown-item>
-                <el-dropdown-item command="aurora" :class="{ 'is-active': fxTheme === 'aurora' }">
+                <el-dropdown-item command="aurora" :class="{ 'is-active': fxMode === 'aurora' }">
                   <Waves :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>极光</span>
                 </el-dropdown-item>
-                <el-dropdown-item command="ambient" :class="{ 'is-active': fxTheme === 'ambient' }">
+                <el-dropdown-item command="ambient" :class="{ 'is-active': fxMode === 'ambient' }">
                   <Shapes :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>氛围</span>
                 </el-dropdown-item>
-                <el-dropdown-item divided command="off" :class="{ 'is-active': fxTheme === 'off' }">
+                <el-dropdown-item command="daily" :class="{ 'is-active': fxMode === 'daily' }">
+                  <Dices :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>每日随机</span>
+                </el-dropdown-item>
+                <el-dropdown-item divided command="off" :class="{ 'is-active': fxMode === 'off' }">
                   <EyeOff :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>关闭特效</span>
                 </el-dropdown-item>

@@ -19,7 +19,7 @@ const props = withDefaults(
   {
     theme: 'stars',
     snowCount: 20,
-    rainCount: 22
+    rainCount: 30
   }
 )
 
@@ -127,19 +127,19 @@ const createFlakes = (count: number): Flake[] => {
   })
 }
 
-/* 细雨：同样按槽位铺开，越斜的雨丝横向位移越大，保证方向和倾角一致 */
+/* 细雨：统一风向和流速区间，避免每条雨丝各飘各的、看起来乱 */
 const createDrops = (count: number): Drop[] => {
   const slot = 72 / count
   return Array.from({ length: count }, (_, index) => {
-    const tilt = round(rand(6, 16))
-    const duration = round(rand(1.4, 2.6))
+    const tilt = round(rand(9, 13))
+    const duration = round(rand(1.5, 2.1))
     return {
       id: index,
       top: round(rand(-4, 100)),
       left: round(slot * (index + rand(0.1, 0.9))),
-      length: round(rand(8, 16)),
-      width: round(rand(2, 3)),
-      opacity: round(rand(0.5, 0.8)),
+      length: round(rand(10, 15)),
+      width: round(rand(2.2, 3)),
+      opacity: round(rand(0.55, 0.78)),
       duration,
       delay: round(-rand(0, duration)),
       tilt,
@@ -698,8 +698,8 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
   /* 用椭圆径向渐变代替实心条：四边都收淡，落下时是柔和雨丝而不是硬线条 */
   background: radial-gradient(
     50% 50% at 50% 50%,
-    rgba(var(--brand-rgb), 0.85) 0%,
-    rgba(var(--brand-rgb), 0.45) 42%,
+    rgba(var(--brand-rgb), 0.95) 0%,
+    rgba(var(--brand-rgb), 0.55) 42%,
     rgba(var(--brand-rgb), 0) 100%
   );
   animation-name: atm-drop-fall;
