@@ -28,6 +28,7 @@ import {
   PanelLeftOpen,
   ScrollText,
   Settings2,
+  Shapes,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -35,6 +36,7 @@ import {
   Sparkles,
   UserRound,
   Users,
+  Waves,
   X
 } from 'lucide-vue-next'
 import TopbarAtmosphere from '@/components/TopbarAtmosphere.vue'
@@ -77,14 +79,18 @@ const router = useRouter()
 const store = useUserStore()
 
 /* ---------------- 顶栏氛围特效 ---------------- */
-type FxTheme = 'stars' | 'snow' | 'rain' | 'off'
+const FX_THEMES = ['stars', 'snow', 'rain', 'aurora', 'ambient', 'off'] as const
+type FxTheme = (typeof FX_THEMES)[number]
 const FX_THEME_KEY = 'pms:header-fx'
+
+const isFxTheme = (value: string): value is FxTheme =>
+  (FX_THEMES as readonly string[]).includes(value)
 
 /** 本地记住上次选的特效主题，读不到（隐身模式等）就回到星尘 */
 const readFxTheme = (): FxTheme => {
   try {
     const saved = window.localStorage.getItem(FX_THEME_KEY)
-    if (saved === 'stars' || saved === 'snow' || saved === 'rain' || saved === 'off') return saved
+    if (saved && isFxTheme(saved)) return saved
   } catch {
     /* 存储不可用时用默认值 */
   }
@@ -95,7 +101,7 @@ const fxTheme = ref<FxTheme>(readFxTheme())
 
 const setFxTheme = (command: string | number | object) => {
   const next = String(command)
-  if (next !== 'stars' && next !== 'snow' && next !== 'rain' && next !== 'off') return
+  if (!isFxTheme(next)) return
   fxTheme.value = next
   try {
     window.localStorage.setItem(FX_THEME_KEY, next)
@@ -748,6 +754,14 @@ const markAllNotices = async () => {
                   <CloudRain :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>细雨</span>
                 </el-dropdown-item>
+                <el-dropdown-item command="aurora" :class="{ 'is-active': fxTheme === 'aurora' }">
+                  <Waves :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>极光</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="ambient" :class="{ 'is-active': fxTheme === 'ambient' }">
+                  <Shapes :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>氛围</span>
+                </el-dropdown-item>
                 <el-dropdown-item divided command="off" :class="{ 'is-active': fxTheme === 'off' }">
                   <EyeOff :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>关闭特效</span>
@@ -1314,6 +1328,7 @@ const markAllNotices = async () => {
   animation: header-breathe 26s ease-in-out infinite alternate;
 }
 
+/* 左上蓝晕极慢漂移，幅度只有 3% 左右，属于背景自身的呼吸，与主题特效无关 */
 @keyframes header-breathe {
   from {
     background-position:
