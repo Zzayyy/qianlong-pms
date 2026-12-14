@@ -332,7 +332,7 @@ onBeforeUnmount(revokeImageUrls)
 
 <template>
   <div v-loading="loading" class="pms-page">
-    <!-- 顶部条：返回 + 编号 + 标题 + 状态 -->
+    <!-- 顶部条：左边只放编号/标题/状态，右边只放操作按钮，避免状态和按钮混在一起 -->
     <div class="pms-card top-bar">
       <div class="top-main">
         <el-button link type="primary" class="back-btn" :icon="ArrowLeft" @click="backToList">
@@ -341,19 +341,21 @@ onBeforeUnmount(revokeImageUrls)
         <span class="top-divider"></span>
         <span class="issue-no">{{ detail?.issueNo || '—' }}</span>
         <h2 class="issue-title">{{ detail?.title || '' }}</h2>
+        <span class="top-tags">
+          <el-tag :type="statusMeta(detail?.status || '').type">
+            {{ statusMeta(detail?.status || '').label }}
+          </el-tag>
+          <el-tag v-if="resolutionMeta" :type="resolutionMeta.type">
+            {{ resolutionMeta.label }}
+          </el-tag>
+          <el-tag v-if="rejectMeta" :type="rejectMeta.type">
+            {{ rejectMeta.label }}
+          </el-tag>
+        </span>
       </div>
       <div class="top-actions">
-        <el-tag :type="statusMeta(detail?.status || '').type">
-          {{ statusMeta(detail?.status || '').label }}
-        </el-tag>
-        <el-tag v-if="resolutionMeta" :type="resolutionMeta.type">
-          {{ resolutionMeta.label }}
-        </el-tag>
-        <el-tag v-if="rejectMeta" :type="rejectMeta.type">
-          {{ rejectMeta.label }}
-        </el-tag>
         <template v-if="canEdit">
-          <el-button size="small" @click="goEdit">编辑</el-button>
+          <el-button plain size="small" @click="goEdit">编辑</el-button>
           <el-dropdown
             v-if="detail?.status === 'OPEN'"
             trigger="click"
@@ -617,19 +619,29 @@ onBeforeUnmount(revokeImageUrls)
   gap: 10px 12px;
 }
 
-/* 状态 + 操作收在顶部条，右侧栏只放信息 */
+/* 状态属于信息，收在左侧信息区；右侧只剩操作按钮 */
 .top-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex: none;
   gap: 8px;
 }
 
 .top-main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   min-width: 0;
+}
+
+.top-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .back-btn {
@@ -651,6 +663,7 @@ onBeforeUnmount(revokeImageUrls)
 
 .issue-title {
   overflow: hidden;
+  min-width: 0;
   margin: 0;
   font-size: 15.5px;
   font-weight: 600;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 周报汇总：项目周报（项目维度）与个人周总结（人员维度）两个视图。
+ * 周报统计：项目周报（项目维度）与个人周总结（人员维度）两个视图。
  *
  * - 页面入口权限 `weekly:summary:view`（部门领导只开通个人视图）；
  * - 项目视图需 `weekly:project:view`，按项目归属部门统计，未生成的项目也会列出；
@@ -494,7 +494,7 @@ onMounted(async () => {
         <div class="head-main">
           <span class="head-icon"><ClipboardList :size="18" :stroke-width="1.8" /></span>
           <div>
-            <h2>周报汇总</h2>
+            <h2>周报统计</h2>
             <p v-if="isPersonal">
               按周查看各部门个人周总结的提交与确认情况，应报口径为在职员工
             </p>

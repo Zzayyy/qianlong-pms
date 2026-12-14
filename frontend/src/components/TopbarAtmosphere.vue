@@ -259,8 +259,10 @@ const respawnShape = (id: number) => {
   )
 }
 
-/* 流星：一次只出现一颗，从左向右下划过；每轮播完再换一组位置/角度/长度 */
-const METEOR_CYCLE = 9
+/* 流星：降频保留，切进星尘时另有一颗立即划过。
+   SHOW_METEOR 控制是否还有低频循环，METEOR_CYCLE 越大出现越少。 */
+const SHOW_METEOR = true
+const METEOR_CYCLE = 26
 
 const randomMeteor = (): Meteor => {
   const tilt = round(rand(6, 18))
@@ -274,7 +276,8 @@ const randomMeteor = (): Meteor => {
     dx: round(Math.cos(radians) * run),
     dy: round(Math.sin(radians) * run),
     duration: METEOR_CYCLE,
-    delay: round(-rand(0, METEOR_CYCLE))
+    /* 0 延迟：第一次出现约在 22s 后，避免和切入时的即兴流星撞在一起 */
+    delay: 0
   }
 }
 
@@ -423,10 +426,16 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
           <i class="atm-sparkle sp2"></i>
           <i class="atm-sparkle sp3"></i>
           <span
+            v-if="SHOW_METEOR"
             class="atm-meteor"
             :style="meteorStyle(meteor)"
             @animationiteration="rollMeteor"
           >
+            <i class="atm-meteor-tail"></i>
+            <i class="atm-meteor-head"></i>
+          </span>
+          <!-- 切进「星尘」时立即划过一颗，不等低频循环 -->
+          <span class="atm-meteor atm-meteor-intro" :style="meteorStyle(meteor)">
             <i class="atm-meteor-tail"></i>
             <i class="atm-meteor-head"></i>
           </span>
@@ -966,6 +975,52 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
   100% {
     opacity: 0;
     transform: translate3d(var(--dx, 170px), var(--dy, 40px), 0) rotate(var(--tilt, 12deg));
+  }
+}
+
+/* 切进星尘时的一次性流星：1.3s 内直接划过，不进入低频循环 */
+.atm-meteor-intro {
+  animation: atm-meteor-fly-once 1.3s ease-out 1 both;
+}
+
+.atm-meteor-intro .atm-meteor-tail {
+  animation: atm-meteor-tail-once 1.3s ease-out 1 both;
+}
+
+@keyframes atm-meteor-fly-once {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(var(--tilt, 12deg));
+  }
+
+  8% {
+    opacity: 1;
+  }
+
+  88% {
+    opacity: 0.9;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dx, 170px), var(--dy, 40px), 0) rotate(var(--tilt, 12deg));
+  }
+}
+
+@keyframes atm-meteor-tail-once {
+  0% {
+    transform: scaleX(0.45);
+    opacity: 0.5;
+  }
+
+  35% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scaleX(0.9);
+    opacity: 0.5;
   }
 }
 

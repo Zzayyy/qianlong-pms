@@ -249,7 +249,7 @@ CONFIG_GROUPS: Final[Mapping[str, str]] = {
     "health.": "健康度",
     "org.": "组织",
     "crm.": "客户中心",
-    "weekly.": "周报总结",
+    "weekly.": "周报",
     "notify.": "通知",
     "export.": "导出",
 }

@@ -179,7 +179,7 @@ PERMISSIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("worklog:manage", "日志管理", "API"),
     ("weekly:view", "周报查看", "API"),
     ("weekly:project:view", "项目周报查看", "API"),
-    ("weekly:summary:view", "周报汇总查看", "API"),
+    ("weekly:summary:view", "周报统计查看", "API"),
     ("weekly:personal:read", "个人周总结查阅", "API"),
     ("weekly:prompt:manage", "周报提示词维护", "API"),
     ("report:company:view", "公司看板查看", "API"),

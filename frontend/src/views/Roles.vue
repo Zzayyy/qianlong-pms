@@ -45,7 +45,7 @@ const moduleLabels: [string, string][] = [
   ['change', '变更记录'],
   ['issue', '问题跟踪'],
   ['worklog', '工作日志'],
-  ['weekly', '周报总结'],
+  ['weekly', '周报'],
   ['report', '统计看板'],
   ['sys', '系统设置']
 ]
