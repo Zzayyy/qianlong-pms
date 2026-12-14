@@ -34,7 +34,7 @@ from pms.worklog.rules import WorklogStatus, workdays_between
 #: 单次查询区间上限（含首尾），避免大范围扫表。
 _MAX_RANGE_DAYS = 366
 #: 列表类数据在画像里只给最近 N 条，完整列表走原列表页。
-_RECENT_LIMIT = 10
+_RECENT_LIMIT = 20
 
 
 def _as_date(value: object) -> date | None:

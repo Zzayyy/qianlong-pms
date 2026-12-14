@@ -3170,7 +3170,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <div class="form-grid">
             <div class="field span-2">
               <label>项目名称 <em>*</em></label>
-              <el-input v-model="createForm.projectName" maxlength="50" show-word-limit placeholder="如：XX 客户订单系统中台建设（50 字以内）" />
+              <el-input v-model="createForm.projectName" maxlength="50" show-word-limit placeholder="如：客户订单系统中台建设" />
             </div>
             <div class="field">
               <label>项目经理 <em>*</em></label>
@@ -3532,7 +3532,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             v-model="basicForm.projectName"
             maxlength="50"
             show-word-limit
-            placeholder="如：XX 客户订单系统中台建设（50 字以内）"
+            placeholder="如：客户订单系统中台建设"
           />
         </div>
         <div class="field span-2">

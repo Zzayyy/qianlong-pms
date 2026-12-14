@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, RefreshCw } from 'lucide-vue-next'
+import { Plus, RefreshCw, X } from 'lucide-vue-next'
 import {
   changeIssueStatus,
   deleteIssue,
@@ -104,9 +104,6 @@ const filterStatus = ref('')
 const filterSeverity = ref('')
 /** 列表视角：默认「指派给我」，个人待办优先；全部作为全局兜底放在最后。 */
 const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('MINE_OWNER')
-/** 由我解决 = 解决人是我（关闭时写入），状态筛选固定为已关闭。 */
-const statusLocked = computed(() => scope.value === 'MINE_CLOSED')
-
 /** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 直接落到「指派给我」的待处理。 */
 const rawScope = String(route.query.scope || '')
 if (['MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScope)) {
@@ -116,6 +113,24 @@ const rawStatus = String(route.query.status || '').toUpperCase()
 if (['OPEN', 'CLOSED'].includes(rawStatus)) {
   filterStatus.value = rawStatus
 }
+
+/**
+ * 工作画像「查看全部」带过来的人员筛选：不落当前登录人，直接查指定人员的
+ * 负责（ownerId）或解决（resolvedById）记录，列表顶部显示可清除的筛选条。
+ */
+const rawPersonId = String(route.query.personId || '').trim()
+const personFilter = ref<{ id: string; name: string; mode: 'owner' | 'resolved' } | null>(
+  rawPersonId
+    ? {
+        id: rawPersonId,
+        name: String(route.query.personName || ''),
+        mode: route.query.personMode === 'resolved' ? 'resolved' : 'owner'
+      }
+    : null
+)
+
+/** 由我解决 = 解决人是我（关闭时写入），状态筛选固定为已关闭；指定人员筛选时不锁状态。 */
+const statusLocked = computed(() => !personFilter.value && scope.value === 'MINE_CLOSED')
 
 const canManage = computed(() => Boolean(options.value.canManage))
 const me = computed(() => String(store.profile?.id || ''))
@@ -164,9 +179,21 @@ const load = async () => {
       rejected: rejectedOnly || undefined,
       rejectSource,
       severity: filterSeverity.value || undefined,
-      ownerId: scope.value === 'MINE_OWNER' ? me.value : undefined,
+      ownerId: personFilter.value
+        ? personFilter.value.mode === 'owner'
+          ? personFilter.value.id
+          : undefined
+        : scope.value === 'MINE_OWNER'
+          ? me.value
+          : undefined,
       reporterId: scope.value === 'MINE_REPORTER' ? me.value : undefined,
-      resolvedById: scope.value === 'MINE_CLOSED' ? me.value : undefined
+      resolvedById: personFilter.value
+        ? personFilter.value.mode === 'resolved'
+          ? personFilter.value.id
+          : undefined
+        : scope.value === 'MINE_CLOSED'
+          ? me.value
+          : undefined
     })
     rows.value = (data.list || []) as IssueItem[]
     total.value = Number(data.total || 0)
@@ -217,7 +244,19 @@ const resetFilters = () => {
   filterStatus.value = ''
   filterSeverity.value = ''
   scope.value = 'MINE_OWNER'
+  if (personFilter.value) {
+    personFilter.value = null
+    router.replace({ path: route.path, query: {} })
+  }
   onSearch()
+}
+
+/** 清除工作画像带来的「指定人员」筛选，恢复默认的指派给我视角。 */
+const clearPersonFilter = () => {
+  personFilter.value = null
+  router.replace({ path: route.path, query: {} })
+  page.value.pageNum = 1
+  load()
 }
 
 /** 个人视角空状态：一键切回全部，避免误以为模块没有数据。 */
@@ -237,6 +276,11 @@ const hasFilters = computed(
 
 const emptyText = computed(() => {
   if (hasFilters.value) return '当前筛选下没有问题'
+  if (personFilter.value) {
+    return personFilter.value.mode === 'resolved'
+      ? '该人员暂未解决过问题'
+      : '该人员暂无负责的问题'
+  }
   if (scope.value === 'MINE_OWNER') return '没有指派给你的问题'
   if (scope.value === 'MINE_REPORTER') return '暂无你提的问题'
   if (scope.value === 'MINE_CLOSED') return '暂无你解决的问题'
@@ -363,7 +407,16 @@ onUnmounted(() => {
       </div>
 
       <div class="toolbar">
-        <el-radio-group v-model="scope" class="scope-tabs" @change="onScopeChange">
+        <div v-if="personFilter" class="person-filter">
+          <span class="person-filter-label">
+            {{ personFilter.mode === 'resolved' ? '解决人' : '负责人' }}
+          </span>
+          <b class="person-filter-name">{{ personFilter.name || '指定人员' }}</b>
+          <button type="button" class="person-filter-clear" aria-label="清除人员筛选" @click="clearPersonFilter">
+            <X :size="13" :stroke-width="2" />
+          </button>
+        </div>
+        <el-radio-group v-else v-model="scope" class="scope-tabs" @change="onScopeChange">
           <el-radio-button value="MINE_OWNER">指派给我</el-radio-button>
           <el-radio-button value="MINE_REPORTER">我提的</el-radio-button>
           <el-radio-button value="MINE_CLOSED">由我解决</el-radio-button>
@@ -654,6 +707,55 @@ onUnmounted(() => {
   padding: 9px 20px;
   font-size: 14px;
   font-weight: 500;
+}
+
+/* 工作画像跳转来的「指定人员」筛选：保留品牌色标记，但和右侧下拉同高 */
+.person-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: var(--pms-radius-sm);
+  background: var(--pms-primary-weak);
+  font-size: 12.5px;
+  color: var(--pms-primary-deep);
+}
+
+.person-filter-label {
+  color: var(--pms-primary-deep);
+  opacity: 0.72;
+}
+
+.person-filter-name {
+  max-width: 160px;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--pms-primary-deep);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-filter-clear {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pms-primary-deep);
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.person-filter-clear:hover {
+  background: rgba(53, 109, 243, 0.14);
+  color: var(--pms-primary-strong);
 }
 
 /* 「全部」是全局兜底，和三个个人视角隔开，单独成一个入口 */

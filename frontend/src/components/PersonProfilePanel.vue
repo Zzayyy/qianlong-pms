@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { personProfile } from '@/api'
 import ChartBox from '@/components/ChartBox.vue'
 import { HEALTH_STATUS, PROJECT_STATUS, dictOf } from '@/utils/dict'
@@ -119,6 +120,8 @@ const props = withDefaults(
   }>(),
   { compact: false, refreshToken: 0 }
 )
+
+const router = useRouter()
 
 const emit = defineEmits<{ loaded: [name: string] }>()
 
@@ -269,6 +272,19 @@ const issueEmptyText = (section: IssueSection) =>
   issueView.value[section.key] === 'resolved'
     ? '该区间内没有由我解决的问题'
     : '该区间内没有负责的问题'
+
+/** 画像列表只回最近 20 条；「查看全部」带人员条件跳到问题列表。 */
+const openAllIssues = (section: IssueSection) => {
+  const resolved = issueView.value[section.key] === 'resolved'
+  router.push({
+    path: section.key === 'prod' ? '/prod-issues' : '/bugs',
+    query: {
+      personId: props.userId,
+      personName: data.value?.user.realName || '',
+      personMode: resolved ? 'resolved' : 'owner'
+    }
+  })
+}
 
 /** 抽屉摘要：把 Bug 与生产问题合并，按发现日期取最近 5 条。 */
 const recentIssues = computed<RecentIssue[]>(() => {
@@ -712,9 +728,20 @@ const projectOption = computed(() => {
           >
             <header class="block-head">
               <h4>{{ section.label }}</h4>
-              <span class="block-count">
-                负责 {{ section.block.owned }} · 解决 {{ section.block.resolved }}
-              </span>
+              <div class="block-tools">
+                <span class="block-count">
+                  负责 {{ section.block.owned }} · 解决 {{ section.block.resolved }}
+                </span>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  title="列表只显示最近 20 条，点此查看全部"
+                  @click="openAllIssues(section)"
+                >
+                  查看全部
+                </el-button>
+              </div>
             </header>
             <el-radio-group
               v-model="issueView[section.key]"
@@ -1007,6 +1034,18 @@ const projectOption = computed(() => {
   font-size: 11px;
   color: var(--pms-text-3);
   white-space: nowrap;
+}
+
+.block-tools {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.block-tools :deep(.el-button.is-link) {
+  height: auto;
+  padding: 0;
+  font-size: 11.5px;
 }
 
 .block-switch {
