@@ -127,7 +127,7 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
         "项目经理/项目总监/部门领导/PMO/公司领导可看全部"
     ),
     "worklog.confirm.required": "日志提交后是否需要项目经理确认；false=提交即生效",
-    "worklog.remind.enabled": "每日 09:00 未填日志提醒开关；仅提醒，不阻断其他流程",
+    "worklog.remind.enabled": "未填日志提醒开关（工作日 09:00 催上一个工作日、15:00 催当天）；仅提醒，不阻断其他流程",
     # 项目
     "project.dept.visible": "是否允许查看本部门其他成员参与的项目进展；false=仅参与项目可见",
     "project.public.visible": "公开项目是否全员可见；false=仅项目成员与授权角色可见",

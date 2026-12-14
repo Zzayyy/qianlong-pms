@@ -178,7 +178,39 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
             }
         )
 
-    # ⑤ 待我确认的日志：我任项目负责人的项目下，别人提交的待确认日志
+    # ⑤ 待确认周报：本周 / 上周自动生成的周报、周总结，等本人核对确认。
+    #    只看两周：更早的待确认属于历史积压，放周报页查，不往工作台倒。
+    if context.has_permission("weekly:view"):
+        from pms.weekly.models import WkWeekly
+        from pms.weekly.rules import WeeklyStatus, week_bounds
+
+        weekly_start, _weekly_end = week_bounds(today)
+        weekly_since = weekly_start - timedelta(days=7)
+        weekly_pending = int(
+            (
+                await session.execute(
+                    select(func.count(WkWeekly.id)).where(
+                        WkWeekly.deleted == 0,
+                        WkWeekly.user_id == me,
+                        WkWeekly.week_start >= weekly_since,
+                        WkWeekly.status == WeeklyStatus.GENERATED,
+                    )
+                )
+            ).scalar_one()
+        )
+        if weekly_pending:
+            items.append(
+                {
+                    "key": "weekly-confirm",
+                    "label": "周报待确认",
+                    "desc": "本周 / 上周的周报、周总结已生成，核对后确认",
+                    "count": weekly_pending,
+                    "path": "/weeklies",
+                    "tone": "warning",
+                }
+            )
+
+    # ⑥ 待我确认的日志：我任项目负责人的项目下，别人提交的待确认日志
     if context.has_permission("worklog:confirm"):
         pm_projects = select(PrjProject.id).where(
             PrjProject.deleted == 0, PrjProject.pm_id == me
@@ -210,7 +242,7 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
                 }
             )
 
-    # ⑥ 待我审批的变更：审批入口未启用时不提示；只算仍在审批中的请求 + 当前待审节点
+    # ⑦ 待我审批的变更：审批入口未启用时不提示；只算仍在审批中的请求 + 当前待审节点
     if context.has_permission("change:approve"):
         config = ConfigService(session)
         if await config.get_bool("change.approval.enabled"):

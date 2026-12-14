@@ -14,6 +14,7 @@ from pms.worklog.rules import (
     late_days,
     next_worklog_no,
     on_time_rate,
+    previous_workday,
     round_hours,
     submit_status,
     validate_hours,
@@ -94,3 +95,14 @@ def test_workdays_between() -> None:
     assert is_weekend(date(2026, 10, 30)) is False
     assert workdays_between(date(2026, 10, 26), date(2026, 10, 30)) == 5
     assert workdays_between(date(2026, 10, 31), date(2026, 10, 26)) == 0
+
+
+def test_previous_workday() -> None:
+    """上一个工作日：周一取上周五，周末不产生目标日期。"""
+    # 2026-10-26 是周一 → 上一个工作日是上周五 10-23
+    assert previous_workday(date(2026, 10, 26)) == date(2026, 10, 23)
+    # 周二 → 周一
+    assert previous_workday(date(2026, 10, 27)) == date(2026, 10, 26)
+    # 周六/周日 → 都回落到周五
+    assert previous_workday(date(2026, 10, 31)) == date(2026, 10, 30)
+    assert previous_workday(date(2026, 11, 1)) == date(2026, 10, 30)

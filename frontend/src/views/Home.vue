@@ -104,10 +104,11 @@ const loadWorkbench = async () => {
 }
 
 /** 只保留真正需要我确认/审批的事项：「我的任务」没有独立明细页，点进去只是项目列表，不再占位。 */
-const APPROVAL_KEYS = new Set(['log-confirm', 'change-approve'])
+const APPROVAL_KEYS = new Set(['weekly-confirm', 'log-confirm', 'change-approve'])
 const pendingTodos = computed(() => todos.value.filter((item) => APPROVAL_KEYS.has(item.key)))
 
 const TODO_ICONS: Record<string, Component> = {
+  'weekly-confirm': FileText,
   'log-confirm': Users,
   'change-approve': GitPullRequest
 }
@@ -576,6 +577,15 @@ const monthDay = (value: string) => {
   return month && date ? `${Number(month)}月${Number(date)}日` : value
 }
 
+/** 催办行标题：当天的催办说「今日未提交」，往期的才是「待补填」 */
+const reminderTitle = (item: WorkbenchReminder) =>
+  item.logDate === isoOf(new Date()) ? '今日日志未提交' : '日志待补填'
+
+/** 卡里有当天催办时，底部按钮从「去补填」换成「去填报」 */
+const hasTodayReminder = computed(() =>
+  reminders.value.some((row) => row.logDate === isoOf(new Date()))
+)
+
 const readOne = async (item: WorkbenchReminder) => {
   try {
     await readWorklogReminder(item.id)
@@ -868,13 +878,13 @@ const go = (target: string) => {
           >
             <span class="reminder-date">{{ monthDay(item.logDate) }}</span>
             <span class="reminder-copy">
-              <b>日志待补填</b>
+              <b>{{ reminderTitle(item) }}</b>
               <span>{{ item.content }}</span>
             </span>
             <button type="button" class="text-btn" @click="readOne(item)">知道了</button>
           </div>
           <button type="button" class="reminder-more" @click="go('/worklogs?reminders=1')">
-            去补填
+            {{ hasTodayReminder ? '去填报' : '去补填' }}
             <ArrowRight :size="13" :stroke-width="1.9" />
           </button>
         </section>

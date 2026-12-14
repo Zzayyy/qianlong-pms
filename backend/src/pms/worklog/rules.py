@@ -149,6 +149,18 @@ def is_weekend(day: date) -> bool:
     return day.weekday() >= 5
 
 
+def previous_workday(day: date | None = None) -> date:
+    """上一个工作日（跳过周末）：周一取上周五，其余取前一天。
+
+    T+1 催办用这个口径，而不是简单的 `today - 1`：否则周一取到周日会直接跳过，
+    周五漏填的日志永远等不到催办。
+    """
+    base = (day or date.today()) - timedelta(days=1)
+    while is_weekend(base):
+        base -= timedelta(days=1)
+    return base
+
+
 def workdays_between(start: date, end: date) -> int:
     """统计区间内工作日天数（含首尾）。"""
     if end < start:

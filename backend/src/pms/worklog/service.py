@@ -372,6 +372,18 @@ async def submit(session: AsyncSession, worklog_id: int, user_id: int = 0) -> Wl
     else:
         worklog.status = submit_status(day, late_max)
     await session.flush()
+    # 当天日志一提交，对应日期的催办（15:00 当日提醒 / T+1 补填）自动结案，
+    # 否则工作台会一直挂着「日志待补填」，人已经填完了还在催。
+    await session.execute(
+        update(WlReminder)
+        .where(
+            WlReminder.deleted == 0,
+            WlReminder.user_id == worklog.user_id,
+            WlReminder.log_date == _as_date(worklog.log_date),
+            WlReminder.status == "OPEN",
+        )
+        .values(status="READ", update_by=user_id or worklog.user_id)
+    )
     return worklog
 
 

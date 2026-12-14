@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Final
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -23,7 +23,7 @@ from pms.system.config_service import ConfigService
 from pms.weekly import service as weekly_service
 from pms.worklog import service as worklog_service
 from pms.worklog.models import WlReminder, WlWorklog
-from pms.worklog.rules import WorklogStatus, is_weekend
+from pms.worklog.rules import WorklogStatus, is_weekend, previous_workday
 
 logger = get_logger(__name__)
 
@@ -64,12 +64,24 @@ async def run_exclusive(
             await release(session, lock_name)
 
 
-async def job_remind_worklogs(day: str | None = None, *, notify: bool = False) -> int:
-    """日志催办：为「上一工作日未提交日志」的在岗用户生成催办记录（T+1 触发）。
+async def job_remind_worklogs(
+    day: str | None = None, *, notify: bool = False, same_day: bool = False
+) -> int:
+    """日志催办：为「未提交日志」的在岗用户生成催办记录。
 
+    默认是 T+1 兜底：09:00 催「上一个工作日」（周一取上周五），周末不催；
+    `same_day=True` 时催当天（工作日 15:00），提醒当天提交不算迟填。
     `notify=True` 时同时写入站内通知；调度器执行时开启，测试/脚本默认只记录催办。
     """
-    target = date.fromisoformat(day) if day else date.today() - timedelta(days=1)
+    today = date.today()
+    if day:
+        target = date.fromisoformat(day)
+    elif is_weekend(today):
+        # 周末不发催办：周五的漏填留到周一 09:00（否则周六早上催也没人看）
+        logger.info("催办跳过：%s 为非工作日", today)
+        return 0
+    else:
+        target = today if same_day else previous_workday(today)
     if is_weekend(target):
         logger.info("催办跳过：%s 为非工作日", target)
         return 0
@@ -118,7 +130,11 @@ async def job_remind_worklogs(day: str | None = None, *, notify: bool = False) -
             ).scalars().first()
             if duplicated is not None:
                 continue
-            content = f"请补填 {day_text} 的工作日志"
+            content = (
+                f"{day_text} 的日志还没提交，当天提交不算迟填"
+                if same_day
+                else f"请补填 {day_text} 的工作日志"
+            )
             reminder = await worklog_service.create_reminder(
                 session,
                 user_id=user.id,
@@ -130,7 +146,7 @@ async def job_remind_worklogs(day: str | None = None, *, notify: bool = False) -
                 await notice_service.create_notice(
                     session,
                     receiver_id=user.id,
-                    title="工作日志催办",
+                    title="今日日志未提交" if same_day else "工作日志催办",
                     content=content,
                     notice_type="REMINDER",
                     biz_type="WORKLOG_REMINDER",
@@ -295,6 +311,13 @@ async def _remind_exclusive() -> Any:
     )
 
 
+async def _remind_today_exclusive() -> Any:
+    """当日日志提醒（工作日 15:00，带分布式锁，同时推送站内通知）。"""
+    return await run_exclusive(
+        "worklog_remind_today", lambda: job_remind_worklogs(notify=True, same_day=True)
+    )
+
+
 async def _aggregate_exclusive() -> Any:
     """看板日聚合（带分布式锁）。"""
     return await run_exclusive("report_aggregate", job_aggregate_daily)
@@ -335,9 +358,16 @@ def build_scheduler() -> AsyncIOScheduler:
     scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
     scheduler.add_job(
         _remind_exclusive,
-        CronTrigger(hour=9, minute=0),
+        CronTrigger(day_of_week="mon-fri", hour=9, minute=0),
         id="worklog_remind",
-        name="日志催办（T+1 09:00）",
+        name="日志催办（工作日 09:00，催上一个工作日）",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _remind_today_exclusive,
+        CronTrigger(day_of_week="mon-fri", hour=15, minute=0),
+        id="worklog_remind_today",
+        name="当日日志提醒（工作日 15:00）",
         replace_existing=True,
     )
     scheduler.add_job(

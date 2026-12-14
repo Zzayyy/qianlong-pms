@@ -36,20 +36,23 @@ def _last_weekday() -> str:
 
 
 def test_scheduler_jobs() -> None:
-    """调度器装配七个任务（含审计按月归档、邮件派发、周报自动生成、进度刷新）。"""
+    """调度器装配全部任务（催办 / 当日提醒 / 聚合 / 进度 / 变更 / 归档 / 邮件 / 周报）。"""
     scheduler = build_scheduler()
     jobs = {job.id: job.name for job in scheduler.get_jobs()}
     assert set(jobs) == {
         "worklog_remind",
+        "worklog_remind_today",
         "report_aggregate",
         "progress_refresh",
         "change_sla",
         "audit_archive",
         "mail_dispatch",
         "weekly_generate",
+        "weekly_personal_generate",
     }
     assert "归档" in jobs["audit_archive"]
     assert "进度" in jobs["progress_refresh"]
+    assert "15:00" in jobs["worklog_remind_today"]
 
 
 async def test_remind_job_is_idempotent() -> None:
@@ -58,6 +61,15 @@ async def test_remind_job_is_idempotent() -> None:
     factory = get_session_factory()
     created: list[int] = []
     try:
+        # 先清掉该日期已有的自动催办：调度器（或上一次运行）可能已经催过，
+        # 不清的话首次执行会因为去重返回 0，断言变成环境依赖。
+        async with factory() as session:
+            await session.execute(
+                delete(WlReminder).where(
+                    WlReminder.log_date == day, WlReminder.remind_type == "AUTO"
+                )
+            )
+            await session.commit()
         first = await job_remind_worklogs(day)
         second = await job_remind_worklogs(day)
         async with factory() as session:
