@@ -26,7 +26,7 @@ class ProductIn(BaseModel):
     """产品新增 / 编辑入参（整体覆盖）。"""
 
     productName: str = Field(min_length=1, max_length=200)
-    category: str = "SOFTWARE"
+    category: str = "TRADITIONAL"
     spec: str = Field(default="", max_length=200)
     unit: str = Field(default="", max_length=16)
     # 字数下限在服务层校验，便于返回中文业务提示而不是 422

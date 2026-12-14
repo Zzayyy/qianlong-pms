@@ -19,13 +19,29 @@ const route = useRoute()
 const router = useRouter()
 const canManage = computed(() => store.has('crm:product:manage'))
 
-/** 产品类别（与后端 `_PRODUCT_CATEGORIES` 对齐）。 */
+/** 产品类别（与后端 `_PRODUCT_CATEGORIES` 对齐，按业务线划分）。 */
 const CATEGORY: Record<string, string> = {
+  TRADITIONAL: '传统',
+  ONLINE_TRADE: '网上交易',
+  DERIVATIVE: '衍生品',
+  HK_STOCK: '港股',
+  VOCATIONAL_EDU: '职教',
+  INVESTOR_EDU: '投教',
+  COOP_INNOVATION: '合作创新项目',
+  GROUP: '集团',
+  PERSONAL: '个人',
+  HAISHUN: '海顺',
+  MARKET: '市场',
+  LOGISTICS: '后勤',
+  ADMIN: '管理',
+  OTHER: '其他'
+}
+/** 旧类别只做展示兼容，不再出现在下拉里。 */
+const LEGACY_CATEGORY: Record<string, string> = {
   SOFTWARE: '软件产品',
   HARDWARE: '硬件设备',
   SERVICE: '技术服务',
-  SOLUTION: '解决方案',
-  OTHER: '其他'
+  SOLUTION: '解决方案'
 }
 /** 产品状态。 */
 const STATUS: Record<string, { label: string; type: 'success' | 'info' }> = {
@@ -55,7 +71,7 @@ const DESC_MAX = 5000
 const editForm = ref<any>({
   id: '',
   productName: '',
-  category: 'SOFTWARE',
+  category: 'TRADITIONAL',
   spec: '',
   unit: '套',
   description: '',
@@ -71,7 +87,7 @@ const openDetail = (row: any) => {
   detailVisible.value = true
 }
 
-const categoryText = (value: string) => CATEGORY[value] || value || '—'
+const categoryText = (value: string) => CATEGORY[value] || LEGACY_CATEGORY[value] || value || '—'
 const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
 
 const load = async () => {
@@ -113,7 +129,7 @@ const openCreate = () => {
   editForm.value = {
     id: '',
     productName: '',
-    category: 'SOFTWARE',
+    category: 'TRADITIONAL',
     spec: '',
     unit: '套',
     description: '',
@@ -311,7 +327,8 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     <el-dialog
       v-model="editVisible"
       :title="editForm.id ? '编辑产品' : '新增产品'"
-      width="min(640px, 92vw)"
+      width="min(760px, 92vw)"
+      class="product-dialog"
       :close-on-click-modal="false"
     >
       <el-form :model="editForm" label-width="84px" class="form-grid">
@@ -320,7 +337,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             v-model="editForm.productName"
             maxlength="200"
             show-word-limit
-            placeholder="如 PMS 项目管理系统"
+            placeholder="如 网上交易终端"
           />
         </el-form-item>
         <el-form-item label="类别">
@@ -361,7 +378,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <el-input
             v-model="editForm.description"
             type="textarea"
-            :rows="10"
+            :rows="12"
             resize="vertical"
             :maxlength="DESC_MAX"
             show-word-limit
@@ -568,5 +585,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .form-grid .span-2 {
     grid-column: auto;
   }
+}
+</style>
+
+<style>
+/* 说明框加高后，矮屏上让弹窗内容内部滚动，避免底部按钮被挤出视口 */
+.product-dialog .el-dialog__body {
+  max-height: 66vh;
+  overflow-y: auto;
 }
 </style>

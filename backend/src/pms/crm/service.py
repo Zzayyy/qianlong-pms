@@ -1337,7 +1337,22 @@ async def delete_requirement_file(
 
 _PRODUCT_PREFIX: Final[str] = "PD"
 _PRODUCT_CATEGORIES: Final[frozenset[str]] = frozenset(
-    {"SOFTWARE", "HARDWARE", "SERVICE", "SOLUTION", "OTHER"}
+    {
+        "TRADITIONAL",
+        "ONLINE_TRADE",
+        "DERIVATIVE",
+        "HK_STOCK",
+        "VOCATIONAL_EDU",
+        "INVESTOR_EDU",
+        "COOP_INNOVATION",
+        "GROUP",
+        "PERSONAL",
+        "HAISHUN",
+        "MARKET",
+        "LOGISTICS",
+        "ADMIN",
+        "OTHER",
+    }
 )
 _PRODUCT_STATUS_VALUES: Final[frozenset[str]] = frozenset(
     item.value for item in ProductStatus
@@ -1446,7 +1461,7 @@ def _validate_product(
         raise BizRuleError(f"产品说明不能超过 {_PRODUCT_DESC_MAX} 字")
     return (
         name,
-        _enum_value(category or "SOFTWARE", _PRODUCT_CATEGORIES, "产品类别"),
+        _enum_value(category or "TRADITIONAL", _PRODUCT_CATEGORIES, "产品类别"),
         _enum_value(status or ProductStatus.ACTIVE, _PRODUCT_STATUS_VALUES, "产品状态"),
         desc,
     )
@@ -1457,7 +1472,7 @@ async def create_product(
     context: AuthContext,
     *,
     product_name: str,
-    category: str = "SOFTWARE",
+    category: str = "TRADITIONAL",
     spec: str = "",
     unit: str = "",
     description: str = "",
@@ -1493,7 +1508,7 @@ async def update_product(
     product_id: int,
     *,
     product_name: str,
-    category: str = "SOFTWARE",
+    category: str = "TRADITIONAL",
     spec: str = "",
     unit: str = "",
     description: str = "",

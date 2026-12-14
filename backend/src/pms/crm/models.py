@@ -196,8 +196,8 @@ class CrmProduct(Base, CommonMixin):
 
     product_code: Mapped[str] = mapped_column(String(32), default="")
     product_name: Mapped[str] = mapped_column(String(200), default="")
-    #: 产品类别：SOFTWARE / HARDWARE / SERVICE / SOLUTION / OTHER
-    category: Mapped[str] = mapped_column(String(32), default="SOFTWARE")
+    #: 产品类别：传统 / 网上交易 / 衍生品 / 港股 / 职教 / 投教 / 合作创新项目 / 集团 / 个人 / 海顺 / 市场 / 后勤 / 管理 / 其他
+    category: Mapped[str] = mapped_column(String(32), default="TRADITIONAL")
     #: 当前版本（沿用历史的 spec 列，避免老数据迁移）
     spec: Mapped[str] = mapped_column(String(200), default="")
     #: 计量单位：套 / 人天 / 年 …
