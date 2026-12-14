@@ -231,6 +231,40 @@ const logText = (log: IssueDetailData['logs'][number]) => {
   return `将${label}从「${valueText(log.field, log.oldValue)}」改为「${valueText(log.field, log.newValue)}」`
 }
 
+type HistoryLog = IssueDetailData['logs'][number]
+
+/** 历史记录左侧圆点：创建/编辑灰，状态流转蓝，关闭/结论按结果着色。 */
+const logDotTone = (log: HistoryLog) => {
+  if (log.action === 'DELETE') return 'is-danger'
+  if (log.action === 'CREATE') return 'is-create'
+  if (log.field === 'resolution') {
+    // 结论为空 = 重开并清除结论
+    if (!log.newValue) return 'is-reopen'
+    const tone = ISSUE_RESOLUTION[String(log.newValue)]?.type
+    if (tone === 'warning') return 'is-defer'
+    return tone === 'success' ? 'is-fixed' : 'is-info'
+  }
+  if (log.action === 'STATUS') {
+    return String(log.newValue) === 'CLOSED' ? 'is-close' : 'is-status'
+  }
+  return 'is-edit'
+}
+
+/** 关闭结论（遗留、重复…）单独渲染成小标签，其余日志仍是一句话。 */
+const logResolutionTag = (log: HistoryLog) => {
+  if (log.field !== 'resolution' || !log.newValue) return null
+  const meta = ISSUE_RESOLUTION[String(log.newValue)]
+  return meta ? { label: meta.label, tone: meta.type } : null
+}
+
+const historyViews = computed(() =>
+  historyLogs.value.map((log) => ({
+    log,
+    tone: logDotTone(log),
+    tag: logResolutionTag(log)
+  }))
+)
+
 const setStatus = async (status: string, resolution = '') => {
   if (!detail.value) return
   try {
@@ -500,13 +534,18 @@ onBeforeUnmount(revokeImageUrls)
           <div class="block-head">
             <h4>历史记录<span class="block-count">{{ historyLogs.length }}</span></h4>
           </div>
-          <ol v-if="historyLogs.length" class="log-list">
-            <li v-for="(log, index) in historyLogs" :key="String(log.id)">
-              <span class="log-index">{{ index + 1 }}</span>
+          <ol v-if="historyViews.length" class="log-list">
+            <li v-for="(item, index) in historyViews" :key="String(item.log.id)">
+              <span class="log-dot" :class="item.tone"></span>
               <span class="log-line">
-                {{ timeText(log.createTime) }}，由
-                <b>{{ log.operatorName || '未知用户' }}</b>
-                {{ logText(log) }}
+                {{ timeText(item.log.createTime) }}，由
+                <b>{{ item.log.operatorName || '未知用户' }}</b>
+                <template v-if="item.tag">
+                  关闭结论设为
+                  <span class="log-tag" :class="`is-${item.tag.tone}`">{{ item.tag.label }}</span>
+                </template>
+                <template v-else>{{ logText(item.log) }}</template>
+                <span v-if="index === 0" class="log-new">最新</span>
               </span>
             </li>
           </ol>
@@ -795,16 +834,27 @@ onBeforeUnmount(revokeImageUrls)
   color: var(--pms-danger);
 }
 
-/* 历史记录：编号列表，一行一条 */
+/* 历史记录：倒序时间线，最新一条右侧标「最新」 */
 .log-list {
+  position: relative;
   margin: 0;
-  padding: 0;
+  padding: 0 0 0 16px;
   list-style: none;
 }
 
+/* 贯穿圆点的时间轴 */
+.log-list::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 14px;
+  bottom: 14px;
+  width: 1px;
+  background: var(--pms-line-soft);
+}
+
 .log-list li {
-  display: flex;
-  gap: 8px;
+  position: relative;
   padding: 9px 0;
   font-size: 12.8px;
   line-height: 1.6;
@@ -817,11 +867,84 @@ onBeforeUnmount(revokeImageUrls)
   border-bottom: none;
 }
 
-.log-index {
-  flex: none;
-  width: 18px;
-  color: var(--pms-text-3);
-  font-variant-numeric: tabular-nums;
+.log-dot {
+  position: absolute;
+  left: -16px;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pms-text-3);
+  box-shadow: 0 0 0 2px var(--pms-surface);
+}
+
+.log-dot.is-create,
+.log-dot.is-edit,
+.log-dot.is-info {
+  background: #b6bcc6;
+}
+
+.log-dot.is-status {
+  background: var(--pms-primary);
+}
+
+.log-dot.is-close,
+.log-dot.is-defer,
+.log-dot.is-reopen {
+  background: var(--el-color-warning);
+}
+
+.log-dot.is-fixed {
+  background: var(--el-color-success);
+}
+
+.log-dot.is-danger {
+  background: var(--el-color-danger);
+}
+
+/* 关键结论的小标签：遗留橙色、已解决绿色、其余中性 */
+.log-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  background: #f1f4f9;
+  color: var(--pms-text-2);
+  vertical-align: 1px;
+}
+
+.log-tag.is-success {
+  background: #eaf7ef;
+  color: #2f8a52;
+}
+
+.log-tag.is-warning {
+  background: #fdf3e2;
+  color: #a86700;
+}
+
+.log-tag.is-danger {
+  background: #fdeeee;
+  color: #c53f3f;
+}
+
+/* 最新一条的标记：跟着记录走，不依赖列表顺序提示 */
+.log-new {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--pms-primary-weak);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--pms-primary-deep);
+  vertical-align: 1px;
 }
 
 .log-line b {
