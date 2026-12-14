@@ -1216,13 +1216,13 @@ export const aggregateDaily = (statDate = '') => post<Record<string, number>>('/
 
 /* ------------------------------ CRM ------------------------------ */
 
-/** 客户与商机概览（列表顶部统计卡片）。 */
+/** 客户中心概览（列表顶部统计卡片）。 */
 export const crmSummary = () => get<Record<string, any>>('/crm/summary')
 
 /** 数据范围内可选负责人 / 转项目负责人。 */
 export const crmStaff = () => get<Record<string, any>[]>('/crm/staff')
 
-/** 客户与商机页面参数（赢单阶段等后台可调）。 */
+/** 客户中心页面参数（赢单阶段等后台可调）。 */
 export const crmOptions = () => get<{ winStage: string }>('/crm/options')
 
 export const listCustomers = (params: Record<string, unknown>) =>

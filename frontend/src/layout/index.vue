@@ -138,7 +138,7 @@ const navSections: NavSection[] = [
     key: 'crm',
     label: '客户',
     items: [
-      { path: '/crm', label: '客户与商机', icon: Briefcase, permission: 'crm:customer:view' },
+      { path: '/crm', label: '客户中心', icon: Briefcase, permission: 'crm:customer:view' },
       { path: '/products', label: '产品列表', icon: Package, permission: 'crm:product:view' }
     ]
   },

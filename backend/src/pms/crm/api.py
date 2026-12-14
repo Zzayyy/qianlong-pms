@@ -30,7 +30,7 @@ from pms.crm.visibility import (
 )
 from pms.org.models import SysUser
 
-router = APIRouter(prefix="/api/v1/crm", tags=["客户与商机"])
+router = APIRouter(prefix="/api/v1/crm", tags=["客户中心"])
 
 _MASK_TEXT = "****"
 
@@ -399,7 +399,7 @@ def _requirement_out(
     }
 
 
-@router.get("/summary", summary="客户与商机概览")
+@router.get("/summary", summary="客户中心概览")
 async def summary(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:customer:view"))],
@@ -408,7 +408,7 @@ async def summary(
     return ok(await service.crm_summary(session, _scope(context)))
 
 
-@router.get("/options", summary="客户与商机页面参数")
+@router.get("/options", summary="客户中心页面参数")
 async def options(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:customer:view"))],

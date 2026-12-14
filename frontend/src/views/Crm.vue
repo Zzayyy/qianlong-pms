@@ -1599,7 +1599,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </template>
             </el-dropdown>
             <div v-else class="op-actions">
-              <el-button size="small" :disabled="!canCustomer" @click="openCustomer(row)">
+              <el-button link type="primary" size="small" :disabled="!canCustomer" @click="openCustomer(row)">
                 编辑
               </el-button>
               <el-button link type="primary" size="small" @click="openContacts(row)">
@@ -1717,7 +1717,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <el-button link type="primary" size="small" @click="openReqDetail(row)">
                   查看
                 </el-button>
-                <el-button size="small" :disabled="!canReq" @click="openReq(row)">编辑</el-button>
+                <el-button link type="primary" size="small" :disabled="!canReq" @click="openReq(row)">编辑</el-button>
                 <el-button v-if="canReq" link type="danger" size="small" @click="removeReq(row)">
                   删除
                 </el-button>
@@ -1867,7 +1867,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </template>
             </el-dropdown>
             <div v-else class="op-actions">
-              <el-button size="small" :disabled="!canOpp" @click="openOpp(row)">编辑</el-button>
+              <el-button link type="primary" size="small" :disabled="!canOpp" @click="openOpp(row)">编辑</el-button>
               <el-button link type="primary" size="small" @click="openFollows(row)">
                 跟进
               </el-button>
@@ -2137,7 +2137,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </template>
               </el-dropdown>
               <div v-else class="op-actions">
-                <el-button size="small" @click="openContact(row)">编辑</el-button>
+                <el-button link type="primary" size="small" @click="openContact(row)">编辑</el-button>
                 <el-button v-if="!row.isPrimary" link type="primary" size="small" @click="setPrimaryContact(row)">
                   设为主
                 </el-button>
@@ -3107,7 +3107,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   filter: brightness(0.96);
 }
 
-/* ---------------- 行内操作：一个实心主操作 + 文本次级操作 ---------------- */
+/* ---------------- 行内操作：统一文字按钮，和列表页保持一致 ---------------- */
 .op-actions {
   display: flex;
   align-items: center;

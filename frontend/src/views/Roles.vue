@@ -40,7 +40,7 @@ const scopeLabels: Record<string, string> = {
 
 const moduleLabels: [string, string][] = [
   ['org', '组织与权限'],
-  ['crm', '客户与商机'],
+  ['crm', '客户中心'],
   ['project', '项目周期'],
   ['change', '变更记录'],
   ['issue', '问题跟踪'],
@@ -66,7 +66,7 @@ const MENU_PERMISSIONS: { code: string; menus: string[] }[] = [
   { code: 'project:view', menus: ['项目周期'] },
   { code: 'issue:view', menus: ['Bug 列表', '生产问题'] },
   { code: 'change:view', menus: ['变更记录'] },
-  { code: 'crm:customer:view', menus: ['客户与商机'] },
+  { code: 'crm:customer:view', menus: ['客户中心'] },
   { code: 'crm:product:view', menus: ['产品列表'] },
   { code: 'worklog:view', menus: ['工作日志'] },
   { code: 'weekly:view', menus: ['周报总结'] },

@@ -893,7 +893,7 @@ onMounted(async () => {
   gap: 10px;
 }
 
-/* 视图切换：沿用「客户与商机」页签的分段控件，尺寸略放大 */
+/* 视图切换：沿用「客户中心」页签的分段控件，尺寸略放大 */
 .seg {
   display: inline-flex;
   flex: 0 0 auto;
