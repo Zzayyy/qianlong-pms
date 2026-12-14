@@ -471,209 +471,223 @@ onBeforeUnmount(revokePendingUrls)
       <p v-if="isEdit && !canEditContent" class="edit-scope-tip">
         负责人可调整负责人、优先级和备注；标题、描述、归属与严重程度由提报人维护
       </p>
-      <div class="form-grid">
-        <div class="field span-full">
-          <label>标题 <em>*</em></label>
-          <el-input
-            v-model="form.title"
-            maxlength="200"
-            show-word-limit
-            :disabled="!canEditContent"
-            placeholder="一句话说清问题，如：订单列表导出 500"
-          />
-        </div>
-        <div class="field">
-          <label>所属项目 <em v-if="!isProd">*</em></label>
-          <!-- Bug 只列未结束的项目；生产问题分「进行中 / 已结束」两组，已结束的沉到下面 -->
-          <el-select
-            v-model="form.projectId"
-            clearable
-            filterable
-            :disabled="!canEditContent"
-            popper-class="issue-select-popper"
-            :placeholder="isProd ? '项目未结束时必选；已结束可留空' : '选择项目'"
-          >
-            <template v-if="isProd">
-              <el-option-group v-if="openProjects.length" label="进行中">
-                <el-option
-                  v-for="item in openProjects"
-                  :key="item.id"
-                  :label="projectLabel(item)"
-                  :value="String(item.id)"
-                />
-              </el-option-group>
-              <el-option-group v-if="closedProjects.length" label="已结束">
-                <el-option
-                  v-for="item in closedProjects"
-                  :key="item.id"
-                  :label="projectLabel(item)"
-                  :value="String(item.id)"
-                />
-              </el-option-group>
-            </template>
-            <template v-else>
-              <el-option
-                v-for="item in bugProjectChoices"
-                :key="item.id"
-                :label="projectLabel(item)"
-                :value="String(item.id)"
-              />
-            </template>
-          </el-select>
-          <span v-if="isProd && projectClosed" class="field-tip is-warn">
-            该项目已结束，请同时关联产品（问题会按产品继续跟踪）
-          </span>
-        </div>
-        <div v-if="isProd" class="field">
-          <label>关联产品 <em v-if="productRequired">*</em></label>
-          <!-- 含全部历史产品（项目结项后仍可提交生产问题），输入名称或编号都能搜到 -->
-          <el-select
-            v-model="form.productId"
-            clearable
-            filterable
-            :disabled="!canEditContent"
-            popper-class="issue-select-popper"
-            placeholder="选择产品，可输入名称 / 编号搜索"
-          >
-            <el-option
-              v-for="item in options.products"
-              :key="item.id"
-              :label="`${item.productName}（${item.productCode}）`"
-              :value="String(item.id)"
+      <div class="editor-body">
+        <div class="form-grid">
+          <div class="field span-full">
+            <label>标题 <em>*</em></label>
+            <el-input
+              v-model="form.title"
+              maxlength="200"
+              show-word-limit
+              :disabled="!canEditContent"
+              placeholder="一句话说清问题，如：订单列表导出 500"
             />
-          </el-select>
-        </div>
-        <div class="field">
-          <label>严重程度</label>
-          <el-select v-model="form.severity" :disabled="!canEditContent" class="tone-select">
-            <template #label="{ label }">
-              <span class="tone-value" :class="`is-${severityTone(form.severity)}`">
-                <i class="tone-dot"></i>{{ label }}
-              </span>
-            </template>
-            <el-option
-              v-for="(meta, value) in SEVERITY"
-              :key="value"
-              :label="meta.label"
-              :value="value"
+          </div>
+          <div class="field">
+            <label>所属项目 <em v-if="!isProd">*</em></label>
+            <!-- Bug 只列未结束的项目；生产问题分「进行中 / 已结束」两组，已结束的沉到下面 -->
+            <el-select
+              v-model="form.projectId"
+              clearable
+              filterable
+              :disabled="!canEditContent"
+              popper-class="issue-select-popper"
+              :placeholder="isProd ? '项目未结束时必选；已结束可留空' : '选择项目'"
             >
-              <span class="tone-value" :class="`is-${meta.tone}`">
-                <i class="tone-dot"></i>{{ meta.label }}
-              </span>
-            </el-option>
-          </el-select>
-        </div>
-        <div class="field">
-          <label>优先级</label>
-          <el-select v-model="form.priority" class="tone-select">
-            <template #label="{ label }">
-              <span class="tone-value" :class="`is-${priorityTone(form.priority)}`">
-                <i class="tone-dot"></i>{{ label }}
-              </span>
-            </template>
-            <el-option
-              v-for="(meta, value) in PRIORITY"
-              :key="value"
-              :label="meta.label"
-              :value="value"
+              <template v-if="isProd">
+                <el-option-group v-if="openProjects.length" label="进行中">
+                  <el-option
+                    v-for="item in openProjects"
+                    :key="item.id"
+                    :label="projectLabel(item)"
+                    :value="String(item.id)"
+                  />
+                </el-option-group>
+                <el-option-group v-if="closedProjects.length" label="已结束">
+                  <el-option
+                    v-for="item in closedProjects"
+                    :key="item.id"
+                    :label="projectLabel(item)"
+                    :value="String(item.id)"
+                  />
+                </el-option-group>
+              </template>
+              <template v-else>
+                <el-option
+                  v-for="item in bugProjectChoices"
+                  :key="item.id"
+                  :label="projectLabel(item)"
+                  :value="String(item.id)"
+                />
+              </template>
+            </el-select>
+            <span v-if="isProd && projectClosed" class="field-tip is-warn">
+              该项目已结束，请同时关联产品（问题会按产品继续跟踪）
+            </span>
+          </div>
+          <div v-if="isProd" class="field">
+            <label>关联产品 <em v-if="productRequired">*</em></label>
+            <!-- 含全部历史产品（项目结项后仍可提交生产问题），输入名称或编号都能搜到 -->
+            <el-select
+              v-model="form.productId"
+              clearable
+              filterable
+              :disabled="!canEditContent"
+              popper-class="issue-select-popper"
+              placeholder="选择产品，可输入名称 / 编号搜索"
             >
-              <span class="tone-value" :class="`is-${meta.tone}`">
-                <i class="tone-dot"></i>{{ meta.label }}
-              </span>
-            </el-option>
-          </el-select>
-        </div>
-        <div class="field">
-          <label>负责人</label>
-          <el-select v-model="form.ownerId" clearable filterable placeholder="未指派">
-            <el-option-group v-if="projectMembers.length" label="项目成员">
               <el-option
-                v-for="item in projectMembers"
+                v-for="item in options.products"
                 :key="item.id"
-                :label="item.name"
-                :value="item.id"
-              />
-            </el-option-group>
-            <el-option-group v-if="otherUsers.length" label="其他人员">
-              <el-option
-                v-for="item in otherUsers"
-                :key="String(item.id)"
-                :label="item.name"
+                :label="`${item.productName}（${item.productCode}）`"
                 :value="String(item.id)"
               />
-            </el-option-group>
-          </el-select>
-        </div>
-        <div class="field">
-          <label>发现时间</label>
-          <el-date-picker
-            v-model="form.foundDate"
-            type="datetime"
-            value-format="YYYY-MM-DD HH:mm:ss"
-            format="YYYY-MM-DD HH:mm"
-            :disabled="!canEditContent"
-            placeholder="选择日期时间"
-          />
-        </div>
-        <div class="field">
-          <label>可驳回</label>
-          <div class="notify-row">
-            <el-checkbox v-model="form.rejectable" :disabled="!canEditContent">
-              允许驳回
-            </el-checkbox>
+            </el-select>
           </div>
-          <span class="field-tip">勾选后，验证方可驳回返工</span>
-        </div>
+          <div class="field">
+            <label>严重程度</label>
+            <el-select v-model="form.severity" :disabled="!canEditContent" class="tone-select">
+              <template #label="{ label }">
+                <span class="tone-value" :class="`is-${severityTone(form.severity)}`">
+                  <i class="tone-dot"></i>{{ label }}
+                </span>
+              </template>
+              <el-option
+                v-for="(meta, value) in SEVERITY"
+                :key="value"
+                :label="meta.label"
+                :value="value"
+              >
+                <span class="tone-value" :class="`is-${meta.tone}`">
+                  <i class="tone-dot"></i>{{ meta.label }}
+                </span>
+              </el-option>
+            </el-select>
+          </div>
+          <div class="field">
+            <label>优先级</label>
+            <el-select v-model="form.priority" class="tone-select">
+              <template #label="{ label }">
+                <span class="tone-value" :class="`is-${priorityTone(form.priority)}`">
+                  <i class="tone-dot"></i>{{ label }}
+                </span>
+              </template>
+              <el-option
+                v-for="(meta, value) in PRIORITY"
+                :key="value"
+                :label="meta.label"
+                :value="value"
+              >
+                <span class="tone-value" :class="`is-${meta.tone}`">
+                  <i class="tone-dot"></i>{{ meta.label }}
+                </span>
+              </el-option>
+            </el-select>
+          </div>
+          <div class="field">
+            <label>负责人</label>
+            <el-select v-model="form.ownerId" clearable filterable placeholder="未指派">
+              <el-option-group v-if="projectMembers.length" label="项目成员">
+                <el-option
+                  v-for="item in projectMembers"
+                  :key="item.id"
+                  :label="item.name"
+                  :value="item.id"
+                />
+              </el-option-group>
+              <el-option-group v-if="otherUsers.length" label="其他人员">
+                <el-option
+                  v-for="item in otherUsers"
+                  :key="String(item.id)"
+                  :label="item.name"
+                  :value="String(item.id)"
+                />
+              </el-option-group>
+            </el-select>
+          </div>
+          <div class="field">
+            <label>发现时间</label>
+            <el-date-picker
+              v-model="form.foundDate"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              format="YYYY-MM-DD HH:mm"
+              :disabled="!canEditContent"
+              placeholder="选择日期时间"
+            />
+          </div>
+          <div class="field">
+            <label>可驳回</label>
+            <div class="notify-row">
+              <el-checkbox v-model="form.rejectable" :disabled="!canEditContent">
+                允许驳回
+              </el-checkbox>
+            </div>
+            <span class="field-tip">勾选后，验证方可驳回返工</span>
+          </div>
 
-        <div class="field span-full">
-          <label>附件</label>
-          <div class="doc-row">
-            <el-button :icon="CloudUpload" :loading="uploading" @click="onDocPick">
-              上传附件
-            </el-button>
-            <span v-if="!canUpload" class="field-tip">仅项目成员、提报人或负责人可上传</span>
-          </div>
-          <input ref="docUploadRef" type="file" multiple class="hidden-input" @change="onDocsPicked" />
-          <ul v-if="pendingDocs.length" class="doc-list">
-            <li v-for="(item, index) in pendingDocs" :key="`${item.name}-${index}`">
-              <span class="doc-name">{{ item.name }}</span>
-              <span class="doc-size">{{ sizeText(item.size) }}</span>
-              <el-button link type="danger" size="small" @click="removePendingDoc(index)">
-                移除
+          <div class="field span-full">
+            <label>附件</label>
+            <div class="doc-row">
+              <el-button :icon="CloudUpload" :loading="uploading" @click="onDocPick">
+                上传附件
               </el-button>
-            </li>
-          </ul>
-          <ul v-if="existingAttachments.length" class="doc-list">
-            <li v-for="item in existingAttachments" :key="String(item.fileId)">
-              <span class="doc-name">{{ item.fileName }}</span>
-              <span class="doc-size">{{ sizeText(Number(item.size || 0)) }}</span>
-              <el-button link type="danger" size="small" @click="removeAttachment(item)">
-                删除
-              </el-button>
-            </li>
-          </ul>
-        </div>
+              <span v-if="!canUpload" class="field-tip">仅项目成员、提报人或负责人可上传</span>
+            </div>
+            <input
+              ref="docUploadRef"
+              type="file"
+              multiple
+              class="hidden-input"
+              @change="onDocsPicked"
+            />
+            <ul v-if="pendingDocs.length" class="doc-list">
+              <li v-for="(item, index) in pendingDocs" :key="`${item.name}-${index}`">
+                <span class="doc-name">{{ item.name }}</span>
+                <span class="doc-size">{{ sizeText(item.size) }}</span>
+                <el-button link type="danger" size="small" @click="removePendingDoc(index)">
+                  移除
+                </el-button>
+              </li>
+            </ul>
+            <ul v-if="existingAttachments.length" class="doc-list">
+              <li v-for="item in existingAttachments" :key="String(item.fileId)">
+                <span class="doc-name">{{ item.fileName }}</span>
+                <span class="doc-size">{{ sizeText(Number(item.size || 0)) }}</span>
+                <el-button link type="danger" size="small" @click="removeAttachment(item)">
+                  删除
+                </el-button>
+              </li>
+            </ul>
+          </div>
 
-        <div class="field span-full">
-          <label>备注</label>
-          <el-input v-model="form.remark" maxlength="500" show-word-limit placeholder="补充信息（可选）" />
-        </div>
+          <div class="field span-full">
+            <label>备注</label>
+            <el-input
+              v-model="form.remark"
+              maxlength="500"
+              show-word-limit
+              placeholder="补充信息（可选）"
+            />
+          </div>
 
-        <div v-if="!isEdit" class="field span-full">
-          <label>邮件通知</label>
-          <div class="notify-row">
-            <el-checkbox v-model="form.notifyOwner" :disabled="!form.ownerId">
-              登记后邮件通知负责人
-            </el-checkbox>
+          <div v-if="!isEdit" class="field span-full">
+            <label>邮件通知</label>
+            <div class="notify-row">
+              <el-checkbox v-model="form.notifyOwner" :disabled="!form.ownerId">
+                登记后邮件通知负责人
+              </el-checkbox>
+            </div>
           </div>
         </div>
 
-        <div class="field span-full">
+        <!-- 描述是填写主战场：放到右栏，滚动左侧选项时始终可见 -->
+        <div class="field desc-pane">
           <label>描述 <em>*</em></label>
           <RichTextEditor
             ref="editorRef"
             v-model="form.description"
-            :min-height="380"
+            :min-height="360"
             :disabled="!canEditContent"
             placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可直接粘贴或拖入截图"
             @image="onEditorImage"
@@ -693,8 +707,9 @@ onBeforeUnmount(revokePendingUrls)
 </template>
 
 <style scoped>
+/* 底部留一点内边距：卡片下沿要露出来，不能贴着窗口底边被裁掉 */
 .issue-editor {
-  padding-bottom: 0;
+  padding-bottom: 18px;
 }
 
 .editor-head {
@@ -722,12 +737,42 @@ onBeforeUnmount(revokePendingUrls)
   color: var(--pms-text-3);
 }
 
+/* 左栏填选项、右栏写描述：宽屏下把右侧空白用起来，也不用先滚到底才能填描述 */
+.editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: start;
+  gap: 30px;
+}
+
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 320px));
-  justify-content: start;
-  column-gap: 32px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
   row-gap: 14px;
+}
+
+/**
+ * 描述区高度：固定用视口算，420 起、720 封顶。
+ * 不依赖父容器的百分比，也不用 flex 拉伸——首帧就是最终高度，不会再闪一下变大；
+ * 320 已经把顶栏、标题卡、底部按钮和内边距算进去，留几十像素吸收字体/内容差异。
+ */
+.desc-pane :deep(.rich-editor) {
+  height: clamp(420px, calc(100vh - 320px), 720px);
+  display: flex;
+  flex-direction: column;
+}
+
+.desc-pane :deep(.rich-body-wrap) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.desc-pane :deep(.rich-body) {
+  flex: 1;
+  max-height: none;
 }
 
 .field {
@@ -739,10 +784,6 @@ onBeforeUnmount(revokePendingUrls)
 
 .field.span-full {
   grid-column: 1 / -1;
-}
-
-.field.span-full > .el-input {
-  max-width: 480px;
 }
 
 .field > label {
@@ -860,7 +901,6 @@ onBeforeUnmount(revokePendingUrls)
   bottom: 0;
   z-index: 3;
   width: 100%;
-  max-width: 1024px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -871,9 +911,12 @@ onBeforeUnmount(revokePendingUrls)
   background: var(--pms-surface);
 }
 
-@media (max-width: 1100px) {
-  .form-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* 窄屏放不下两栏：描述回到选项下方，恢复正常流式排版。
+   阈值按「左栏两列每格不低于 250px」倒推：视口 1250 以下并排会让下拉挤到 240 以内。 */
+@media (max-width: 1249px) {
+  .editor-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
 }
 
