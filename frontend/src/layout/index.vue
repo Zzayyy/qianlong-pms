@@ -10,6 +10,8 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  CloudRain,
+  EyeOff,
   FileText,
   FolderKanban,
   GitPullRequest,
@@ -29,10 +31,13 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Snowflake,
+  Sparkles,
   UserRound,
   Users,
   X
 } from 'lucide-vue-next'
+import TopbarAtmosphere from '@/components/TopbarAtmosphere.vue'
 import {
   changePassword,
   listNotices,
@@ -70,6 +75,34 @@ interface TabItem {
 const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
+
+/* ---------------- 顶栏氛围特效 ---------------- */
+type FxTheme = 'stars' | 'snow' | 'rain' | 'off'
+const FX_THEME_KEY = 'pms:header-fx'
+
+/** 本地记住上次选的特效主题，读不到（隐身模式等）就回到星尘 */
+const readFxTheme = (): FxTheme => {
+  try {
+    const saved = window.localStorage.getItem(FX_THEME_KEY)
+    if (saved === 'stars' || saved === 'snow' || saved === 'rain' || saved === 'off') return saved
+  } catch {
+    /* 存储不可用时用默认值 */
+  }
+  return 'stars'
+}
+
+const fxTheme = ref<FxTheme>(readFxTheme())
+
+const setFxTheme = (command: string | number | object) => {
+  const next = String(command)
+  if (next !== 'stars' && next !== 'snow' && next !== 'rain' && next !== 'off') return
+  fxTheme.value = next
+  try {
+    window.localStorage.setItem(FX_THEME_KEY, next)
+  } catch {
+    /* 存储不可用时仅本次生效 */
+  }
+}
 
 /* ---------------- 侧边导航结构 ---------------- */
 const navSections: NavSection[] = [
@@ -655,6 +688,7 @@ const markAllNotices = async () => {
 
     <div class="app-body">
       <header class="app-header">
+        <TopbarAtmosphere :theme="fxTheme" />
         <button
           v-if="isCompact"
           type="button"
@@ -691,6 +725,37 @@ const markAllNotices = async () => {
         </nav>
 
         <div class="header-actions">
+          <el-dropdown
+            trigger="click"
+            placement="bottom-end"
+            popper-class="pms-nav-popper"
+            @command="setFxTheme"
+          >
+            <button type="button" class="icon-btn" aria-label="顶栏氛围特效">
+              <Sparkles :size="17" :stroke-width="1.75" />
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="stars" :class="{ 'is-active': fxTheme === 'stars' }">
+                  <Sparkles :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>星尘</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="snow" :class="{ 'is-active': fxTheme === 'snow' }">
+                  <Snowflake :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>雪花</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="rain" :class="{ 'is-active': fxTheme === 'rain' }">
+                  <CloudRain :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>细雨</span>
+                </el-dropdown-item>
+                <el-dropdown-item divided command="off" :class="{ 'is-active': fxTheme === 'off' }">
+                  <EyeOff :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>关闭特效</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
           <el-popover
             v-model:visible="noticeVisible"
             placement="bottom-end"
@@ -1223,35 +1288,94 @@ const markAllNotices = async () => {
 }
 
 .app-header {
+  position: relative;
+  z-index: 5;
   flex: none;
   height: 56px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 0 16px;
-  background: var(--pms-surface);
-  border-bottom: 1px solid var(--pms-line);
+  /* 顶栏不单独成一条蓝带：只在左上角留一点品牌蓝晕，整体从浅蓝向上过渡到纯白，
+     底边与下方标签栏同色收口，避免和白色侧栏、白色标签栏之间出现色块断层 */
+  background:
+    radial-gradient(120% 160% at 6% -30%, rgba(53, 109, 243, 0.12) 0%, rgba(53, 109, 243, 0) 60%),
+    linear-gradient(180deg, #f1f7ff 0%, #f9fcff 55%, #ffffff 100%);
+  background-size:
+    140% 100%,
+    100% 100%;
+  background-position:
+    0% 0,
+    0 0;
+  border-bottom: 1px solid rgba(228, 236, 248, 0.9);
+  box-shadow:
+    0 1px 2px rgba(22, 35, 61, 0.04),
+    0 16px 30px -30px rgba(22, 35, 61, 0.5);
+  animation: header-breathe 26s ease-in-out infinite alternate;
+}
+
+@keyframes header-breathe {
+  from {
+    background-position:
+      0% 0,
+      0 0;
+  }
+
+  to {
+    background-position:
+      8% 0,
+      0 0;
+  }
+}
+
+/* 顶栏底边加一道向左收淡的品牌色发丝线，替代整条硬边框 */
+.app-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(53, 109, 243, 0.18) 0%,
+    rgba(53, 109, 243, 0.06) 34%,
+    transparent 66%
+  );
+  pointer-events: none;
 }
 
 .icon-btn {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: var(--pms-radius-sm);
+  border-radius: 9px;
   background: transparent;
   color: var(--pms-text-3);
   cursor: pointer;
   transition:
     background-color 0.16s ease,
-    color 0.16s ease;
+    color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
 }
 
 .icon-btn:hover {
-  background: #eff4fd;
+  background: rgba(255, 255, 255, 0.78);
   color: var(--pms-primary-deep);
+  box-shadow: inset 0 0 0 1px rgba(53, 109, 243, 0.12);
+}
+
+.icon-btn:active {
+  transform: scale(0.96);
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--pms-primary);
+  outline-offset: 2px;
 }
 
 .compact-brand {
@@ -1527,24 +1651,34 @@ const markAllNotices = async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 8px 0 5px;
-  border: 0;
-  border-radius: var(--pms-radius-sm);
+  height: 34px;
+  padding: 0 10px 0 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--pms-text-2);
   font-size: 13px;
   cursor: pointer;
-  transition: background-color 0.16s ease;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .user-btn:hover {
-  background: #eff4fd;
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(53, 109, 243, 0.16);
+  color: var(--pms-text);
+}
+
+.user-btn:focus-visible {
+  outline: 2px solid var(--pms-primary);
+  outline-offset: 2px;
 }
 
 .avatar {
-  width: 25px;
-  height: 25px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -1552,7 +1686,9 @@ const markAllNotices = async () => {
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
-  box-shadow: 0 2px 6px -2px rgba(53, 109, 243, 0.55);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 2px 6px -2px rgba(53, 109, 243, 0.5);
 }
 
 .user-caret {
@@ -1896,6 +2032,10 @@ const markAllNotices = async () => {
   .page-leave-active {
     transition: none;
   }
+
+  .app-header {
+    animation: none;
+  }
 }
 </style>
 
@@ -1929,6 +2069,25 @@ const markAllNotices = async () => {
 .pms-nav-popper .el-dropdown-menu__item:not(.is-disabled):hover {
   background: #f4f7fd;
   color: var(--pms-primary-deep);
+}
+
+/* 当前氛围主题：文字加重、图标上色，右侧点一颗小圆点 */
+.pms-nav-popper .el-dropdown-menu__item.is-active {
+  color: var(--pms-primary-deep);
+  font-weight: 600;
+}
+
+.pms-nav-popper .el-dropdown-menu__item.is-active .dd-icon {
+  color: var(--pms-primary);
+}
+
+.pms-nav-popper .el-dropdown-menu__item.is-active::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--pms-primary);
 }
 
 .pms-nav-popper .dd-icon {
