@@ -187,6 +187,7 @@ def _out(
     reporter_name: str,
     product_name: str = "",
     reject_by_name: str = "",
+    can_delete: bool = False,
 ) -> dict[str, object]:
     """问题出参。"""
     return {
@@ -223,6 +224,8 @@ def _out(
         "remark": issue.remark,
         #: 累计工时：工作日志确认后按 issue_id 汇总回写
         "actualHours": float(issue.actual_hours or 0),
+        #: 当前用户能否删除：问题管理员任意可删；提报人仅提交窗口内可删
+        "canDelete": can_delete,
         "createTime": issue.create_time,
     }
 
@@ -279,6 +282,12 @@ async def list_issues(
         | {row.reporter_id for row in rows}
         | {row.reject_by for row in rows},
     )
+    delete_flags = await service.can_delete_flags(
+        session,
+        rows,
+        context,
+        can_manage=context.has_permission("issue:manage"),
+    )
     return paged(
         [
             _out(
@@ -288,6 +297,7 @@ async def list_issues(
                 names.get(int(row.reporter_id), ""),
                 products.get(int(row.product_id), ""),
                 names.get(int(row.reject_by), ""),
+                can_delete=delete_flags.get(int(row.id), False),
             )
             for row in rows
         ],
@@ -420,6 +430,12 @@ async def issue_detail(
     attachments = await file_service.list_attachments(
         session, issue.project_id, biz_type="ISSUE", biz_id=issue.id
     )
+    delete_flags = await service.can_delete_flags(
+        session,
+        [issue],
+        context,
+        can_manage=context.has_permission("issue:manage"),
+    )
     data = _out(
         issue,
         projects.get(int(issue.project_id), ""),
@@ -427,6 +443,7 @@ async def issue_detail(
         names.get(int(issue.reporter_id), ""),
         products.get(int(issue.product_id), ""),
         names.get(int(issue.reject_by), ""),
+        can_delete=delete_flags.get(int(issue.id), False),
     )
     data["logs"] = [
         {
@@ -672,7 +689,7 @@ async def delete_issue(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
 ) -> object:
-    """软删除问题（提报人 / 负责人 / 问题管理员）。"""
+    """软删除问题（问题管理员任意可删；提报人仅提交窗口内可删；负责人不能删）。"""
     await service.delete_issue(
         session,
         issue_id,

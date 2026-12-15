@@ -1530,6 +1530,8 @@ export interface IssueItem {
   remark: string
   /** 累计工时：工作日志确认后按关联问题汇总回写 */
   actualHours?: number
+  /** 当前用户能否删除：问题管理员任意可删；提报人仅提交窗口内可删 */
+  canDelete?: boolean
   createTime: string
 }
 

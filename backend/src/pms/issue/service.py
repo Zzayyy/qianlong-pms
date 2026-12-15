@@ -714,6 +714,59 @@ async def reject_issue(
     return issue
 
 
+def _reporter_window_open(issue: IssIssue) -> bool:
+    """提报人可撤回窗口：问题仍在待处理，且没有关闭/驳回记录。"""
+    return issue.status == IssueStatus.OPEN and int(issue.reject_count or 0) == 0
+
+
+async def _issues_with_other_logs(
+    session: AsyncSession, issue_ids: list[int], user_id: int
+) -> set[int]:
+    """返回已有「非提报人本人操作」记录的 issue_id 集合（建单日志不算）。"""
+    if not issue_ids:
+        return set()
+    result = await session.execute(
+        select(IssLog.issue_id)
+        .where(
+            IssLog.issue_id.in_(issue_ids),
+            IssLog.deleted == 0,
+            IssLog.action != "CREATE",
+            or_(IssLog.operator_id != user_id, IssLog.action == "STATUS"),
+        )
+        .distinct()
+    )
+    return {int(item) for item in result.scalars().all()}
+
+
+def _reporter_can_withdraw(issue: IssIssue, user_id: int, blocked: set[int]) -> bool:
+    """提报人仅在提交窗口内、且没有他人处理记录时可删除。"""
+    if int(issue.reporter_id or 0) != user_id:
+        return False
+    if not _reporter_window_open(issue):
+        return False
+    return int(issue.id) not in blocked
+
+
+async def can_delete_flags(
+    session: AsyncSession,
+    issues: list[IssIssue],
+    context: AuthContext,
+    *,
+    can_manage: bool,
+) -> dict[int, bool]:
+    """批量计算每行是否可删除：问题管理员全部可删，提报人仅限提交窗口内。"""
+    if can_manage:
+        return {int(issue.id): True for issue in issues}
+    reporter_ids = [
+        int(issue.id) for issue in issues if int(issue.reporter_id or 0) == context.user_id
+    ]
+    blocked = await _issues_with_other_logs(session, reporter_ids, context.user_id)
+    return {
+        int(issue.id): _reporter_can_withdraw(issue, context.user_id, blocked)
+        for issue in issues
+    }
+
+
 async def delete_issue(
     session: AsyncSession,
     issue_id: int,
@@ -721,10 +774,16 @@ async def delete_issue(
     *,
     can_manage: bool = False,
 ) -> None:
-    """软删除问题（仅提报人 / 问题管理员；负责人不能删除）。"""
+    """软删除问题：问题管理员可删任意；提报人仅提交窗口内可删；负责人不能删除。"""
     issue = await get_issue(session, issue_id)
-    if not _is_reporter_or_manager(issue, context, can_manage):
-        raise DataForbiddenError("仅提报人或问题管理员可删除")
+    if not can_manage:
+        if context.user_id != int(issue.reporter_id or 0):
+            raise DataForbiddenError("仅提报人或问题管理员可删除")
+        if not _reporter_window_open(issue):
+            raise BizRuleError("问题已进入处理阶段，仅问题管理员可删除")
+        blocked = await _issues_with_other_logs(session, [int(issue.id)], context.user_id)
+        if not _reporter_can_withdraw(issue, context.user_id, blocked):
+            raise BizRuleError("问题已进入处理阶段，仅问题管理员可删除")
     issue.deleted = 1
     issue.update_by = context.user_id
     _add_log(session, issue.id, context.user_id, "DELETE", new_value=issue.issue_no)

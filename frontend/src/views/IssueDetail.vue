@@ -422,7 +422,7 @@ onBeforeUnmount(revokeImageUrls)
               重开
             </el-button>
           </template>
-          <el-button v-if="canManage" type="danger" plain size="small" @click="remove">
+          <el-button v-if="detail?.canDelete" type="danger" plain size="small" @click="remove">
             删除
           </el-button>
         </template>

@@ -621,7 +621,7 @@ onUnmounted(() => {
                 >
                   驳回
                 </el-button>
-                <el-button v-if="canManage" link type="danger" @click="remove(row)">
+                <el-button v-if="row.canDelete" link type="danger" @click="remove(row)">
                   删除
                 </el-button>
               </template>
