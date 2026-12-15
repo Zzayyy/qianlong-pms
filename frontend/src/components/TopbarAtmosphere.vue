@@ -79,6 +79,15 @@ interface Meteor {
   delay: number
 }
 
+interface Sparkle {
+  id: number
+  top: number
+  left: number
+  size: number
+  duration: number
+  delay: number
+}
+
 type ShapeKind = 'ring' | 'star' | 'starline' | 'heart' | 'cross'
 
 interface Shape {
@@ -148,32 +157,71 @@ const createDrops = (count: number): Drop[] => {
   })
 }
 
-/* 星尘：每颗都有自己的位置、明暗节奏和两个随机漂移落点，不会整片一起摆 */
+/* 星尘：位置完全随机撒点（不再按槽位均匀铺开），尺寸/亮度分成小暗星与少量亮星，
+   每颗都有自己的明暗节奏和两个随机漂移落点，避免看起来像按格子排列 */
 const createStars = (count: number): Star[] => {
-  const slot = 70 / count
-  return Array.from({ length: count }, (_, index) => {
-    const drift = round(rand(9, 18))
+  const list = Array.from({ length: count }, (_, index) => {
+    const drift = round(rand(5.5, 11.5))
+    const bright = Math.random() < 0.28
     return {
       id: index,
-      top: round(rand(6, 92)),
-      left: round(slot * (index + rand(0.15, 0.85))),
-      size: round(rand(2, 3.4)),
-      opacity: round(rand(0.7, 0.98)),
-      twinkle: round(rand(2.8, 5.6)),
-      twinkleDelay: round(-rand(0, 5.6)),
-      x1: round(rand(-14, 14)),
-      y1: round(rand(-10, 10)),
-      x2: round(rand(-14, 14)),
-      y2: round(rand(-10, 10)),
+      top: round(rand(4, 94)),
+      left: round(rand(2, 70)),
+      size: round(bright ? rand(2.8, 3.9) : rand(1.5, 2.7)),
+      opacity: round(bright ? rand(0.86, 1) : rand(0.5, 0.85)),
+      twinkle: round(rand(1.6, 4.8)),
+      twinkleDelay: round(-rand(0, 5)),
+      x1: round(rand(-24, 24)),
+      y1: round(rand(-14, 14)),
+      x2: round(rand(-24, 24)),
+      y2: round(rand(-14, 14)),
       drift,
       driftDelay: round(-rand(0, drift))
     }
   })
+  /* 找出运动最快、闪得最急、幅度最大的那一颗，单独收一点力度，避免它格外抢眼 */
+  const hotScore = (star: Star) =>
+    (11.5 - star.drift) / 6 +
+    (4.8 - star.twinkle) / 3.2 +
+    (Math.abs(star.x1) + Math.abs(star.y1) + Math.abs(star.x2) + Math.abs(star.y2)) / 76
+  const hottestIndex = list.reduce(
+    (best, star, index) => (hotScore(star) > hotScore(list[best]) ? index : best),
+    0
+  )
+  const hottest = list[hottestIndex]
+  list[hottestIndex] = {
+    ...hottest,
+    twinkle: round(hottest.twinkle * 1.3),
+    drift: round(hottest.drift * 1.3),
+    x1: round(hottest.x1 * 0.7),
+    y1: round(hottest.y1 * 0.7),
+    x2: round(hottest.x2 * 0.7),
+    y2: round(hottest.y2 * 0.7),
+    opacity: round(hottest.opacity * 0.9)
+  }
+  return list
 }
 
+/* 四角星光位置/大小/节奏也随机，每次进入星尘都是新布局 */
+const createSparkles = (count: number): Sparkle[] =>
+  Array.from({ length: count }, (_, index) => {
+    const duration = round(rand(3.6, 6.4))
+    return {
+      id: index,
+      top: round(rand(6, 88)),
+      left: round(rand(3, 39)),
+      size: round(rand(6, 12)),
+      duration,
+      delay: round(-rand(0, duration))
+    }
+  })
+
+const STAR_COUNT = 18
+const SPARKLE_COUNT = 4
 const flakes = ref(createFlakes(props.snowCount))
 const drops = ref(createDrops(props.rainCount))
-const stars = ref(createStars(16))
+const stars = ref(createStars(STAR_COUNT))
+const sparkles = ref(createSparkles(SPARKLE_COUNT))
 
 /* 氛围形粒子：圆环、实心星、空心星混排，尺寸偏大、透明度偏低，单独成主题 */
 function shuffle<T>(items: T[]): T[] {
@@ -259,10 +307,10 @@ const respawnShape = (id: number) => {
   )
 }
 
-/* 流星：降频保留，切进星尘时另有一颗立即划过。
-   SHOW_METEOR 控制是否还有低频循环，METEOR_CYCLE 越大出现越少。 */
+/* 流星：每 ~20s 划过一颗，切进星尘时另有一颗立即划过。
+   SHOW_METEOR 控制是否还有循环，METEOR_CYCLE 越大出现越少。 */
 const SHOW_METEOR = true
-const METEOR_CYCLE = 26
+const METEOR_CYCLE = 20
 
 const randomMeteor = (): Meteor => {
   const tilt = round(rand(6, 18))
@@ -297,7 +345,8 @@ watch(
     else if (theme === 'rain') drops.value = createDrops(props.rainCount)
     else if (theme === 'ambient') shapes.value = createShapes(15)
     else if (theme === 'stars') {
-      stars.value = createStars(16)
+      stars.value = createStars(STAR_COUNT)
+      sparkles.value = createSparkles(SPARKLE_COUNT)
       meteor.value = randomMeteor()
     }
   }
@@ -344,6 +393,14 @@ const starStyle = (star: Star) => ({
   '--dy2': `${star.y2}px`,
   '--dr': `${star.drift}s`,
   '--dr-delay': `${star.driftDelay}s`
+})
+
+const sparkleStyle = (sparkle: Sparkle) => ({
+  '--left': `${sparkle.left}%`,
+  '--top': `${sparkle.top}%`,
+  '--size': `${sparkle.size}px`,
+  '--dur': `${sparkle.duration}s`,
+  '--delay': `${sparkle.delay}s`
 })
 
 const shapeStyle = (shape: Shape) => ({
@@ -422,9 +479,12 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
             class="atm-dot"
             :style="starStyle(star)"
           ></i>
-          <i class="atm-sparkle sp1"></i>
-          <i class="atm-sparkle sp2"></i>
-          <i class="atm-sparkle sp3"></i>
+          <i
+            v-for="sparkle in sparkles"
+            :key="`sparkle-${sparkle.id}`"
+            class="atm-sparkle"
+            :style="sparkleStyle(sparkle)"
+          ></i>
           <span
             v-if="SHOW_METEOR"
             class="atm-meteor"
@@ -818,11 +878,13 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
 @keyframes atm-dot-twinkle {
   0%,
   100% {
-    opacity: 0.32;
+    opacity: 0.2;
+    scale: 0.82;
   }
 
   50% {
     opacity: var(--op, 0.9);
+    scale: 1.14;
   }
 }
 
@@ -842,38 +904,17 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
   }
 }
 
-/* 四角星光：在星点之间点几颗真正的星星，错峰亮起、轻微转动 */
+/* 星光：在星点之间点几颗真正的星星，位置/大小/节奏随机，错峰亮起、轻微转动 */
 .atm-sparkle {
   position: absolute;
+  top: var(--top, 20%);
+  left: var(--left, 10%);
+  width: var(--size, 9px);
+  height: var(--size, 9px);
   background: var(--sparkle) center / contain no-repeat;
   opacity: 0.5;
-  animation: atm-sparkle 6s ease-in-out infinite;
-}
-
-.atm-sparkle.sp1 {
-  top: 16%;
-  left: 8%;
-  width: 11px;
-  height: 11px;
-  animation-delay: -0.8s;
-}
-
-.atm-sparkle.sp2 {
-  top: 64%;
-  left: 21%;
-  width: 7px;
-  height: 7px;
-  animation-duration: 7.5s;
-  animation-delay: -3.4s;
-}
-
-.atm-sparkle.sp3 {
-  top: 36%;
-  left: 37%;
-  width: 8px;
-  height: 8px;
-  animation-duration: 5s;
-  animation-delay: -5.1s;
+  animation: atm-sparkle var(--dur, 5s) ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
 }
 
 @keyframes atm-sparkle {

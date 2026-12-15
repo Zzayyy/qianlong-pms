@@ -413,7 +413,10 @@ const userSubtitle = computed(() => {
 })
 
 /* ---------------- 标签右键菜单 ---------------- */
-type TabCtxAction = 'close' | 'others' | 'left' | 'right' | 'all'
+type TabCtxAction = 'refresh' | 'close' | 'others' | 'left' | 'right' | 'all'
+
+/** 每个标签页的刷新计数：拼进 RouterView 的 key，变化即重建页面并重新拉取数据。 */
+const tabRefresh = reactive<Record<string, number>>({})
 
 const ctxMenu = reactive({ visible: false, x: 0, y: 0, tab: null as TabItem | null })
 const ctxMenuEl = ref<HTMLElement | null>(null)
@@ -439,7 +442,7 @@ const openContextMenu = async (event: MouseEvent, tab: TabItem) => {
   await nextTick()
   const margin = 8
   const width = ctxMenuEl.value?.offsetWidth ?? 156
-  const height = ctxMenuEl.value?.offsetHeight ?? 190
+  const height = ctxMenuEl.value?.offsetHeight ?? 226
   ctxMenu.x = Math.max(margin, Math.min(event.clientX, window.innerWidth - width - margin))
   ctxMenu.y = Math.max(margin, Math.min(event.clientY, window.innerHeight - height - margin))
 }
@@ -472,11 +475,18 @@ const closeAllTabs = () => {
   else go(target)
 }
 
+/** 刷新标签页（含被 keep-alive 缓存的页面）：重建组件实例并重新加载数据。 */
+const refreshTab = async (tab: TabItem) => {
+  tabRefresh[tab.path] = (tabRefresh[tab.path] || 0) + 1
+  if (route.path !== tab.path) await router.push(tab.path)
+}
+
 const runCtxAction = (action: TabCtxAction) => {
   const tab = ctxMenu.tab
   ctxMenu.visible = false
   if (!tab) return
-  if (action === 'close') closeTab(tab)
+  if (action === 'refresh') void refreshTab(tab)
+  else if (action === 'close') closeTab(tab)
   else if (action === 'others') closeOtherTabs(tab)
   else if (action === 'left') closeSideTabs(tab, 'left')
   else if (action === 'right') closeSideTabs(tab, 'right')
@@ -910,6 +920,15 @@ const markAllNotices = async () => {
             type="button"
             class="tab-ctx-item"
             role="menuitem"
+            @click="runCtxAction('refresh')"
+          >
+            刷新
+          </button>
+          <div class="tab-ctx-sep" aria-hidden="true"></div>
+          <button
+            type="button"
+            class="tab-ctx-item"
+            role="menuitem"
             :disabled="ctxSingle"
             @click="runCtxAction('close')"
           >
@@ -959,7 +978,7 @@ const markAllNotices = async () => {
         <RouterView v-slot="{ Component: viewComponent }">
           <transition name="page" mode="out-in">
             <keep-alive :include="cachedViews" :max="8">
-              <component :is="viewComponent" :key="route.path" />
+              <component :is="viewComponent" :key="`${route.path}:${tabRefresh[route.path] || 0}`" />
             </keep-alive>
           </transition>
         </RouterView>

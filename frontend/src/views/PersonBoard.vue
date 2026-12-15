@@ -219,6 +219,15 @@ const onFilterChange = () => {
   load()
 }
 
+/** 选中总公司（根节点）时默认勾上「含下级部门」，避免总公司无直属人员时列表空白。 */
+const onDeptChange = () => {
+  const current = flatDepts.value.find((item) => String(item.id) === deptId.value)
+  if (current && (!current.parentId || String(current.parentId) === '0')) {
+    includeSub.value = true
+  }
+  onFilterChange()
+}
+
 const onSizeChange = () => {
   pageNum.value = 1
   load()
@@ -258,10 +267,16 @@ onMounted(async () => {
           :data="deptOptions"
           default-expand-all
           filterable
+          check-strictly
           placeholder="选择部门"
-          @change="onFilterChange"
+          @change="onDeptChange"
         />
-        <el-checkbox v-model="includeSub" size="small" @change="onFilterChange">
+        <el-checkbox
+          v-model="includeSub"
+          size="small"
+          :disabled="deptId === ALL_DEPT"
+          @change="onFilterChange"
+        >
           含下级部门
         </el-checkbox>
         <el-select v-model="days" class="days-select" @change="onFilterChange">

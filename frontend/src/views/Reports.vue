@@ -522,6 +522,12 @@ const loadDepts = async () => {
   } catch {
     flatDepts.value = []
   }
+  // 全公司数据范围（管理员 / 公司领导 / PMO / 产品总监）默认看全部可见部门；
+  // 部门领导等受限账号默认看本部门。
+  if (flatDepts.value.length > 1 && store.profile?.allScope) {
+    deptId.value = ALL_DEPT
+    return
+  }
   const own = String(store.profile?.deptId || '')
   if (flatDepts.value.some((item) => String(item.id) === own)) {
     deptId.value = own
@@ -560,6 +566,15 @@ const loadBoard = async () => {
 const onScopeChange = () => {
   rejectPage.value = 1
   void loadBoard()
+}
+
+/** 选中总公司（根节点）时默认勾上「含下级部门」，避免总公司无直属项目时看板空白。 */
+const onDeptChange = () => {
+  const current = flatDepts.value.find((item) => String(item.id) === deptId.value)
+  if (current && (!current.parentId || String(current.parentId) === '0')) {
+    includeSub.value = true
+  }
+  onScopeChange()
 }
 
 /* ------------------------------ 项目下钻 ------------------------------ */
@@ -638,12 +653,20 @@ onMounted(async () => {
             :data="deptOptions"
             default-expand-all
             filterable
+            check-strictly
             placeholder="选择部门"
-            @change="onScopeChange"
+            @change="onDeptChange"
           />
         </div>
         <div class="ops-actions">
-          <el-checkbox v-model="includeSub" size="small" @change="onScopeChange">含下级部门</el-checkbox>
+          <el-checkbox
+            v-model="includeSub"
+            size="small"
+            :disabled="deptId === ALL_DEPT"
+            @change="onScopeChange"
+          >
+            含下级部门
+          </el-checkbox>
           <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="loadBoard" />
         </div>
       </div>
