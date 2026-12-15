@@ -1128,9 +1128,9 @@ export interface WorkbenchData {
 /** 工作台聚合：统计、我的项目、我负责的问题、催办与相关动态。 */
 export const workbench = () => get<WorkbenchData>('/reports/workbench')
 
-/** 最新动态：`mine` 与我相关，`company` 全公司（需公司看板权限）。 */
-export const workbenchActivities = (scope: 'mine' | 'company') =>
-  get<WorkbenchActivity[]>('/reports/activities', { scope })
+/** 最新动态：`mine` 与我相关，`company` 全公司；`limit` 后端最大 30。 */
+export const workbenchActivities = (scope: 'mine' | 'company', limit?: number) =>
+  get<WorkbenchActivity[]>('/reports/activities', limit ? { scope, limit } : { scope })
 
 /** 公司看板；`days` 仅影响趋势区间（KPI 与表格为实时指标）。 */
 export const companyBoard = (days = 30) =>

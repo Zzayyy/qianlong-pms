@@ -89,6 +89,38 @@ const switchActivityScope = (scope: 'mine' | 'company') => {
   if (scope === 'company' && !companyLoaded.value) {
     void loadCompanyActivities()
   }
+  if (feedMoreVisible.value) void loadFeedMore(scope)
+}
+
+/** 「查看更多」抽屉：两种范围都用同一个抽屉，懒加载最近 30 条 */
+const FEED_MORE_LIMIT = 30
+const feedMoreVisible = ref(false)
+const feedMoreLoading = ref(false)
+const feedMoreActivities = ref<WorkbenchActivity[]>([])
+let feedMoreSeq = 0
+
+const loadFeedMore = async (scope: 'mine' | 'company' = activityScope.value) => {
+  const seq = ++feedMoreSeq
+  feedMoreLoading.value = true
+  try {
+    const rows = (await workbenchActivities(scope, FEED_MORE_LIMIT)) || []
+    if (seq !== feedMoreSeq) return
+    feedMoreActivities.value = rows
+  } catch {
+    if (seq === feedMoreSeq) feedMoreActivities.value = []
+  } finally {
+    if (seq === feedMoreSeq) feedMoreLoading.value = false
+  }
+}
+
+const openFeedMore = () => {
+  feedMoreVisible.value = true
+  void loadFeedMore(activityScope.value)
+}
+
+const goFromFeedMore = (activity: WorkbenchActivity) => {
+  feedMoreVisible.value = false
+  go(activityPath(activity))
 }
 
 const loadWorkbench = async () => {
@@ -939,10 +971,68 @@ const go = (target: string) => {
               </button>
             </div>
             <p v-else-if="!feedLoading" class="card-empty">暂无动态。</p>
+            <button
+              v-if="activities.length >= 8 && !feedLoading"
+              type="button"
+              class="feed-more-btn"
+              @click="openFeedMore"
+            >
+              查看更多
+              <ArrowRight :size="12" :stroke-width="2" />
+            </button>
           </div>
         </section>
       </aside>
     </div>
+
+    <el-drawer v-model="feedMoreVisible" title="最新动态" size="min(520px, 94vw)">
+      <div class="feed-more">
+        <div class="feed-more-bar">
+          <div class="feed-scope">
+            <button
+              type="button"
+              :class="{ 'is-active': activityScope === 'mine' }"
+              @click="switchActivityScope('mine')"
+            >
+              与我相关
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': activityScope === 'company' }"
+              @click="switchActivityScope('company')"
+            >
+              全公司
+            </button>
+          </div>
+        </div>
+        <div v-loading="feedMoreLoading" class="feed-box">
+          <div v-if="feedMoreActivities.length" class="feed">
+            <button
+              v-for="activity in feedMoreActivities"
+              :key="activity.id"
+              type="button"
+              class="feed-item"
+              @click="goFromFeedMore(activity)"
+            >
+              <span class="feed-dot" :class="`is-${activity.tone}`"></span>
+              <span class="feed-copy">
+                <span class="feed-line">
+                  <b>{{ activity.operatorName }}</b>
+                  {{ activity.action }}
+                  <i :class="activity.issueType === 'PROD' ? 'is-prod' : 'is-bug'">
+                    {{ activity.typeLabel }}
+                  </i>
+                  <em>{{ activity.issueNo }}</em>
+                </span>
+                <span class="feed-title">{{ activity.title }}</span>
+              </span>
+              <span class="feed-time">{{ shortTime(activity.time) }}</span>
+            </button>
+          </div>
+          <p v-else-if="!feedMoreLoading" class="card-empty">暂无动态。</p>
+        </div>
+      </div>
+    </el-drawer>
 
     <el-dialog
       v-model="quickConfigVisible"
@@ -2047,6 +2137,57 @@ const go = (target: string) => {
   font-size: 10.5px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+.feed-more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--pms-line-soft);
+  background: transparent;
+  color: var(--pms-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.feed-more-btn:hover {
+  color: var(--pms-primary-deep);
+}
+
+.feed-more {
+  padding: 4px 20px 20px;
+}
+
+.feed-more-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.feed-more-bar .feed-scope {
+  margin-left: 0;
+}
+
+.feed-more .feed-item {
+  padding: 9px 6px;
+}
+
+.feed-more .feed-title {
+  white-space: normal;
+  line-height: 1.5;
+}
+
+@media (max-width: 768px) {
+  .feed-more {
+    padding: 4px 14px 16px;
+  }
 }
 
 /* ------------------------------ 响应式 ------------------------------ */
