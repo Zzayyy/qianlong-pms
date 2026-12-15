@@ -1000,7 +1000,10 @@ const pickedCount = computed(() => (selectedKey.value ? 1 : 0))
 const dayTargets = ref<WorklogDayTarget[]>([])
 
 const loadDayTargets = async () => {
-  if (!canCreate.value) return
+  if (!canCreate.value || !form.logDate) {
+    dayTargets.value = []
+    return
+  }
   try {
     const rows = await worklogDayTargets(form.logDate)
     dayTargets.value = Array.isArray(rows) ? rows : []
@@ -1333,6 +1336,12 @@ const cancelEdit = () => {
 }
 
 const loadDaySummary = async () => {
+  // 日期被清空时不发请求，避免后端因缺少 logDate 报 422
+  if (!form.logDate) {
+    dayTargets.value = []
+    daySummary.value = null
+    return
+  }
   // 日期一变，左栏「已写」标记与当日清单同步刷新
   void loadDayTargets()
   try {
@@ -1355,6 +1364,10 @@ const dayStrip = computed(() => {
 })
 
 const validateForm = () => {
+  if (!form.logDate) {
+    ElMessage.warning('请选择日期')
+    return false
+  }
   if (isProjectType(form.logType)) {
     if (!form.items.length) {
       ElMessage.warning('请从左侧选择一个项目或问题')
