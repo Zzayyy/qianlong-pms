@@ -11,8 +11,8 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from pms.audit.archive import DEFAULT_KEEP_MONTHS, archive_audit
 from pms.audit.lock import DEFAULT_TTL_SECONDS, acquire, release
+from pms.audit.retention import DEFAULT_KEEP_MONTHS, purge_audit
 from pms.common.logging import get_logger
 from pms.core.database import get_session_factory
 from pms.notice import mail as mail_service
@@ -229,15 +229,15 @@ async def job_change_sla(_session: AsyncSession | None = None) -> int:
     return count
 
 
-async def job_archive_audit(keep_months: int | None = None) -> dict[str, Any]:
-    """审计表按月归档：把超出保留期的日志搬入月份归档表。"""
+async def job_cleanup_audit(keep_months: int | None = None) -> dict[str, Any]:
+    """审计日志过期清理：删除超出保留期的操作审计与登录日志。"""
     factory = get_session_factory()
     async with factory() as session:
         config = ConfigService(session)
         months = keep_months or await config.get_int(AUDIT_KEEP_MONTHS_KEY) or DEFAULT_KEEP_MONTHS
-        report = await archive_audit(session, keep_months=months)
+        report = await purge_audit(session, keep_months=months)
     logger.info(
-        "审计归档完成：搬移 %s 行，涉及 %s 张表",
+        "审计日志清理完成：删除 %s 行，涉及 %s 张表",
         report["total"],
         len(report["tables"]),
     )
@@ -333,9 +333,9 @@ async def _sla_exclusive() -> Any:
     return await run_exclusive("change_sla", job_change_sla)
 
 
-async def _archive_exclusive() -> Any:
-    """审计表按月归档（带分布式锁）。"""
-    return await run_exclusive("audit_archive", job_archive_audit)
+async def _audit_cleanup_exclusive() -> Any:
+    """审计日志过期清理（带分布式锁）。"""
+    return await run_exclusive("audit_cleanup", job_cleanup_audit)
 
 
 async def _weekly_exclusive() -> Any:
@@ -392,10 +392,10 @@ def build_scheduler() -> AsyncIOScheduler:
         replace_existing=True,
     )
     scheduler.add_job(
-        _archive_exclusive,
+        _audit_cleanup_exclusive,
         CronTrigger(day=1, hour=3, minute=0),
-        id="audit_archive",
-        name="审计表按月归档（每月 1 日 03:00）",
+        id="audit_cleanup",
+        name="审计日志过期清理（每月 1 日 03:00）",
         replace_existing=True,
     )
     scheduler.add_job(

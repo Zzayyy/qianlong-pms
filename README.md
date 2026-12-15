@@ -134,9 +134,9 @@ py -3.12 backend/scripts/start.py --check            # 只做环境自检，不�
   读操作仅失败与权限拒绝），口令令牌脱敏、**独立事务**、可按 `sys:log:view` 查询；前端「审计留痕」页
 - **多实例定时任务去重**：`t_sys_job_lock` 分布式锁（抢占 / 续期 / 过期接管），任务由 `run_exclusive` 包装，
   开关 `job.enabled` 与 TTL `job.lock.ttlSeconds` 后台可调
-- **审计表按月归档**：`backend/src/pms/audit/archive.py` + `backend/scripts/archive_audit.py` —— 按月把超出保留期的
-  `t_sys_operate_log` / `t_sys_login_log` 搬入 `_YYYYMM` 月份表（同结构），支持预演；
-  保留期 `audit.keepMonths` 默认 12 个月，每月 1 日 03:00 自动执行（多实例去重），也可接口/前端手动触发
+- **审计日志保留期清理**：`backend/src/pms/audit/retention.py` + `backend/scripts/cleanup_audit.py` —— 按保留期
+  `audit.keepMonths`（默认 12 个月，含当月）直接删除 `t_sys_operate_log` / `t_sys_login_log` 的过期行，不再按月建归档表；
+  每月 1 日 03:00 自动执行（多实例去重），支持 CLI 预演；审计页只保留查询，不提供手动清理入口
 - **运行体验验收（v1.1.11）**：真实服务端到端 44 项断言全通过；修复 6 项缺陷
   （立项审批 500、Redis 降级阻塞 2s/次、`/worklogs/stats` 路由被抢、登出令牌未失效、
   PM 无法评估变更、商机阶段脏值）。看板 6.17s → **0.06s**，全量测试 186s → **9.3s**

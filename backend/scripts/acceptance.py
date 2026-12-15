@@ -373,7 +373,7 @@ def run() -> None:
         r = c.get(f"{BASE}/api/v1/dicts/project_status", headers=ah)
         check("数据字典可查", code_of(r) == 0, str(code_of(r)))
 
-        # 12. 审计留痕与归档
+        # 12. 审计留痕
         r = c.get(f"{BASE}/api/v1/audit/operate-logs?pageNum=1&pageSize=5", headers=ah)
         logs = data_of(r).get("list", [])
         check("操作审计可查（含本次写操作）", code_of(r) == 0 and len(logs) > 0, f"{data_of(r).get('total')} 条")
@@ -381,8 +381,6 @@ def run() -> None:
         login_logs = data_of(r).get("list", [])
         has_fail = any(x.get("status") == "FAIL" for x in login_logs)
         check("登录日志可查（含失败记录）", code_of(r) == 0 and has_fail, f"{len(login_logs)} 条")
-        r = c.post(f"{BASE}/api/v1/audit/archive", json={"keepMonths": 12, "dryRun": True}, headers=ah)
-        check("审计归档预演", code_of(r) == 0 and data_of(r).get("dryRun") is True, str(data_of(r)))
 
         # 13. 登出与令牌失效
         r = c.post(f"{BASE}/api/v1/auth/logout", json={"token": dev_token}, headers=dh)

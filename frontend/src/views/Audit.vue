@@ -1,16 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshCw } from 'lucide-vue-next'
 import {
-  archiveAudit,
-  auditArchivePolicy,
   listAuditModules,
   listLoginLogs,
-  listOperateLogs,
-  type ArchiveReport
+  listOperateLogs
 } from '@/api'
-import { useUserStore } from '@/stores/user'
 
 interface OperateLog {
   id: string
@@ -41,10 +36,6 @@ interface LoginLog {
 }
 
 type TagType = 'success' | 'warning' | 'info' | 'danger'
-
-const store = useUserStore()
-/** 归档会搬移并删除主表数据，需要与后端一致的 sys:config 权限。 */
-const canArchive = computed(() => store.has('sys:config'))
 
 /** 窄屏精简分页控件，避免页码与每页条数挤在一行重叠。 */
 const isNarrow = ref(false)
@@ -223,83 +214,6 @@ const prettyParams = computed(() => {
   }
 })
 
-/* ------------------------------ 按月归档 ------------------------------ */
-const archiveVisible = ref(false)
-const keepMonths = ref(12)
-const previewing = ref(false)
-const archiving = ref(false)
-const preview = ref<ArchiveReport | null>(null)
-
-const TABLE_LABELS: Record<string, string> = {
-  t_sys_operate_log: '操作审计',
-  t_sys_login_log: '登录日志'
-}
-
-const previewRows = computed(() => {
-  const tables = preview.value?.tables || {}
-  return Object.entries(tables).flatMap(([table, months]) =>
-    Object.entries(months).map(([month, count]) => ({
-      table: TABLE_LABELS[table] || table,
-      month,
-      count
-    }))
-  )
-})
-
-const canExecute = computed(
-  () => !!preview.value && preview.value.dryRun && preview.value.total > 0
-)
-
-const openArchive = () => {
-  preview.value = null
-  archiveVisible.value = true
-}
-
-const runPreview = async () => {
-  previewing.value = true
-  try {
-    preview.value = await archiveAudit({ keepMonths: keepMonths.value, dryRun: true })
-    const total = preview.value.total || 0
-    if (total) {
-      ElMessage.success(`预演完成：${total} 行将被归档`)
-    } else {
-      ElMessage.info('当前没有超出保留期的日志')
-    }
-  } catch {
-    /* 错误提示由请求拦截器统一弹出 */
-  } finally {
-    previewing.value = false
-  }
-}
-
-const runArchive = async () => {
-  if (!canExecute.value || !preview.value) return
-  try {
-    await ElMessageBox.confirm(
-      `将把 ${preview.value.total} 行早于 ${preview.value.cutoff} 的日志搬入月份归档表，并从主表删除。该操作不可自动撤销，确认继续？`,
-      '执行归档',
-      { type: 'warning', confirmButtonText: '执行归档', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  archiving.value = true
-  try {
-    const report = await archiveAudit({ keepMonths: keepMonths.value, dryRun: false })
-    preview.value = report
-    ElMessage.success(`已归档 ${report.total} 行`)
-    if (tab.value === 'login') {
-      await loadLogin()
-    } else {
-      await loadOperate()
-    }
-  } catch {
-    /* 错误提示由请求拦截器统一弹出 */
-  } finally {
-    archiving.value = false
-  }
-}
-
 const loadModules = async () => {
   try {
     modules.value = (await listAuditModules()) || []
@@ -308,21 +222,11 @@ const loadModules = async () => {
   }
 }
 
-const loadPolicy = async () => {
-  try {
-    const policy = await auditArchivePolicy()
-    keepMonths.value = policy.keepMonths || policy.defaultKeepMonths || 12
-  } catch {
-    /* 读取策略失败时沿用默认保留月数 */
-  }
-}
-
 onMounted(() => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
   loadOperate()
   loadModules()
-  loadPolicy()
 })
 
 onUnmounted(() => window.removeEventListener('resize', syncWidth))
@@ -337,14 +241,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span>共 {{ operateTotal }} 条记录</span>
             <div class="table-actions">
               <el-button circle size="small" :icon="RefreshCw" title="刷新" @click="refresh" />
-              <el-button
-                v-if="canArchive"
-                size="small"
-                title="按保留期把过期日志搬入月份归档表（t_sys_*_YYYYMM）"
-                @click="openArchive"
-              >
-                按月归档
-              </el-button>
             </div>
           </div>
           <div class="filter-grid">
@@ -598,62 +494,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
       </div>
     </el-drawer>
-
-    <el-dialog
-      v-model="archiveVisible"
-      title="审计表按月归档"
-      width="90%"
-      style="max-width: 720px"
-    >
-      <el-alert
-        type="warning"
-        :closable="false"
-        show-icon
-        title="归档会把超出保留期的日志搬入月份表（t_sys_*_YYYYMM），并从主表删除。建议先预演确认影响行数。"
-      />
-      <div class="archive-form">
-        <span>保留最近</span>
-        <el-input-number v-model="keepMonths" :min="1" :max="120" :disabled="archiving" />
-        <span>个月（含当月），更早的数据按月归档</span>
-      </div>
-      <div class="archive-actions">
-        <el-button :loading="previewing" :disabled="archiving" @click="runPreview">预演</el-button>
-        <el-button
-          type="warning"
-          :loading="archiving"
-          :disabled="!canExecute"
-          @click="runArchive"
-        >
-          执行归档
-        </el-button>
-      </div>
-
-      <template v-if="preview">
-        <el-divider content-position="left">
-          {{ preview.dryRun ? '预演结果' : '归档结果' }} · 分界 {{ preview.cutoff }}
-        </el-divider>
-        <el-empty v-if="!previewRows.length" description="没有需要归档的数据" :image-size="72" />
-        <template v-else>
-          <el-table :data="previewRows" size="small" max-height="240">
-            <el-table-column prop="table" label="审计表" min-width="160" />
-            <el-table-column prop="month" label="月份" width="120" />
-            <el-table-column label="行数" width="100" align="right">
-              <template #default="{ row }">{{ row.count }}</template>
-            </el-table-column>
-          </el-table>
-          <p class="archive-total">合计 {{ preview.total }} 行</p>
-        </template>
-      </template>
-
-      <template #footer>
-        <el-button @click="archiveVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <style scoped>
-/* 列表右上角的操作（刷新 / 按月归档），与「共 N 条记录」同一行 */
+/* 列表右上角的操作（刷新），与「共 N 条记录」同一行 */
 .table-actions {
   display: flex;
   align-items: center;
@@ -785,30 +630,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-all;
-}
-
-/* ---------------- 归档 ---------------- */
-.archive-form {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 16px 0 4px;
-  font-size: 13px;
-  color: var(--pms-text-2);
-}
-
-.archive-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.archive-total {
-  margin: 10px 0 0;
-  font-size: 12.5px;
-  color: var(--pms-text-2);
-  text-align: right;
 }
 
 @media (max-width: 768px) {

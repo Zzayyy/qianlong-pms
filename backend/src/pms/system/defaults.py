@@ -108,7 +108,7 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "job.enabled": "定时任务总开关；true=启用，多实例通过数据库锁去重执行",
     "job.lock.ttlSeconds": "定时任务锁租期（秒），超时未释放可由其他实例接管",
     # 审计留痕
-    "audit.keepMonths": "操作日志/登录日志保留月数，超期数据按月归档到历史表",
+    "audit.keepMonths": "操作日志/登录日志保留月数，超期数据由定时任务清理",
     # 工作日志
     "worklog.daily.deadlineHour": "当日提交截止小时；该时刻前提交算「及时」，24=当日 24:00",
     "worklog.backfill.maxDays": "允许补填最近多少天（日志日期选择范围）",

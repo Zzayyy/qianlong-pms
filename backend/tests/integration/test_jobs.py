@@ -13,8 +13,8 @@ from pms.core.database import get_session_factory
 from pms.jobs import (
     build_scheduler,
     job_aggregate_daily,
-    job_archive_audit,
     job_change_sla,
+    job_cleanup_audit,
     job_remind_worklogs,
 )
 from pms.org.models import SysDept, SysUser
@@ -36,7 +36,7 @@ def _last_weekday() -> str:
 
 
 def test_scheduler_jobs() -> None:
-    """调度器装配全部任务（催办 / 当日提醒 / 聚合 / 进度 / 变更 / 归档 / 邮件 / 周报）。"""
+    """调度器装配全部任务（催办 / 当日提醒 / 聚合 / 进度 / 变更 / 清理 / 邮件 / 周报）。"""
     scheduler = build_scheduler()
     jobs = {job.id: job.name for job in scheduler.get_jobs()}
     assert set(jobs) == {
@@ -45,12 +45,12 @@ def test_scheduler_jobs() -> None:
         "report_aggregate",
         "progress_refresh",
         "change_sla",
-        "audit_archive",
+        "audit_cleanup",
         "mail_dispatch",
         "weekly_generate",
         "weekly_personal_generate",
     }
-    assert "归档" in jobs["audit_archive"]
+    assert "清理" in jobs["audit_cleanup"]
     assert "进度" in jobs["progress_refresh"]
     assert "15:00" in jobs["worklog_remind_today"]
 
@@ -188,8 +188,8 @@ async def test_change_sla_job_runs() -> None:
     assert await job_change_sla() >= 0
 
 
-async def test_archive_job_respects_keep_months() -> None:
-    """保留期很长时不搬移任何数据，任务返回归档报告。"""
-    report = await job_archive_audit(keep_months=120)
+async def test_audit_cleanup_job_respects_keep_months() -> None:
+    """保留期很长时不删除任何数据，任务返回清理报告。"""
+    report = await job_cleanup_audit(keep_months=120)
     assert report["total"] == 0
     assert report["tables"] == {}

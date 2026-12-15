@@ -4,7 +4,7 @@
 - 操作审计：模块 / 结果 / 操作人 / 关键字（操作、URL、参数、traceId）/ 时间范围
 - 登录日志：账号（模糊）/ 状态 / 时间范围
 
-写操作由 `pms.audit.middleware` 自动留痕，本模块只负责查询与按月归档。
+写操作由 `pms.audit.middleware` 自动留痕，本模块只负责查询。
 """
 
 from __future__ import annotations
@@ -13,17 +13,14 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from pms.audit.archive import ARCHIVE_TABLES, DEFAULT_KEEP_MONTHS, archive_audit
 from pms.common.exceptions import ParamError
 from pms.common.response import ok, paged
 from pms.core.context import AuthContext
 from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
 from pms.org.models import SysOperateLog, SysUser
-from pms.system.config_service import ConfigService
 from pms.system.models import SysLoginLog
 
 router = APIRouter(prefix="/api/v1", tags=["审计留痕"])
@@ -253,43 +250,3 @@ async def list_login_logs(
         pagination.page_size,
     )
 
-
-@router.get("/audit/archive/policy", summary="审计归档策略")
-async def archive_policy(
-    session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("sys:log:view"))],
-) -> object:
-    """返回当前保留月数（`audit.keepMonths`）与参与归档的表。"""
-    keep_months = await ConfigService(session).get_int("audit.keepMonths")
-    del context
-    return ok(
-        {
-            "keepMonths": max(1, keep_months),
-            "defaultKeepMonths": DEFAULT_KEEP_MONTHS,
-            "tables": list(ARCHIVE_TABLES),
-        }
-    )
-
-
-class ArchiveIn(BaseModel):
-    """归档入参。"""
-
-    keepMonths: int | None = Field(default=None, ge=1, le=120)
-    dryRun: bool = True
-
-
-@router.post("/audit/archive", summary="审计表按月归档")
-async def archive_logs(
-    body: ArchiveIn,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("sys:config"))],
-) -> object:
-    """手动归档：默认预演（`dryRun=true`），确认后再置 false 真正搬移。"""
-    keep_months = body.keepMonths or await ConfigService(session).get_int("audit.keepMonths")
-    report = await archive_audit(
-        session,
-        keep_months=max(1, keep_months),
-        dry_run=body.dryRun,
-    )
-    del context
-    return ok(report)
