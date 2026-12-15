@@ -217,14 +217,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     <div class="pms-card">
       <div class="toolbar">
         <div class="toolbar-filters">
-          <el-input
-            v-model="keyword"
-            class="filter-keyword"
-            placeholder="按产品名称 / 编码 / 版本搜索"
-            clearable
-            @keyup.enter="onSearch"
-            @clear="onSearch"
-          />
           <el-select
             v-model="filterCategory"
             class="filter-category"
@@ -253,8 +245,18 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               :value="value"
             />
           </el-select>
-          <el-button @click="onSearch">查询</el-button>
-          <el-button @click="resetFilters">重置</el-button>
+          <el-input
+            v-model="keyword"
+            class="filter-keyword"
+            placeholder="按产品名称 / 编码 / 版本搜索"
+            clearable
+            @keyup.enter="onSearch"
+            @clear="onSearch"
+          />
+          <div class="filter-actions">
+            <el-button type="primary" @click="onSearch">查询</el-button>
+            <el-button @click="resetFilters">重置</el-button>
+          </div>
         </div>
         <div class="toolbar-actions">
           <el-button
@@ -454,12 +456,22 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .filter-keyword {
-  width: 260px;
+  flex: 1 1 240px;
+  min-width: 180px;
+  max-width: 360px;
 }
 
 .filter-category,
 .filter-status {
+  flex: 0 0 140px;
   width: 140px;
+}
+
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }
 
 .toolbar-actions {
@@ -566,7 +578,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .filter-keyword,
   .filter-category,
   .filter-status {
+    flex: 1 1 100%;
     width: 100%;
+    max-width: none;
+  }
+
+  .filter-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
   }
 
   .toolbar-actions {

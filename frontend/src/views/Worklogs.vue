@@ -3893,8 +3893,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .filter-row :deep(.f-keyword) {
-  flex: 1 1 220px;
+  flex: 1 1 240px;
   min-width: 180px;
+  max-width: 360px;
 }
 
 .filter-row :deep(.el-date-editor),
@@ -3907,7 +3908,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -4433,6 +4433,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .filter-row :deep(.f-keyword) {
     flex: 1 1 100%;
     min-width: 0;
+    max-width: none;
   }
 
   .filter-actions {

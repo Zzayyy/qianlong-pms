@@ -804,7 +804,7 @@ watch(
       </div>
 
       <div class="filter-row">
-        <!-- 项目筛选最常用，放首位；关键字搜索放第三，减少误触搜索框 -->
+        <!-- 项目筛选最常用，放首位；关键字搜索放在所有筛选项之后 -->
         <el-select
           v-if="!embedded"
           v-model="filters.projectId"
@@ -829,15 +829,6 @@ watch(
         >
           <el-option v-for="(label, value) in typeLabels" :key="value" :label="label" :value="value" />
         </el-select>
-        <el-input
-          v-model="filters.keyword"
-          class="f-keyword"
-          :size="embedded ? 'small' : 'default'"
-          placeholder="变更号 / 标题"
-          clearable
-          @keyup.enter="search"
-          @clear="search"
-        />
         <el-select
           v-if="approvalEnabled && activeOrigin !== 'INLINE'"
           v-model="filters.level"
@@ -870,6 +861,15 @@ watch(
         >
           仅紧急
         </el-checkbox>
+        <el-input
+          v-model="filters.keyword"
+          class="f-keyword"
+          :size="embedded ? 'small' : 'default'"
+          placeholder="变更号 / 标题"
+          clearable
+          @keyup.enter="search"
+          @clear="search"
+        />
         <div class="filter-actions">
           <el-button
             type="primary"
@@ -1613,8 +1613,9 @@ watch(
 }
 
 .filter-row :deep(.f-keyword) {
-  flex: 1 1 220px;
-  min-width: 170px;
+  flex: 1 1 240px;
+  min-width: 180px;
+  max-width: 360px;
 }
 
 .filter-row :deep(.f-project) {
@@ -1642,7 +1643,6 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -1973,6 +1973,7 @@ watch(
   .filter-row :deep(.f-status) {
     flex: 1 1 100%;
     min-width: 0;
+    max-width: none;
   }
 
   .filter-actions {

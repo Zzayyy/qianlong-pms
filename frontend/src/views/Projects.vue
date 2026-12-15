@@ -5404,6 +5404,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .filter-row :deep(.f-keyword) {
   flex: 1 1 240px;
   min-width: 180px;
+  max-width: 360px;
 }
 
 /* 「全部 / 我负责 / 我参与」范围胶囊：固定在筛选行最前，不参与伸缩 */
@@ -5443,7 +5444,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -7480,6 +7480,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .filter-row > * {
     flex: 1 1 100%;
     min-width: 0;
+  }
+
+  .filter-row :deep(.f-keyword) {
+    max-width: none;
   }
 
   .filter-actions {

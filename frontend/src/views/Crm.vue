@@ -1340,14 +1340,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
       <!-- 客户筛选 -->
       <div v-if="tab === 'customers'" class="filter-row">
-        <el-input
-          v-model="customerFilter.keyword"
-          class="f-keyword"
-          placeholder="名称 / 编码 / 联系人 / 手机"
-          clearable
-          @keyup.enter="searchCustomers"
-          @clear="searchCustomers"
-        />
         <el-select
           v-model="customerFilter.status"
           class="f-status"
@@ -1376,6 +1368,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :value="item.value"
           />
         </el-select>
+        <el-input
+          v-model="customerFilter.keyword"
+          class="f-keyword"
+          placeholder="名称 / 编码 / 联系人 / 手机"
+          clearable
+          @keyup.enter="searchCustomers"
+          @clear="searchCustomers"
+        />
         <div class="filter-actions">
           <el-button type="primary" :loading="customerLoading" @click="searchCustomers">
             查询
@@ -1386,14 +1386,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
       <!-- 商机筛选 -->
       <div v-else-if="tab === 'opportunities'" class="filter-row">
-        <el-input
-          v-model="oppFilter.keyword"
-          class="f-keyword"
-          placeholder="商机名称 / 编号"
-          clearable
-          @keyup.enter="searchOpps"
-          @clear="searchOpps"
-        />
         <el-select-v2
           v-model="oppFilter.customerId"
           class="f-customer"
@@ -1431,6 +1423,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :value="item.value"
           />
         </el-select>
+        <el-input
+          v-model="oppFilter.keyword"
+          class="f-keyword"
+          placeholder="商机名称 / 编号"
+          clearable
+          @keyup.enter="searchOpps"
+          @clear="searchOpps"
+        />
         <div class="filter-actions">
           <el-button type="primary" :loading="oppLoading" @click="searchOpps">查询</el-button>
           <el-button @click="resetOppFilter">重置</el-button>
@@ -1439,14 +1439,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
       <!-- 原始需求筛选 -->
       <div v-else class="filter-row">
-        <el-input
-          v-model="reqFilter.keyword"
-          class="f-keyword"
-          placeholder="需求名称 / 编号"
-          clearable
-          @keyup.enter="searchRequirements"
-          @clear="searchRequirements"
-        />
         <el-select-v2
           v-model="reqFilter.customerId"
           class="f-customer"
@@ -1484,6 +1476,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :value="item.value"
           />
         </el-select>
+        <el-input
+          v-model="reqFilter.keyword"
+          class="f-keyword"
+          placeholder="需求名称 / 编号"
+          clearable
+          @keyup.enter="searchRequirements"
+          @clear="searchRequirements"
+        />
         <div class="filter-actions">
           <el-button type="primary" :loading="reqLoading" @click="searchRequirements">
             查询
@@ -2989,6 +2989,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .filter-row :deep(.f-keyword) {
   flex: 1 1 240px;
   min-width: 180px;
+  max-width: 360px;
 }
 
 .filter-row :deep(.f-customer) {
@@ -3012,7 +3013,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -3552,6 +3552,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   .filter-row :deep(.f-level) {
     flex: 1 1 100%;
     min-width: 0;
+    max-width: none;
   }
 
   .filter-actions {

@@ -548,13 +548,6 @@ onMounted(async () => {
           class="f-dept"
           @change="onDeptChange"
         />
-        <el-checkbox
-          v-model="includeSub"
-          :disabled="!deptId"
-          @change="onIncludeSubChange"
-        >
-          含下级部门
-        </el-checkbox>
         <el-select
           v-model="status"
           clearable
@@ -591,6 +584,13 @@ onMounted(async () => {
           @change="onPersonalKeywordChange"
         />
         <div class="filter-actions">
+          <el-checkbox
+            v-if="deptId"
+            v-model="includeSub"
+            @change="onIncludeSubChange"
+          >
+            含下级部门
+          </el-checkbox>
           <el-button @click="resetFilters">重置</el-button>
           <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="load" />
         </div>
