@@ -490,7 +490,7 @@ onUnmounted(() => {
           @keyup.enter="onSearch"
           @clear="onSearch"
         />
-        <el-button @click="onSearch">查询</el-button>
+        <el-button type="primary" @click="onSearch">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </div>
       <el-table :data="rows" row-key="id" size="small" :empty-text="`暂无${pageTitle}`">

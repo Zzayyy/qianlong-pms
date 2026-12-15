@@ -42,6 +42,65 @@ export const escapeHtml = (text: string) =>
 /** 内容里是否已经带标签（历史数据是纯文本，需要区分渲染方式）。 */
 export const isHtml = (text: string) => /<\/?[a-z][a-z0-9]*[\s/>]/i.test(String(text || ''))
 
+/** 校验并规范化文字颜色：只接受十六进制或 rgb/rgba()，其余一律丢弃。 */
+const safeColorValue = (raw: string) => {
+  const value = raw.trim()
+  if (!value) return ''
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) return value.toLowerCase()
+  const match = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d*\.?\d+))?\s*\)$/i.exec(
+    value
+  )
+  if (!match) return ''
+  const channels = [match[1], match[2], match[3]].map(Number)
+  if (channels.some((item) => item < 0 || item > 255)) return ''
+  if (match[4] === undefined) return `rgb(${channels.join(', ')})`
+  const alpha = Number(match[4])
+  if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) return ''
+  return `rgba(${channels.join(', ')}, ${alpha})`
+}
+
+/** 校验字号：只接受 10–36px，其余单位/取值一律丢弃。 */
+const safeFontSizeValue = (raw: string) => {
+  const match = /^(\d{1,2}(?:\.\d{1,2})?)px$/i.exec(raw.trim())
+  if (!match) return ''
+  const size = Number(match[1])
+  if (!Number.isFinite(size) || size < 10 || size > 36) return ''
+  return `${Number(size.toFixed(2))}px`
+}
+
+/** 从内联 style 里只取合法的 color / font-size 声明，其余样式属性忽略。 */
+const spanStyleFromStyle = (style: string) => {
+  let color = ''
+  let fontSize = ''
+  for (const declaration of style.split(';')) {
+    const index = declaration.indexOf(':')
+    if (index < 0) continue
+    const property = declaration.slice(0, index).trim().toLowerCase()
+    const value = declaration.slice(index + 1)
+    if (property === 'color') {
+      const safe = safeColorValue(value)
+      if (safe) color = safe
+    } else if (property === 'font-size') {
+      const safe = safeFontSizeValue(value)
+      if (safe) fontSize = safe
+    }
+  }
+  return [
+    color ? `color: ${color}` : '',
+    fontSize ? `font-size: ${fontSize}` : ''
+  ]
+    .filter(Boolean)
+    .join('; ')
+}
+
+/** 递归移除注释节点：剪贴板富文本里常带 StartFragment / EndFragment 等注释标记。 */
+const stripComments = (node: Node) => {
+  Array.from(node.childNodes).forEach((child) => {
+    if (child.nodeType === 8) child.remove()
+    else if (child.hasChildNodes()) stripComments(child)
+  })
+}
+
 /** 富文本 → 可安全 v-html 的片段：白名单标签 + 白名单属性。 */
 export const sanitizeHtml = (raw: string) => {
   const source = String(raw || '')
@@ -55,9 +114,14 @@ export const sanitizeHtml = (raw: string) => {
       element.replaceWith(...Array.from(element.childNodes))
       return
     }
+    let spanStyle = ''
     Array.from(element.attributes).forEach((attr) => {
       const name = attr.name.toLowerCase()
       const value = attr.value || ''
+      if (name === 'style') {
+        spanStyle = spanStyleFromStyle(value)
+        return
+      }
       if (name === 'data-file-id') {
         if (!/^\d+$/.test(value)) element.removeAttribute(attr.name)
         return
@@ -80,7 +144,8 @@ export const sanitizeHtml = (raw: string) => {
       if (name === 'alt') return
       element.removeAttribute(attr.name)
     })
-    element.removeAttribute('style')
+    if (spanStyle) element.setAttribute('style', spanStyle)
+    else element.removeAttribute('style')
     element.removeAttribute('class')
   })
   // 没有来源也没有附件 ID 的图片是废图，直接去掉
@@ -89,7 +154,9 @@ export const sanitizeHtml = (raw: string) => {
     const pending = img.getAttribute('data-pending')
     if (!fileId && pending === null) img.remove()
   })
-  return doc.body.innerHTML
+  stripComments(doc.body)
+  // 剪贴板 HTML 常带换行缩进，剪掉首尾空白避免每次粘贴都多出一个空格
+  return doc.body.innerHTML.trim()
 }
 
 /** 纯文本 / 富文本统一转成单行文本（列表摘要、字数统计用）。 */

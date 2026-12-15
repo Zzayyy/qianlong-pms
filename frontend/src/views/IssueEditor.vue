@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { ArrowLeft, CloudUpload } from 'lucide-vue-next'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowLeft, ChevronDown, CloudUpload } from 'lucide-vue-next'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import {
   createIssue,
@@ -21,7 +21,8 @@ import {
   buildSaveHtml,
   fillPendingImages,
   inlineImageIds,
-  plainToHtml
+  plainToHtml,
+  sanitizeHtml
 } from '@/utils/richText'
 import { useUserStore } from '@/stores/user'
 
@@ -242,6 +243,167 @@ const onEditorImage = async (file: File) => {
   editorRef.value?.insertImage({ url: pendingImages.value[index].url, pending: index })
 }
 
+/* ------------------------------ 描述模板（个人级，保存在本机浏览器） ------------------------------ */
+interface DescriptionTemplate {
+  id: string
+  name: string
+  html: string
+  updatedAt: number
+}
+
+const DESC_TPL_LIMIT = 20
+const tplManageVisible = ref(false)
+const descTemplates = ref<DescriptionTemplate[]>([])
+
+/** 按账号分开存，同一浏览器切换账号不会串模板 */
+const templatesKey = () => `pms_issue_desc_templates_${store.profile?.id || 'anon'}`
+
+const loadTemplates = () => {
+  try {
+    const raw = localStorage.getItem(templatesKey())
+    const saved: unknown = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(saved)) {
+      descTemplates.value = []
+      return
+    }
+    descTemplates.value = saved
+      .filter(
+        (item): item is DescriptionTemplate =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as DescriptionTemplate).id === 'string' &&
+          typeof (item as DescriptionTemplate).name === 'string' &&
+          typeof (item as DescriptionTemplate).html === 'string'
+      )
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        html: sanitizeHtml(item.html).replace(/<img\b[^>]*>/gi, ''),
+        updatedAt: Number(item.updatedAt) || 0
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  } catch {
+    descTemplates.value = []
+  }
+}
+
+const persistTemplates = () => {
+  try {
+    localStorage.setItem(templatesKey(), JSON.stringify(descTemplates.value))
+  } catch {
+    ElMessage.warning('浏览器本地存储不可用，模板未能保存')
+  }
+}
+
+const htmlText = (html: string) => {
+  const box = document.createElement('div')
+  box.innerHTML = html
+  return (box.textContent || '').trim()
+}
+
+const descriptionHasContent = () => {
+  const html = String(form.description || '')
+  return /<img\b/i.test(html) || Boolean(htmlText(html))
+}
+
+const templatePreview = (html: string) => {
+  const text = htmlText(html).replace(/\s+/g, ' ')
+  return text.length > 42 ? `${text.slice(0, 42)}…` : text || '（空模板）'
+}
+
+/** 保存当前描述为模板：只保留文字结构，截图不随模板保存 */
+const saveDescriptionTemplate = async () => {
+  if (!canEditContent.value) return
+  const html = sanitizeHtml(String(form.description || ''))
+    .replace(/<img\b[^>]*>/gi, '')
+    .trim()
+  if (!htmlText(html)) {
+    ElMessage.warning('请先填写描述内容（图片不会保存到模板）')
+    return
+  }
+  let name = ''
+  try {
+    const result = await ElMessageBox.prompt('模板只保存文字内容，不会保存截图。', '保存为模板', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputPlaceholder: '如：前端页面 Bug 通用描述',
+      inputValidator: (value: string) => {
+        const text = String(value || '').trim()
+        if (!text) return '请输入模板名称'
+        if (text.length > 30) return '模板名称不超过 30 个字'
+        return true
+      }
+    })
+    name = String(result.value || '').trim()
+  } catch {
+    return
+  }
+  const existing = descTemplates.value.find((item) => item.name === name)
+  if (existing) {
+    try {
+      await ElMessageBox.confirm(`已有同名模板「${name}」，是否覆盖？`, '覆盖模板', {
+        type: 'warning',
+        confirmButtonText: '覆盖',
+        cancelButtonText: '取消'
+      })
+    } catch {
+      return
+    }
+  } else if (descTemplates.value.length >= DESC_TPL_LIMIT) {
+    ElMessage.warning(`最多保存 ${DESC_TPL_LIMIT} 个模板，请先删除不用的模板`)
+    return
+  }
+  const next: DescriptionTemplate = {
+    id: existing?.id || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    html,
+    updatedAt: Date.now()
+  }
+  descTemplates.value = [next, ...descTemplates.value.filter((item) => item.id !== next.id)]
+  persistTemplates()
+  ElMessage.success(existing ? `已覆盖模板「${name}」` : `已保存模板「${name}」`)
+}
+
+/** 选择模板：内容非空时先确认再整体覆盖 */
+const applyDescriptionTemplate = async (command: string | number | object) => {
+  if (!canEditContent.value) return
+  const key = String(command)
+  if (key === '__manage__') {
+    tplManageVisible.value = true
+    return
+  }
+  const template = descTemplates.value.find((item) => item.id === key)
+  if (!template) return
+  if (descriptionHasContent()) {
+    try {
+      await ElMessageBox.confirm(
+        `应用模板「${template.name}」会覆盖当前描述内容，继续？`,
+        '应用模板',
+        { type: 'warning', confirmButtonText: '覆盖并应用', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+  form.description = template.html
+  ElMessage.success(`已应用模板「${template.name}」`)
+}
+
+const removeDescriptionTemplate = async (template: DescriptionTemplate) => {
+  try {
+    await ElMessageBox.confirm(`删除模板「${template.name}」？`, '删除模板', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  descTemplates.value = descTemplates.value.filter((item) => item.id !== template.id)
+  persistTemplates()
+  ElMessage.success('模板已删除')
+}
+
 /** 附件（文档类）上传：编辑态立即上传，新建态暂存到保存时 */
 const onDocPick = () => docUploadRef.value?.click()
 const onDocsPicked = async (event: Event) => {
@@ -453,7 +615,10 @@ const revokePendingUrls = () => {
   pendingImages.value = []
 }
 
-onMounted(load)
+onMounted(() => {
+  loadTemplates()
+  void load()
+})
 
 onBeforeUnmount(revokePendingUrls)
 </script>
@@ -483,7 +648,7 @@ onBeforeUnmount(revokePendingUrls)
               placeholder="一句话说清问题，如：订单列表导出 500"
             />
           </div>
-          <div class="field">
+          <div class="field" :class="{ 'span-full': !isProd }">
             <label>所属项目 <em v-if="!isProd">*</em></label>
             <!-- Bug 只列未结束的项目；生产问题分「进行中 / 已结束」两组，已结束的沉到下面 -->
             <el-select
@@ -691,7 +856,40 @@ onBeforeUnmount(revokePendingUrls)
             :disabled="!canEditContent"
             placeholder="问题：&#10;（现象、复现步骤、影响范围）&#10;&#10;期望：&#10;（期望的正确结果）&#10;&#10;可直接粘贴或拖入截图"
             @image="onEditorImage"
-          />
+          >
+            <template #toolbar-extra="{ disabled }">
+              <span class="tpl-sep" aria-hidden="true"></span>
+              <el-dropdown trigger="click" :disabled="disabled" @command="applyDescriptionTemplate">
+                <button type="button" class="tpl-btn" :disabled="disabled" @mousedown.prevent>
+                  应用模板
+                  <ChevronDown :size="12" :stroke-width="2" />
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-for="tpl in descTemplates" :key="tpl.id" :command="tpl.id">
+                      {{ tpl.name }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="!descTemplates.length" disabled>
+                      暂无已保存模板
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="descTemplates.length" divided command="__manage__">
+                      管理模板…
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <button
+                type="button"
+                class="tpl-btn"
+                :disabled="disabled"
+                title="把当前描述保存为可复用模板"
+                @mousedown.prevent
+                @click="saveDescriptionTemplate"
+              >
+                保存为模板
+              </button>
+            </template>
+          </RichTextEditor>
           <span v-if="uploading" class="field-tip">图片上传中…</span>
         </div>
       </div>
@@ -703,6 +901,26 @@ onBeforeUnmount(revokePendingUrls)
         </el-button>
       </div>
     </div>
+
+    <el-dialog
+      v-model="tplManageVisible"
+      title="描述模板管理"
+      width="90%"
+      style="max-width: 560px"
+    >
+      <el-empty v-if="!descTemplates.length" description="暂无已保存的描述模板" :image-size="64" />
+      <ul v-else class="tpl-list">
+        <li v-for="tpl in descTemplates" :key="tpl.id" class="tpl-item">
+          <div class="tpl-item-main">
+            <b>{{ tpl.name }}</b>
+            <span>{{ templatePreview(tpl.html) }}</span>
+          </div>
+          <el-button link type="danger" size="small" @click="removeDescriptionTemplate(tpl)">
+            删除
+          </el-button>
+        </li>
+      </ul>
+    </el-dialog>
   </div>
 </template>
 
@@ -894,6 +1112,84 @@ onBeforeUnmount(revokePendingUrls)
 
 .hidden-input {
   display: none;
+}
+
+/* 编辑器工具栏里的「应用模板 / 保存为模板」：比图标按钮多字宽，高度与工具栏一致 */
+.tpl-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--pms-line);
+}
+
+.tpl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: var(--pms-surface);
+  color: var(--pms-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.tpl-btn:hover:not(:disabled) {
+  border-color: var(--pms-primary);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.tpl-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tpl-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.tpl-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 7px;
+  background: var(--pms-bg-soft);
+}
+
+.tpl-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tpl-item-main b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.tpl-item-main span {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .action-bar {

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import {
+  ALargeSmall,
+  Baseline,
   Bold,
   Italic,
   ImagePlus,
@@ -33,9 +35,35 @@ const emit = defineEmits<{
 
 const editorRef = ref<HTMLDivElement>()
 const imageInputRef = ref<HTMLInputElement>()
+const colorPopoverRef = ref<{ hide: () => void } | null>(null)
+const sizePopoverRef = ref<{ hide: () => void } | null>(null)
 const activeMarks = ref<Record<string, boolean>>({})
-/** 编辑区是否为空：空的时候在占位层显示提示（图片也算内容，不能只看文字） */
+/** 编辑器是否为空：空的时候在占位层显示提示（图片也算内容，不能只看文字） */
 const isEmpty = ref(true)
+
+/** 常用文字颜色：正文高亮用，避免自由取色导致整段描述花掉 */
+const COLOR_PALETTE = [
+  { label: '红色', value: '#d64545' },
+  { label: '橙色', value: '#e67e22' },
+  { label: '金色', value: '#c98a12' },
+  { label: '绿色', value: '#2f9e62' },
+  { label: '青色', value: '#0f9b8e' },
+  { label: '蓝色', value: '#2f6fed' },
+  { label: '紫色', value: '#7a5af8' },
+  { label: '灰色', value: '#667085' }
+]
+
+/** 常用字号；默认字号与详情页正文一致（13px） */
+const FONT_SIZE_PRESETS = [
+  { label: '12px', value: '12px' },
+  { label: '14px', value: '14px' },
+  { label: '16px', value: '16px' },
+  { label: '18px', value: '18px' },
+  { label: '20px', value: '20px' },
+  { label: '24px', value: '24px' }
+]
+const DEFAULT_FONT_SIZE = '13px'
+const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'UL', 'OL', 'BLOCKQUOTE'])
 
 const refreshEmpty = () => {
   const editor = editorRef.value
@@ -90,6 +118,83 @@ const refreshMarks = () => {
     }
   }
   activeMarks.value = marks
+}
+
+/** 部分浏览器给文字上色会生成已废弃的 <font color>，统一改成 <span style="color:...">。 */
+const normalizeColorTags = (root: HTMLElement) => {
+  root.querySelectorAll('font').forEach((font) => {
+    const color = font.getAttribute('color') || font.style.color
+    const span = document.createElement('span')
+    if (color) span.setAttribute('style', `color: ${color}`)
+    span.innerHTML = font.innerHTML
+    font.replaceWith(span)
+  })
+}
+
+/** 给选中的文字上色；传空字符串恢复编辑器默认文字颜色。 */
+const applyColor = (color: string) => {
+  if (props.disabled) return
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  const target = color || window.getComputedStyle(editor).color
+  document.execCommand('styleWithCSS', false, 'true')
+  document.execCommand('foreColor', false, target)
+  document.execCommand('styleWithCSS', false, 'false')
+  normalizeColorTags(editor)
+  refreshMarks()
+  syncValue()
+  colorPopoverRef.value?.hide()
+}
+
+/** 给选中的文字设置字号：重建选中片段，去掉旧字号后再统一套用新字号。 */
+const applyFontSize = (size: string) => {
+  if (props.disabled) return
+  const editor = editorRef.value
+  if (!editor) return
+  editor.focus()
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount) return
+  const range = selection.getRangeAt(0)
+  if (!editor.contains(range.commonAncestorContainer) || range.collapsed) {
+    sizePopoverRef.value?.hide()
+    return
+  }
+  const fragment = range.cloneContents()
+  fragment.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
+    element.style.removeProperty('font-size')
+    if (!element.getAttribute('style')?.trim()) element.removeAttribute('style')
+  })
+  const holder = document.createElement('div')
+  const nodes = Array.from(fragment.childNodes)
+  const hasBlock = nodes.some(
+    (node) =>
+      node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((node as HTMLElement).tagName)
+  )
+  const wrapSpan = (node: Node) => {
+    const span = document.createElement('span')
+    span.style.fontSize = size
+    span.appendChild(node)
+    return span
+  }
+  if (hasBlock) {
+    nodes.forEach((node) => {
+      const isBlock =
+        node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((node as HTMLElement).tagName)
+      if (isBlock) {
+        ;(node as HTMLElement).style.fontSize = size
+        holder.appendChild(node)
+      } else if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.ELEMENT_NODE) {
+        holder.appendChild(wrapSpan(node))
+      }
+    })
+  } else {
+    holder.appendChild(wrapSpan(fragment))
+  }
+  document.execCommand('insertHTML', false, holder.innerHTML)
+  refreshMarks()
+  syncValue()
+  sizePopoverRef.value?.hide()
 }
 
 /** 在光标处插入一段 HTML（图片、净化后的粘贴内容都走这里）。 */
@@ -226,6 +331,90 @@ defineExpose({ insertImage, focus, insertHtml })
         <Underline :size="15" :stroke-width="2" />
       </button>
       <span class="rich-sep" aria-hidden="true"></span>
+      <el-popover
+        ref="colorPopoverRef"
+        trigger="click"
+        placement="bottom-start"
+        :width="176"
+        :disabled="disabled"
+      >
+        <template #reference>
+          <button
+            type="button"
+            class="rich-btn"
+            title="字体颜色"
+            :disabled="disabled"
+            @mousedown.prevent
+          >
+            <Baseline :size="15" :stroke-width="2" />
+          </button>
+        </template>
+        <div class="rich-colors">
+          <button
+            v-for="color in COLOR_PALETTE"
+            :key="color.value"
+            type="button"
+            class="rich-color"
+            :style="{ color: color.value }"
+            :title="color.label"
+            @mousedown.prevent
+            @click="applyColor(color.value)"
+          >
+            A
+          </button>
+          <button
+            type="button"
+            class="rich-color-reset"
+            title="恢复默认文字颜色"
+            @mousedown.prevent
+            @click="applyColor('')"
+          >
+            默认颜色
+          </button>
+        </div>
+      </el-popover>
+      <el-popover
+        ref="sizePopoverRef"
+        trigger="click"
+        placement="bottom-start"
+        :width="168"
+        :disabled="disabled"
+      >
+        <template #reference>
+          <button
+            type="button"
+            class="rich-btn"
+            title="字体大小"
+            :disabled="disabled"
+            @mousedown.prevent
+          >
+            <ALargeSmall :size="15" :stroke-width="2" />
+          </button>
+        </template>
+        <div class="rich-sizes">
+          <button
+            v-for="item in FONT_SIZE_PRESETS"
+            :key="item.value"
+            type="button"
+            class="rich-size-btn"
+            :title="`字号 ${item.value}`"
+            @mousedown.prevent
+            @click="applyFontSize(item.value)"
+          >
+            {{ item.label }}
+          </button>
+          <button
+            type="button"
+            class="rich-color-reset"
+            title="恢复默认字号"
+            @mousedown.prevent
+            @click="applyFontSize(DEFAULT_FONT_SIZE)"
+          >
+            默认大小
+          </button>
+        </div>
+      </el-popover>
+      <span class="rich-sep" aria-hidden="true"></span>
       <button
         type="button"
         class="rich-btn"
@@ -262,6 +451,7 @@ defineExpose({ insertImage, focus, insertHtml })
       >
         <RemoveFormatting :size="15" :stroke-width="2" />
       </button>
+      <slot name="toolbar-extra" :insert-html="insertHtml" :disabled="disabled" />
     </div>
 
     <div class="rich-body-wrap">
@@ -346,6 +536,80 @@ defineExpose({ insertImage, focus, insertHtml })
 }
 
 .rich-btn.is-on {
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.rich-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rich-colors {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.rich-sizes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.rich-size-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: var(--pms-surface);
+  color: var(--pms-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.rich-size-btn:hover {
+  border-color: var(--pms-primary);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.rich-color {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: var(--pms-surface);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.rich-color:hover {
+  border-color: currentColor;
+  background: var(--pms-bg-soft);
+}
+
+.rich-color-reset {
+  grid-column: 1 / -1;
+  height: 28px;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: var(--pms-surface);
+  color: var(--pms-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.rich-color-reset:hover {
+  border-color: var(--pms-primary);
   background: var(--pms-primary-weak);
   color: var(--pms-primary-deep);
 }
