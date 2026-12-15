@@ -252,7 +252,7 @@ const ACTIONS: Record<string, QuickAction> = {
   },
   'weekly-personal': {
     key: 'weekly-personal',
-    label: '生成周总结',
+    label: '生成我的周总结',
     to: '/weeklies?generate=personal',
     icon: FileText,
     permission: 'weekly:view',
@@ -260,7 +260,7 @@ const ACTIONS: Record<string, QuickAction> = {
   },
   'weekly-project': {
     key: 'weekly-project',
-    label: '生成周报',
+    label: '生成项目周报',
     to: '/weeklies?generate=project',
     icon: Sparkles,
     permission: 'weekly:view',
@@ -951,7 +951,7 @@ const go = (target: string) => {
       :close-on-click-modal="false"
     >
       <p class="quick-config-tip">
-        勾选要显示在工作台的入口，最多 {{ quickLimit }} 个；无权限或系统未开启的功能不会出现在这里。
+        勾选要显示在工作台的快捷入口，最多 {{ quickLimit }} 个。
       </p>
       <el-checkbox-group v-model="quickDraft" :max="quickLimit" class="quick-picker">
         <el-checkbox
@@ -977,7 +977,7 @@ const go = (target: string) => {
           >
             恢复角色默认
           </el-button>
-          <span class="quick-config-count">已选 {{ quickDraft.length }} / {{ quickLimit }}</span>
+          <span class="quick-config-count">已选 {{ quickDraft.length }} / {{ permittedActions.length }}</span>
           <el-button @click="quickConfigVisible = false">取消</el-button>
           <el-button type="primary" @click="saveQuickConfig">保存</el-button>
         </div>

@@ -397,7 +397,7 @@ onMounted(load)
                 {{ allMenusOn ? '全部关闭' : '全部开启' }}
               </el-button>
             </div>
-            <p class="section-tip">工作台、我的消息、我的邮件对所有角色常显，不需配置。</p>
+            <p class="section-tip">工作台、消息通知、我的邮件对所有角色常显，不需配置。</p>
             <div v-for="group in menuGroups" :key="group.key" class="perm-group">
               <div class="group-head">
                 <span class="group-title">{{ group.label }}</span>

@@ -10,6 +10,7 @@ import {
   readNotices,
   type NoticeItem
 } from '@/api'
+import { noticeRouteOf } from '@/utils/notice'
 
 const router = useRouter()
 
@@ -75,12 +76,8 @@ const markRead = async (row: any) => {
 
 const openNotice = async (row: any) => {
   if (!row.readStatus) await markRead(row)
-  const bizType = String(row.bizType || '')
-  if (bizType === 'WORKLOG' || bizType === 'WORKLOG_REMINDER') router.push('/worklogs')
-  else if (bizType === 'CHANGE') router.push('/changes')
-  else if (bizType === 'PROJECT' && row.bizId) router.push(`/projects/${row.bizId}`)
-  else if (bizType === 'ISSUE_BUG' && row.bizId) router.push(`/bugs/${row.bizId}`)
-  else if (bizType === 'ISSUE_PROD' && row.bizId) router.push(`/prod-issues/${row.bizId}`)
+  const target = noticeRouteOf(row)
+  if (target) router.push(target)
 }
 
 const markAll = async () => {
