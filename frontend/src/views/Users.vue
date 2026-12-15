@@ -558,7 +558,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </template>
             </el-dropdown>
             <div v-else class="op-actions">
-              <el-button size="small" :disabled="!canManage" @click="openEdit(row)">编辑</el-button>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :disabled="!canManage"
+                @click="openEdit(row)"
+              >
+                编辑
+              </el-button>
               <el-button
                 link
                 type="primary"

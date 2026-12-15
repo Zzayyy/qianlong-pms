@@ -18,7 +18,7 @@ const rows = ref<NoticeItem[]>([])
 const loading = ref(false)
 const markingAll = ref(false)
 const total = ref(0)
-const page = reactive({ pageNum: 1, pageSize: 10 })
+const page = reactive({ pageNum: 1, pageSize: 20 })
 const filters = reactive({ unreadOnly: false, noticeType: '', keyword: '' })
 
 const TYPE_LABEL: Record<string, string> = {
