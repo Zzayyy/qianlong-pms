@@ -97,6 +97,7 @@ const form = reactive({
   priority: 'MEDIUM',
   ownerId: '',
   foundDate: nowDateTime(),
+  expectFinishDate: '',
   remark: '',
   rejectable: false,
   notifyOwner: true
@@ -140,15 +141,25 @@ const productRequired = computed(() => isProd.value && (!form.projectId || proje
 
 /**
  * 能否修改提报内容（标题 / 描述 / 归属 / 严重程度 / 发现日期）。
- * 与后端一致：提报人和问题管理员可以，负责人只能改负责人、优先级和备注。
+ * 与后端一致：提报人和问题管理员可以，负责人只能改负责人、优先级、预计完成时间、备注。
  */
 const reporterId = ref('')
+const ownerId = ref('')
+const issueStatus = ref('')
 const canEditContent = computed(
   () =>
     !isEdit.value ||
     options.value.canManage ||
     (Boolean(reporterId.value) && reporterId.value === String(store.profile?.id || ''))
 )
+/** 预计完成时间由负责人填写/调整；未指派时提报人可临时填，关闭后锁定。 */
+const canEditExpect = computed(() => {
+  if (!isEdit.value || issueStatus.value === 'CLOSED') return false
+  const me = String(store.profile?.id || '')
+  if (options.value.canManage) return true
+  if (ownerId.value) return ownerId.value === me
+  return Boolean(reporterId.value) && reporterId.value === me
+})
 const projectLabel = (item: { projectName: string; projectCode: string; status?: string }) =>
   `${item.projectName}（${item.projectCode}）${
     CLOSED_STATUSES.has(String(item.status || '')) ? ' · 已结束' : ''
@@ -466,7 +477,10 @@ const loadDetail = async () => {
   form.severity = data.severity || 'MEDIUM'
   form.priority = data.priority || 'MEDIUM'
   form.ownerId = data.ownerId ? String(data.ownerId) : ''
+  ownerId.value = data.ownerId ? String(data.ownerId) : ''
+  issueStatus.value = String(data.status || '')
   form.foundDate = normalizeDateTime(data.foundDate) || form.foundDate
+  form.expectFinishDate = data.expectFinishDate ? String(data.expectFinishDate).slice(0, 10) : ''
   form.remark = data.remark || ''
   form.rejectable = Boolean(data.rejectable)
   canUpload.value = data.canUpload !== false
@@ -562,10 +576,11 @@ const save = async () => {
     let targetId = issueId.value
     let mailCount = 0
     if (isEdit.value) {
-      // 负责人只能改处理相关字段：只回传这三项，提报内容保持不动
-      const patch = canEditContent.value
-        ? payload
+      // 负责人只能改处理相关字段：只回传这些项，提报内容保持不动
+      const patch: Record<string, unknown> = canEditContent.value
+        ? { ...payload }
         : { ownerId: payload.ownerId, priority: payload.priority, remark: payload.remark }
+      if (canEditExpect.value) patch.expectFinishDate = form.expectFinishDate || ''
       await updateIssue(targetId, patch)
       for (const item of pendingDocs.value) await uploadOne(targetId, item.file)
       pendingDocs.value = []
@@ -634,7 +649,7 @@ onBeforeUnmount(revokePendingUrls)
 
     <div class="pms-card editor-card">
       <p v-if="isEdit && !canEditContent" class="edit-scope-tip">
-        负责人可调整负责人、优先级和备注；标题、描述、归属与严重程度由提报人维护
+        负责人可调整负责人、优先级、预计处理完成时间与备注；标题、描述、归属与严重程度由提报人维护
       </p>
       <div class="editor-body">
         <div class="form-grid">
@@ -780,6 +795,24 @@ onBeforeUnmount(revokePendingUrls)
               :disabled="!canEditContent"
               placeholder="选择日期时间"
             />
+          </div>
+          <div v-if="isEdit" class="field">
+            <label>预计处理完成</label>
+            <el-date-picker
+              v-model="form.expectFinishDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY-MM-DD"
+              :disabled="!canEditExpect"
+              placeholder="选择日期"
+            />
+            <span v-if="issueStatus === 'CLOSED'" class="field-tip">
+              问题已关闭，重开后由负责人调整
+            </span>
+            <span v-else-if="!canEditExpect" class="field-tip">
+              仅负责人或问题管理员可填写
+            </span>
+            <span v-else class="field-tip">保存后通知提报人</span>
           </div>
           <div class="field">
             <label>可驳回</label>

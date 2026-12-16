@@ -250,6 +250,22 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
         ),
     },
+    {
+        "eventCode": "ISSUE_DUE_CHANGED",
+        "name": "预计完成时间变更",
+        "message": "Bug / 生产问题预计处理完成时间新增或调整后触发，收件人为提报人",
+        "receiverRoles": "ISSUE_REPORTER",
+        "subject": "【PMS】{{ issue.type }}预计完成时间更新：{{ issue.no }} {{ issue.title }}",
+        "body": (
+            "<p>{{ issue.type }} <b>{{ issue.no }}</b>（{{ issue.title }}）的"
+            "预计处理完成时间已更新。</p>"
+            "<p><b>原预计完成：</b>{{ previousExpectFinishDate }}<br>"
+            "<b>新预计完成：</b>{{ expectFinishDate }}<br>"
+            "<b>操作人：</b>{{ operator.name }}<br>"
+            "<b>时间：</b>{{ time }}</p>"
+            '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
+        ),
+    },
 )
 
 DEFAULT_TEMPLATES: Final[dict[str, dict[str, str]]] = {

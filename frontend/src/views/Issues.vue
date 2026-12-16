@@ -8,6 +8,7 @@ import {
   deleteIssue,
   issueOptions,
   listIssues,
+  updateIssue,
   type IssueFormOptions,
   type IssueItem
 } from '@/api'
@@ -15,6 +16,7 @@ import { htmlToText } from '@/utils/richText'
 import { ISSUE_REJECT_OPTIONS, ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
+import IssueExpectDateDialog from '@/components/IssueExpectDateDialog.vue'
 
 defineOptions({ name: 'IssuesPage' })
 
@@ -146,6 +148,14 @@ const canRejectRow = (row: any) =>
   (canManage.value ||
     (String(row.reporterId || '') === me.value && String(row.ownerId || '') !== me.value))
 
+/** 预计处理完成时间：负责人 / 问题管理员可设，未指派时提报人可临时填；关闭后锁定。 */
+const canEditExpectRow = (row: any) => {
+  if (!row || row.status === 'CLOSED') return false
+  if (canManage.value) return true
+  if (row.ownerId) return String(row.ownerId) === me.value
+  return String(row.reporterId || '') === me.value
+}
+
 const loadOptions = async () => {
   try {
     options.value = await issueOptions()
@@ -206,6 +216,15 @@ const load = async () => {
 const timeText = (value: unknown) => {
   const text = String(value || '').replace('T', ' ').trim()
   return text ? text.slice(0, 16) : '—'
+}
+
+/** 预计完成超期天数：仅未关闭且预计完成日早于今天的按天计。 */
+const expectOverdueDays = (row: any) => {
+  if (!row || row.status === 'CLOSED' || !row.expectFinishDate) return 0
+  const due = Date.parse(`${String(row.expectFinishDate).slice(0, 10)}T23:59:59`)
+  if (!Number.isFinite(due)) return 0
+  const diff = Date.now() - due
+  return diff > 0 ? Math.ceil(diff / 86400000) : 0
 }
 
 /** 处理时间：系统在关闭时自动写入；悬停显示用时，短于一小时也说得清。 */
@@ -319,6 +338,46 @@ const setStatus = async (row: any, status: string, resolution = '') => {
     await load()
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
+  }
+}
+
+/* ------------------------------ 预计处理完成时间快捷设置 ------------------------------ */
+
+const expectVisible = ref(false)
+const expectSaving = ref(false)
+const expectTarget = ref<any>(null)
+const expectDialogTitle = computed(() =>
+  expectTarget.value?.expectFinishDate ? '修改预计处理完成时间' : '设置预计处理完成时间'
+)
+const expectDialogHint = '保存或调整后将通知提报人；仅负责人或问题管理员可修改。'
+
+const openExpectDialog = (row: any) => {
+  if (!canEditExpectRow(row)) {
+    ElMessage.warning('仅负责人或问题管理员可修改预计处理完成时间')
+    return
+  }
+  expectTarget.value = row
+  expectVisible.value = true
+}
+
+const saveExpectDate = async (date: string) => {
+  const row = expectTarget.value
+  if (!row || expectSaving.value) return
+  expectSaving.value = true
+  let saved = false
+  try {
+    await updateIssue(String(row.id), { expectFinishDate: date })
+    saved = true
+    expectVisible.value = false
+    const notifyReporter = String(row.reporterId || '') !== me.value
+    ElMessage.success(
+      notifyReporter ? '预计处理完成时间已更新，已通知提报人' : '预计处理完成时间已更新'
+    )
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    expectSaving.value = false
+    if (saved) await load()
   }
 }
 
@@ -565,6 +624,38 @@ onUnmounted(() => {
         <el-table-column label="工时" width="60" align="right">
           <template #default="{ row }">{{ row.actualHours ? `${row.actualHours}h` : '—' }}</template>
         </el-table-column>
+        <el-table-column label="预计完成" width="104">
+          <template #default="{ row }">
+            <div
+              v-if="row.expectFinishDate"
+              class="due-cell"
+              :class="{ 'is-overdue': expectOverdueDays(row) > 0 }"
+            >
+              <button
+                v-if="canEditExpectRow(row)"
+                type="button"
+                class="due-link"
+                title="修改预计处理完成时间"
+                @click="openExpectDialog(row)"
+              >
+                <span class="due-date">{{ row.expectFinishDate }}</span>
+              </button>
+              <span v-else class="due-date">{{ row.expectFinishDate }}</span>
+              <span v-if="expectOverdueDays(row) > 0" class="overdue-tag">
+                超期 {{ expectOverdueDays(row) }} 天
+              </span>
+            </div>
+            <button
+              v-else-if="canEditExpectRow(row)"
+              type="button"
+              class="due-set"
+              @click="openExpectDialog(row)"
+            >
+              设置
+            </button>
+            <span v-else class="date-line is-empty">未设置</span>
+          </template>
+        </el-table-column>
         <el-table-column label="发现 / 处理" width="168">
           <template #default="{ row }">
             <div class="cell-stack">
@@ -639,6 +730,15 @@ onUnmounted(() => {
         @size-change="onSizeChange"
       />
     </div>
+
+    <IssueExpectDateDialog
+      v-model="expectVisible"
+      :date="expectTarget?.expectFinishDate || ''"
+      :title="expectDialogTitle"
+      :hint="expectDialogHint"
+      :loading="expectSaving"
+      @confirm="saveExpectDate"
+    />
 
     <IssueRejectDialog
       v-model="rejectVisible"
@@ -840,6 +940,61 @@ onUnmounted(() => {
 
 .date-line.is-empty {
   color: var(--pms-text-3);
+}
+
+/* 预计完成：超期标红并附超期天数 */
+.due-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.due-date {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--pms-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.due-link {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.due-link:hover .due-date {
+  color: var(--pms-primary-deep);
+  text-decoration: underline;
+}
+
+.due-set {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--pms-primary);
+  cursor: pointer;
+}
+
+.due-set:hover {
+  color: var(--pms-primary-deep);
+  text-decoration: underline;
+}
+
+.due-cell.is-overdue .due-date {
+  color: var(--pms-danger);
+  font-weight: 600;
+}
+
+.overdue-tag {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--pms-danger);
+  white-space: nowrap;
 }
 
 .num-cell {

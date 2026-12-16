@@ -142,6 +142,23 @@ def _to_datetime(value: object) -> datetime | None:
             raise BizRuleError("发现时间格式无效") from exc
 
 
+def _to_date(value: object) -> date | None:
+    """入参统一成日期；空串返回 None（清空预计完成时间）。"""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError as exc:
+        raise BizRuleError("预计处理完成时间格式无效") from exc
+
+
 async def _display_name(session: AsyncSession, user_id: int) -> str:
     """取人员显示名（历史记录里「指派给谁」用）。"""
     if not user_id:
@@ -260,6 +277,44 @@ async def _notify_issue_email(
         )
     except Exception:  # 邮件失败不影响问题编辑
         logger.exception("问题邮件通知入队失败：%s %s", event_code, issue.id)
+
+
+async def _notify_expect_change(
+    session: AsyncSession,
+    issue: IssIssue,
+    operator_id: int,
+    previous_text: str,
+    new_text: str,
+) -> None:
+    """预计处理完成时间变化后通知提报人（站内 + 邮件）；自己改自己的不打扰。"""
+    reporter_id = int(issue.reporter_id or 0)
+    if not reporter_id or reporter_id == operator_id:
+        return
+    type_label = "生产问题" if issue.issue_type == "PROD" else "Bug"
+    biz_type = "ISSUE_PROD" if issue.issue_type == "PROD" else "ISSUE_BUG"
+    await notice_service.create_notice(
+        session,
+        receiver_id=reporter_id,
+        title=f"{type_label} {issue.issue_no} 预计完成时间已更新",
+        content=(
+            f"{issue.title}：预计处理完成时间 "
+            f"{previous_text or '未设置'} → {new_text or '未设置'}"
+        ),
+        notice_type="SYSTEM",
+        biz_type=biz_type,
+        biz_id=int(issue.id),
+    )
+    await _notify_issue_email(
+        session,
+        "ISSUE_DUE_CHANGED",
+        issue,
+        operator_id,
+        {reporter_id},
+        {
+            "previousExpectFinishDate": previous_text or "未设置",
+            "expectFinishDate": new_text or "未设置",
+        },
+    )
 
 
 def _is_escalated(before: object, after: object) -> bool:
@@ -399,6 +454,7 @@ async def update_issue(
     priority: str | None = None,
     owner_id: int | None = None,
     found_date: str | None = None,
+    expect_finish_date: str | None = None,
     remark: str | None = None,
     project_id: int | None = None,
     product_id: int | None = None,
@@ -407,8 +463,10 @@ async def update_issue(
     """编辑问题内容与指派（项目 / 产品归属可改，类型不可改）。
 
     权限分层：提报人 / 问题管理员可改全部字段；负责人只能改处理相关字段
-    （负责人、优先级、备注、状态），标题 / 描述 / 归属 / 严重程度 / 发现日期 /
-    可驳回属于提报内容，避免处理人把原始问题改得对不上号。
+    （负责人、优先级、预计处理完成时间、备注、状态），标题 / 描述 / 归属 /
+    严重程度 / 发现日期 / 可驳回属于提报内容，避免处理人把原始问题改得对不上号。
+    预计处理完成时间只允许负责人或问题管理员修改（未指派时提报人可临时填），
+    已关闭的问题需重开后才可调整。
     """
     issue = await get_issue(session, issue_id)
     _ensure_can_edit(issue, context, can_manage)
@@ -470,6 +528,27 @@ async def update_issue(
         if new_found != old_found:
             changes.append(("foundDate", old_found, new_found))
             issue.found_date = parsed_found
+    expect_changed = False
+    old_expect_text = ""
+    new_expect_text = ""
+    if expect_finish_date is not None:
+        parsed_expect = _to_date(expect_finish_date)
+        old_expect = issue.expect_finish_date
+        if parsed_expect != old_expect:
+            is_owner = context.user_id == previous_owner
+            is_unassigned_reporter = (
+                not previous_owner
+                and context.user_id == int(issue.reporter_id or 0)
+            )
+            if not (can_manage or is_owner or is_unassigned_reporter):
+                raise DataForbiddenError("仅负责人或问题管理员可修改预计处理完成时间")
+            if issue.status == IssueStatus.CLOSED:
+                raise BizRuleError("问题已关闭，重开后可修改预计处理完成时间")
+            old_expect_text = _date_text(old_expect)
+            new_expect_text = _date_text(parsed_expect)
+            changes.append(("expectFinishDate", old_expect_text, new_expect_text))
+            issue.expect_finish_date = parsed_expect
+            expect_changed = True
     if remark is not None and remark != issue.remark:
         changes.append(("remark", issue.remark, remark))
         issue.remark = remark
@@ -503,6 +582,10 @@ async def update_issue(
                 "owner": {"name": new_owner_name},
                 "previousOwner": previous_owner_name,
             },
+        )
+    if expect_changed:
+        await _notify_expect_change(
+            session, issue, context.user_id, old_expect_text, new_expect_text
         )
     if _is_escalated(previous_severity, issue.severity) or _is_escalated(
         previous_priority, issue.priority

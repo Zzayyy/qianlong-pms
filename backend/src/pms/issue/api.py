@@ -72,6 +72,7 @@ class IssueUpdateIn(BaseModel):
     priority: str | None = None
     ownerId: int | None = None
     foundDate: str | None = None
+    expectFinishDate: str | None = None
     remark: str | None = None
     projectId: int | None = None
     productId: int | None = None
@@ -209,6 +210,7 @@ def _out(
         "reporterId": issue.reporter_id,
         "reporterName": reporter_name,
         "foundDate": service._date_text(issue.found_date),
+        "expectFinishDate": service._date_text(issue.expect_finish_date),
         "closeDate": service._date_text(issue.close_date),
         "resolvedBy": issue.resolved_by,
         "resolvedAt": service._date_text(issue.resolved_at),
@@ -613,6 +615,7 @@ async def update_issue(
         priority=data["priority"],
         owner_id=data["ownerId"],
         found_date=data["foundDate"],
+        expect_finish_date=data["expectFinishDate"],
         remark=data["remark"],
         project_id=data["projectId"],
         product_id=data["productId"],

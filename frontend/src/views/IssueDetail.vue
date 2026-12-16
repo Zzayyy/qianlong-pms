@@ -10,6 +10,7 @@ import {
   downloadIssueFile,
   issueAttachmentUrl,
   issueDetail,
+  updateIssue,
   uploadIssueFile,
   type IssueDetailData
 } from '@/api'
@@ -18,6 +19,7 @@ import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/
 import { setPageTitle } from '@/utils/pageTitle'
 import { useUserStore } from '@/stores/user'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
+import IssueExpectDateDialog from '@/components/IssueExpectDateDialog.vue'
 
 defineOptions({ name: 'IssueDetailPage' })
 
@@ -52,6 +54,7 @@ const FIELD_LABEL: Record<string, string> = {
   ownerId: '负责人',
   projectId: '项目',
   foundDate: '发现时间',
+  expectFinishDate: '预计处理完成',
   remark: '备注',
   status: '状态',
   resolution: '关闭结论',
@@ -128,6 +131,15 @@ const openInlineImage = (event: MouseEvent) => {
 }
 
 const severityMeta = (value: string) => SEVERITY[value] || SEVERITY.MEDIUM
+/** 预计完成超期天数：仅未关闭且预计完成日早于今天的按天计。 */
+const expectOverdueDays = computed(() => {
+  const row = detail.value
+  if (!row || row.status === 'CLOSED' || !row.expectFinishDate) return 0
+  const due = Date.parse(`${String(row.expectFinishDate).slice(0, 10)}T23:59:59`)
+  if (!Number.isFinite(due)) return 0
+  const diff = Date.now() - due
+  return diff > 0 ? Math.ceil(diff / 86400000) : 0
+})
 const statusMeta = (value: string): DictItem =>
   STATUS[value] || { label: value || '—', type: 'info' }
 /** 已关闭问题的关闭结论；未关闭或旧数据为空时返回 null。 */
@@ -147,6 +159,14 @@ const canEdit = computed(() => {
     String(row.reporterId || '') === me.value ||
     String(row.ownerId || '') === me.value
   )
+})
+/** 预计处理完成时间：负责人 / 问题管理员可设，未指派时提报人可临时填；关闭后锁定。 */
+const canEditExpect = computed(() => {
+  const row = detail.value
+  if (!row || row.status === 'CLOSED') return false
+  if (canManage.value) return true
+  if (row.ownerId) return String(row.ownerId) === me.value
+  return String(row.reporterId || '') === me.value
 })
 
 /** 被驳回待返工：状态仍是待处理，靠驳回来源单独标记。 */
@@ -280,6 +300,44 @@ const setStatus = async (status: string, resolution = '') => {
   }
 }
 
+/* ------------------------------ 预计处理完成时间 ------------------------------ */
+
+const expectVisible = ref(false)
+const expectSaving = ref(false)
+const expectDialogTitle = computed(() =>
+  detail.value?.expectFinishDate ? '修改预计处理完成时间' : '设置预计处理完成时间'
+)
+const expectDialogHint = '保存或调整后将通知提报人；仅负责人或问题管理员可修改。'
+
+const openExpectDialog = () => {
+  if (!canEditExpect.value) {
+    ElMessage.warning('仅负责人或问题管理员可修改预计处理完成时间')
+    return
+  }
+  expectVisible.value = true
+}
+
+const saveExpectDate = async (date: string) => {
+  const row = detail.value
+  if (!row || expectSaving.value) return
+  expectSaving.value = true
+  let saved = false
+  try {
+    await updateIssue(String(row.id), { expectFinishDate: date })
+    saved = true
+    expectVisible.value = false
+    const notifyReporter = String(row.reporterId || '') !== me.value
+    ElMessage.success(
+      notifyReporter ? '预计处理完成时间已更新，已通知提报人' : '预计处理完成时间已更新'
+    )
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    expectSaving.value = false
+    if (saved) await load()
+  }
+}
+
 const remove = async () => {
   if (!detail.value) return
   try {
@@ -390,6 +448,14 @@ onBeforeUnmount(revokeImageUrls)
       <div class="top-actions">
         <template v-if="canEdit">
           <el-button plain size="small" @click="goEdit">编辑</el-button>
+          <el-button
+            v-if="detail?.status === 'OPEN' && !detail?.expectFinishDate && canEditExpect"
+            type="primary"
+            size="small"
+            @click="openExpectDialog()"
+          >
+            设置预计时间
+          </el-button>
           <el-dropdown
             v-if="detail?.status === 'OPEN'"
             trigger="click"
@@ -605,6 +671,31 @@ onBeforeUnmount(revokeImageUrls)
               <dd>{{ timeText(detail?.foundDate || '') }}</dd>
             </div>
             <div>
+              <dt>预计处理完成</dt>
+              <dd>
+                <span
+                  v-if="detail?.expectFinishDate"
+                  :class="{ 'is-overdue': expectOverdueDays > 0 }"
+                >
+                  {{ detail.expectFinishDate }}
+                </span>
+                <span v-else class="field-empty">未设置</span>
+                <el-button
+                  v-if="canEditExpect"
+                  link
+                  type="primary"
+                  size="small"
+                  class="expect-edit-btn"
+                  @click="openExpectDialog()"
+                >
+                  {{ detail?.expectFinishDate ? '修改' : '设置' }}
+                </el-button>
+                <span v-if="expectOverdueDays > 0" class="overdue-tag">
+                  超期 {{ expectOverdueDays }} 天
+                </span>
+              </dd>
+            </div>
+            <div>
               <dt>关闭时间</dt>
               <dd>{{ timeText(detail?.closeDate || '') }}</dd>
             </div>
@@ -638,6 +729,15 @@ onBeforeUnmount(revokeImageUrls)
 
       </aside>
     </div>
+
+    <IssueExpectDateDialog
+      v-model="expectVisible"
+      :date="detail?.expectFinishDate || ''"
+      :title="expectDialogTitle"
+      :hint="expectDialogHint"
+      :loading="expectSaving"
+      @confirm="saveExpectDate"
+    />
 
     <IssueRejectDialog
       v-model="rejectVisible"
@@ -832,6 +932,33 @@ onBeforeUnmount(revokeImageUrls)
   margin-left: 6px;
   font-size: 12px;
   color: var(--pms-danger);
+}
+
+.field-empty {
+  color: var(--pms-text-3);
+}
+
+.expect-edit-btn {
+  margin-left: 6px;
+  padding: 0;
+  font-size: 12px;
+  vertical-align: baseline;
+}
+
+.is-overdue {
+  color: var(--pms-danger);
+  font-weight: 600;
+}
+
+.overdue-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--pms-danger);
+  background: rgba(217, 48, 38, 0.1);
 }
 
 /* 历史记录：倒序时间线，最新一条右侧标「最新」 */

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import BigInteger, DateTime, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, Date, DateTime, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pms.core.database import Base, CommonMixin
@@ -51,6 +51,8 @@ class IssIssue(Base, CommonMixin):
     rejectable: Mapped[int] = mapped_column(Integer, default=0)
     #: 发现时间：精确到分钟，便于区分同一天内的问题
     found_date: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    #: 预计处理完成日期：由负责人填写/调整，用于未关闭问题的超期判断（关闭不强制）
+    expect_finish_date: Mapped[date | None] = mapped_column(Date, default=None)
     #: 关闭时间：关闭时由系统写入，重开清空
     close_date: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     remark: Mapped[str] = mapped_column(String(500), default="")

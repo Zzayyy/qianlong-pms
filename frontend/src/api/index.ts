@@ -1515,6 +1515,8 @@ export interface IssueItem {
   ownerName: string
   reporterId: string
   reporterName: string
+  /** 预计处理完成日期（YYYY-MM-DD）：负责人填写，用于未关闭问题超期判断 */
+  expectFinishDate?: string
   foundDate: string
   closeDate: string
   /** 驳回：来源 TEST / BROKER / OPS，退回待处理时有效 */
