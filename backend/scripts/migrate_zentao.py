@@ -1,0 +1,1156 @@
+"""禅道 -> PMS 数据迁移脚本（只读禅道库，清空并重建 PMS 业务数据）。
+
+迁移范围：
+- 部门（在 PMS 现有根节点「总公司」下追加禅道部门树）
+- 用户：保留 PMS 现有账号；新增禅道正常用户（启用）及历史引用账号（禁用）；
+  按禅道用户组映射 PMS 角色，未匹配到角色的归入 STAFF
+- 产品：全部 zt_product（含已删除，状态置为 INACTIVE）
+- 项目：zt_project type='project'（含历史关闭），program 跳过
+- 阶段：zt_project type in ('sprint','stage')
+- 项目成员：zt_team 中 project/execution 成员，角色归一化
+- 任务：zt_task 未删除且所属项目迁移成功（跳过 50 条孤立任务）
+- 工时：zt_effort 有效记录（1990 年后、hours>0、任务有效），taskestimate 不迁
+- 问题：zt_bug 未删除，active -> OPEN，resolved/closed -> CLOSED(FIXED)
+- 不迁：zt_story、zt_issue（空）、附件、历史 action/history、测试/构建/发布
+
+运行前自动校验 sql/qloffice.sql 备份存在；仅连接只读禅道账号执行 SELECT。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time as time_module
+from collections import defaultdict
+from datetime import date, datetime, time
+from decimal import Decimal
+from pathlib import Path
+
+import pymysql
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from pms.common.snowflake import next_id  # noqa: E402
+from pms.core.security import hash_password  # noqa: E402
+from pms.system.seed import DEFAULT_PASSWORD  # noqa: E402
+
+BACKUP_FILE = ROOT.parent / "sql" / "qloffice.sql"
+BATCH = 1000
+
+CLEAR_TABLES = [
+    "t_chg_approval",
+    "t_chg_impact",
+    "t_chg_item",
+    "t_chg_request",
+    "t_chg_schedule",
+    "t_crm_contact",
+    "t_crm_customer",
+    "t_crm_customer_product",
+    "t_crm_follow",
+    "t_crm_opportunity",
+    "t_crm_requirement",
+    "t_crm_requirement_file",
+    "t_crm_product",
+    "t_iss_issue",
+    "t_iss_issue_log",
+    "t_iss_overdue_mail",
+    "t_prj_alert_mute",
+    "t_prj_attachment",
+    "t_prj_baseline",
+    "t_prj_director",
+    "t_prj_member",
+    "t_prj_milestone",
+    "t_prj_project",
+    "t_prj_requirement",
+    "t_prj_risk",
+    "t_prj_stage",
+    "t_prj_stage_member",
+    "t_prj_task",
+    "t_st_project_daily",
+    "t_st_worklog_daily",
+    "t_wl_comment",
+    "t_wl_item",
+    "t_wl_reminder",
+    "t_wl_worklog",
+    "t_wk_weekly",
+    "t_sys_file",
+    "t_sys_notice",
+    "t_sys_mail_log",
+    "t_prj_task",
+]
+
+
+def load_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text or text.startswith("#") or "=" not in text:
+            continue
+        key, value = text.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def load_source_env() -> dict[str, str]:
+    mcp_path = Path.home() / ".codebuddy" / "mcp.json"
+    data = json.loads(mcp_path.read_text(encoding="utf-8"))
+    return dict(data["mcpServers"]["mysql_chandao"]["env"])
+
+
+def connect(cfg: dict[str, str], *, host_key="DB_HOST", port_key="DB_PORT", user_key="DB_USER",
+            password_key="DB_PASSWORD", db_key="DB_NAME", dictionary=True, cursor=None):
+    kwargs = dict(
+        host=cfg[host_key],
+        port=int(cfg[port_key]),
+        user=cfg[user_key],
+        password=cfg[password_key],
+        database=cfg[db_key],
+        charset="utf8mb4",
+        autocommit=False,
+        connect_timeout=15,
+    )
+    if dictionary:
+        kwargs["cursorclass"] = cursor or pymysql.cursors.DictCursor
+    return pymysql.connect(**kwargs)
+
+
+def dt(value: object) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime.combine(value, time.min)
+    return None
+
+
+def date_val(value: object) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return None
+
+
+def text(value: object, limit: int | None = None) -> str:
+    result = "" if value is None else str(value)
+    return result[:limit] if limit else result
+
+
+def money(value: object, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def insert_many(conn, table: str, columns: list[str], rows: list[tuple], *, batch: int = BATCH) -> int:
+    if not rows:
+        return 0
+    placeholders = ", ".join(["%s"] * len(columns))
+    sql = f"INSERT INTO `{table}` ({', '.join('`' + c + '`' for c in columns)}) VALUES ({placeholders})"
+    total = 0
+    with conn.cursor() as cur:
+        for i in range(0, len(rows), batch):
+            chunk = rows[i : i + batch]
+            cur.executemany(sql, chunk)
+            total += len(chunk)
+    return total
+
+
+def normalize_member_role(raw: str | None) -> str:
+    text_role = (raw or "").strip()
+    low = text_role.lower()
+    if not text_role:
+        return "MEMBER"
+    if "测试" in text_role:
+        return "TEST"
+    if "运维" in text_role or "网络" in text_role:
+        return "OPS"
+    if "实施" in text_role or "技术支持" in text_role:
+        return "IMPL"
+    if "销售" in text_role or "市场" in text_role:
+        return "SALES"
+    if "设计" in text_role or low in {"ui", "uidesign"} or "ui" in low:
+        return "DESIGN"
+    if (
+        "研发" in text_role
+        or "开发" in text_role
+        or "主程" in text_role
+        or "编程" in text_role
+        or low in {"rd", "rdm", "rnd", "dev", "develop", "developer", "devel"}
+        or low.startswith("tech")
+    ):
+        return "DEV"
+    if any(word in text_role for word in ("负责人", "经理", "组长", "主管", "总监", "leader", "高层", "管理", "bu")):
+        return "MEMBER"
+    return "MEMBER"
+
+
+def map_task_type(raw: str | None) -> str:
+    value = (raw or "").lower()
+    if value in {"devel", "techcoding", "onlinebugfix", "techmodify", "modify"} or "bugfix" in value:
+        return "DEV"
+    if "test" in value or value == "bugcheck":
+        return "TEST"
+    if "operation" in value:
+        return "OPS"
+    if value in {"tecdoc", "doc"}:
+        return "DOC"
+    if value in {"design", "uidesign", "study", "survey", "discus", "meeting", "projectmanage"}:
+        return "REQ"
+    return ""
+
+
+def map_task_status(raw: str | None) -> str:
+    return {
+        "wait": "NOT_STARTED",
+        "doing": "IN_PROGRESS",
+        "pause": "IN_PROGRESS",
+        "done": "DONE",
+        "closed": "DONE",
+        "cancel": "CANCELLED",
+    }.get((raw or "").strip(), "NOT_STARTED")
+
+
+def map_task_priority(raw: object) -> str:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return "MEDIUM"
+    return {1: "HIGH", 2: "HIGH", 3: "MEDIUM", 4: "LOW"}.get(value, "MEDIUM")
+
+
+def map_project_status(raw: str | None) -> str:
+    return {
+        "doing": "IN_PROGRESS",
+        "suspended": "SUSPENDED",
+        "wait": "APPROVED",
+        "closed": "CLOSED",
+    }.get((raw or "").strip(), "DRAFT")
+
+
+def map_bug_severity(raw: object) -> str:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return "MEDIUM"
+    return {1: "URGENT", 2: "HIGH", 3: "MEDIUM", 4: "LOW"}.get(value, "MEDIUM")
+
+
+def map_bug_priority(raw: object) -> str:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return "MEDIUM"
+    return {1: "HIGH", 2: "HIGH", 3: "MEDIUM", 4: "LOW"}.get(value, "MEDIUM")
+
+
+def main() -> None:
+    if not BACKUP_FILE.exists() or BACKUP_FILE.stat().st_size < 100_000:
+        raise SystemExit(f"备份文件校验失败：{BACKUP_FILE}")
+
+    target_env = load_env(ROOT / ".env")
+    source_env = load_source_env()
+    source = connect(
+        source_env,
+        host_key="MYSQL_HOST",
+        port_key="MYSQL_PORT",
+        user_key="MYSQL_USER",
+        password_key="MYSQL_PASSWORD",
+        db_key="MYSQL_DATABASE",
+    )
+    target = connect(target_env)
+    source.autocommit(True)
+
+    def sq(sql: str, params=None):
+        with source.cursor() as cur:
+            if params:
+                cur.execute(sql, params)
+            else:
+                cur.execute(sql)
+            return cur.fetchall()
+
+    def tq(sql: str, params=None):
+        with target.cursor() as cur:
+            if params:
+                cur.execute(sql, params)
+            else:
+                cur.execute(sql)
+            return cur.fetchall()
+
+    print("[1/10] 读取源库基础数据 ...", flush=True)
+    src_depts = sq("SELECT id, name, parent, grade, manager, ql_group FROM zt_dept ORDER BY grade, id")
+    src_users = sq(
+        """SELECT id, account, realname, dept, email, mobile, type, deleted, password
+           FROM zt_user ORDER BY id"""
+    )
+    src_groups = sq(
+        """SELECT ug.account, g.name
+           FROM zt_usergroup ug JOIN zt_group g ON g.id=ug.`group`"""
+    )
+    src_products = sq(
+        """SELECT id, name, code, status, deleted, `desc`, createdBy, createdDate, closedDate
+           FROM zt_product ORDER BY id"""
+    )
+    src_projects = sq(
+        """SELECT id, project, parent, type, name, code, status, begin, `end`,
+                  realBegan, realEnd, percent, PM, openedBy, closedBy, openedDate,
+                  lastEditedBy, lastEditedDate, closedDate, `desc`
+           FROM zt_project
+           WHERE deleted='0' AND type IN ('project','sprint','stage')
+           ORDER BY id"""
+    )
+    src_team = sq(
+        """SELECT root, type, account, role, `join`
+           FROM zt_team WHERE type IN ('project','execution') ORDER BY id"""
+    )
+    src_tasks = sq(
+        """SELECT id, project, execution, parent, name, type, pri, estimate, consumed,
+                  deadline, status, openedBy, openedDate, assignedTo, estStarted,
+                  finishedDate, canceledDate, closedBy, closedDate, lastEditedBy,
+                  lastEditedDate
+           FROM zt_task WHERE deleted='0' ORDER BY id"""
+    )
+    src_bugs = sq(
+        """SELECT id, project, execution, product, title, steps, severity, pri,
+                  status, resolution, openedBy, openedDate, assignedTo, deadline,
+                  resolvedBy, resolvedDate, closedBy, closedDate, lastEditedBy,
+                  lastEditedDate
+           FROM zt_bug WHERE deleted='0' ORDER BY id"""
+    )
+    src_effort_hours = sq(
+        """SELECT objectID, SUM(consumed) AS hours
+           FROM zt_effort
+           WHERE deleted='0' AND date IS NOT NULL AND date >= '1990-01-01' AND consumed > 0
+           GROUP BY objectID"""
+    )
+    effort_hours_by_task = {int(r["objectID"]): money(r["hours"]) for r in src_effort_hours}
+    # 生产问题在禅道里不是 zt_issue，而是 zt_story.type='requirement'
+    src_prod_stories = sq(
+        """SELECT s.id, s.title, s.status, s.pri, s.product, s.openedBy, s.openedDate,
+                  s.assignedTo, s.closedBy, s.closedDate, s.closedReason,
+                  q.project, q.product AS summary_product, q.overallStatus,
+                  q.source_type, q.remark AS summary_remark,
+                  q.dev_plan_time, q.test_plan_time,
+                  q.create_user AS summary_user, q.create_time AS summary_time
+           FROM zt_story s
+           LEFT JOIN ql_dev_rnd_issue_summary q ON q.story=s.id AND q.type='requirement'
+           WHERE s.deleted='0' AND s.type='requirement'
+           ORDER BY s.id"""
+    )
+    src_storyspecs = sq(
+        """SELECT ss.story, ss.version, ss.spec, ss.verify
+           FROM zt_storyspec ss
+           JOIN zt_story s ON s.id=ss.story AND s.deleted='0' AND s.type='requirement'
+           ORDER BY ss.story, ss.version"""
+    )
+    storyspec_latest: dict[int, dict[str, object]] = {}
+    for r in src_storyspecs:
+        storyspec_latest[int(r["story"])] = r
+    prod_project_fallback: dict[int, int] = {}
+    for r in sq(
+        """SELECT ps.story, ps.project
+           FROM zt_projectstory ps
+           JOIN zt_story s ON s.id=ps.story AND s.deleted='0' AND s.type='requirement'
+           ORDER BY ps.story, ps.project DESC"""
+    ):
+        prod_project_fallback.setdefault(int(r["story"]), int(r["project"] or 0))
+
+    # 引用到的账号（含已删除/缺失），保证任务、Bug、工时尽量保留归属
+    ref_parts = []
+    for table, column in [
+        ("zt_task", "assignedTo"),
+        ("zt_task", "openedBy"),
+        ("zt_task", "closedBy"),
+        ("zt_bug", "assignedTo"),
+        ("zt_bug", "openedBy"),
+        ("zt_bug", "closedBy"),
+        ("zt_bug", "resolvedBy"),
+        ("zt_bug", "lastEditedBy"),
+        ("zt_project", "PM"),
+        ("zt_project", "openedBy"),
+        ("zt_project", "closedBy"),
+        ("zt_effort", "account"),
+        ("zt_team", "account"),
+        ("zt_dept", "manager"),
+    ]:
+        cond = f"{column} IS NOT NULL AND {column} <> ''"
+        if table not in ("zt_team", "zt_dept"):
+            cond += " AND deleted='0'"
+        ref_parts.append(f"SELECT {column} AS account FROM {table} WHERE {cond}")
+    ref_parts += [
+        """SELECT openedBy AS account FROM zt_story
+           WHERE deleted='0' AND type='requirement' AND openedBy IS NOT NULL AND openedBy<>''""",
+        """SELECT assignedTo AS account FROM zt_story
+           WHERE deleted='0' AND type='requirement' AND assignedTo IS NOT NULL AND assignedTo<>''""",
+        """SELECT closedBy AS account FROM zt_story
+           WHERE deleted='0' AND type='requirement' AND closedBy IS NOT NULL AND closedBy<>''""",
+        """SELECT create_user AS account FROM ql_dev_rnd_issue_summary
+           WHERE type='requirement' AND create_user IS NOT NULL AND create_user<>''""",
+        """SELECT assignedTo AS account FROM ql_dev_rnd_issue_summary
+           WHERE type='requirement' AND assignedTo IS NOT NULL AND assignedTo<>''""",
+    ]
+    ref_accounts = {
+        r["account"]
+        for r in sq(" UNION ALL ".join(ref_parts))
+        if r.get("account")
+    }
+    src_user_by_account = {str(u["account"]): u for u in src_users}
+    referenced_active = {
+        a for a in ref_accounts if a in src_user_by_account and src_user_by_account[a]["deleted"] == "0"
+    }
+    active_accounts = {str(u["account"]) for u in src_users if u["deleted"] == "0"}
+    accounts_to_import = sorted(ref_accounts | active_accounts)
+    print(
+        f"  部门 {len(src_depts)}，产品 {len(src_products)}，项目/执行 {len(src_projects)}，"
+        f"任务 {len(src_tasks)}，Bug {len(src_bugs)}，生产问题 {len(src_prod_stories)}，"
+        f"待导入账号 {len(accounts_to_import)}"
+        f"（正常 {len(active_accounts)}，已删除/缺失 {len(accounts_to_import) - len(active_accounts)}）",
+        flush=True,
+    )
+
+    # 预校验来源数据可用性
+    root_projects = [p for p in src_projects if p["type"] == "project"]
+    if len(root_projects) != 1066:
+        raise SystemExit(f"源项目数量异常：{len(root_projects)}")
+
+    print("[2/10] 清理目标库（保留现有用户/角色/权限/配置/字典/部门）...", flush=True)
+    with target.cursor() as cur:
+        cur.execute("SET FOREIGN_KEY_CHECKS=0")
+        # 清理上次可能未完成的导入主数据（只删带 ZENTAO 标记的账号）
+        cur.execute(
+            """DELETE ur FROM t_sys_user_role ur
+               JOIN t_sys_user u ON u.id=ur.user_id
+               WHERE u.employee_no='ZENTAO'"""
+        )
+        cur.execute("DELETE FROM t_sys_user WHERE employee_no='ZENTAO'")
+        cur.execute("DELETE FROM t_sys_dept WHERE dept_code LIKE 'ZT\\_D%'")
+        for table in sorted(set(CLEAR_TABLES)):
+            cur.execute(f"DELETE FROM `{table}`")
+        cur.execute("SET FOREIGN_KEY_CHECKS=1")
+    target.commit()
+
+    now = datetime.now().replace(microsecond=0)
+    root_dept = tq("SELECT id, path, level FROM t_sys_dept WHERE dept_code='ROOT' AND deleted=0 LIMIT 1")
+    if not root_dept:
+        raise SystemExit("目标库缺少 ROOT 部门")
+    root_dept_id = int(root_dept[0]["id"])
+    role_rows = tq("SELECT id, role_code, role_name, data_scope FROM t_sys_role WHERE deleted=0")
+    role_by_code = {str(r["role_code"]): int(r["id"]) for r in role_rows}
+    existing_users = tq(
+        "SELECT id, username, dept_id, status FROM t_sys_user WHERE deleted=0 ORDER BY id"
+    )
+    user_id_by_account = {str(r["username"]): int(r["id"]) for r in existing_users}
+    user_dept_map = {int(r["id"]): int(r["dept_id"] or root_dept_id) for r in existing_users}
+
+    # 追加 STAFF 普通员工角色（客服/任务/业务等无对应岗位时兜底）
+    staff_role_id = role_by_code.get("STAFF")
+    if staff_role_id is None:
+        staff_role_id = next_id()
+        with target.cursor() as cur:
+            cur.execute(
+                """INSERT INTO t_sys_role
+                   (id, role_code, role_name, data_scope, custom_dept_ids, field_whitelist,
+                    builtin, sort, status, create_by, create_time, update_by, update_time,
+                    deleted, tenant_id)
+                   VALUES (%s,'STAFF','普通员工','SELF','','',0,99,'ENABLED',0,%s,0,%s,0,1)""",
+                (staff_role_id, now, now),
+            )
+        perm_codes = (
+            "org:dept:view", "org:user:view", "crm:customer:view", "crm:opp:view",
+            "crm:product:view", "project:view", "change:view", "issue:view",
+            "worklog:create", "worklog:view", "weekly:view", "report:view",
+        )
+        perm_rows = tq(
+            f"SELECT id, perm_code FROM t_sys_permission WHERE deleted=0 AND perm_code IN ({','.join(['%s']*len(perm_codes))})",
+            perm_codes,
+        )
+        with target.cursor() as cur:
+            for p in perm_rows:
+                cur.execute(
+                    """INSERT INTO t_sys_role_permission
+                       (id, role_id, perm_id, create_by, create_time, update_by, update_time, deleted, tenant_id)
+                       VALUES (%s,%s,%s,0,%s,0,%s,0,1)""",
+                    (next_id(), staff_role_id, int(p["id"]), now, now),
+                )
+        role_by_code["STAFF"] = staff_role_id
+        target.commit()
+
+    print("[3/10] 迁移部门 ...", flush=True)
+    dept_map: dict[int, int] = {}
+    dept_level: dict[int, int] = {}
+    dept_path: dict[int, str] = {}
+    dept_rows = []
+    src_dept_by_id = {int(d["id"]): d for d in src_depts}
+    pending = list(src_depts)
+    while pending:
+        progressed = False
+        next_pending = []
+        for d in pending:
+            sid = int(d["id"])
+            pid = int(d["parent"] or 0)
+            if pid and pid not in dept_map:
+                next_pending.append(d)
+                continue
+            target_parent = dept_map.get(pid, root_dept_id) if pid else root_dept_id
+            parent_level = int(root_dept[0]["level"]) if not pid else dept_level[target_parent]
+            parent_path = str(root_dept[0]["path"]) if not pid else dept_path[target_parent]
+            new_id = next_id()
+            level = parent_level + 1
+            path = f"{parent_path}{new_id}/"
+            dept_map[sid] = new_id
+            dept_level[new_id] = level
+            dept_path[new_id] = path
+            dept_rows.append(
+                (
+                    new_id, text(d["name"], 128), target_parent, f"ZT_D{sid}", "DEPT",
+                    path, level, int(d["ql_group"] or 0), "ENABLED", 0, now, 0, now, 0, 1,
+                )
+            )
+            progressed = True
+        if not progressed:
+            raise SystemExit(f"部门树存在无法解析的父节点：{[d['id'] for d in next_pending]}")
+        pending = next_pending
+    insert_many(
+        target, "t_sys_dept",
+        ["id", "dept_name", "parent_id", "dept_code", "dept_type", "path", "level", "sort",
+         "status", "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id"],
+        dept_rows,
+    )
+    target.commit()
+
+    print("[4/10] 迁移用户与角色 ...", flush=True)
+    default_hash = hash_password(DEFAULT_PASSWORD)
+    new_user_rows = []
+    user_info_by_account = {}
+    for account in accounts_to_import:
+        source_user = src_user_by_account.get(account)
+        if source_user is not None:
+            is_active = source_user["deleted"] == "0"
+            real_name = text(source_user["realname"], 64) or account
+            dept_old = int(source_user["dept"] or 0)
+            email = text(source_user["email"], 128)
+            mobile = text(source_user["mobile"], 32)
+        else:
+            is_active = False
+            real_name = account
+            dept_old = 0
+            email = ""
+            mobile = ""
+        if account in user_id_by_account:
+            target_id = user_id_by_account[account]
+            user_dept_map.setdefault(target_id, dept_map.get(dept_old, root_dept_id))
+            user_info_by_account[account] = {"id": target_id, "active": is_active, "created": False}
+            continue
+        target_id = next_id()
+        dept_id = dept_map.get(dept_old, root_dept_id)
+        new_user_rows.append(
+            (
+                target_id, account, default_hash, real_name, mobile, email, dept_id,
+                None, None, "ZENTAO", 0, "ENABLED" if is_active else "DISABLED",
+                0, None, 1 if is_active else 0, 0, now, 0, now, 0, 1,
+            )
+        )
+        user_id_by_account[account] = target_id
+        user_dept_map[target_id] = dept_id
+        user_info_by_account[account] = {"id": target_id, "active": is_active, "created": True}
+    insert_many(
+        target, "t_sys_user",
+        ["id", "username", "password_hash", "real_name", "mobile", "email", "dept_id",
+         "manager_id", "post_id", "employee_no", "cost_rate", "status", "login_fail_count",
+         "locked_until", "must_change_password", "create_by", "create_time", "update_by",
+         "update_time", "deleted", "tenant_id"],
+        new_user_rows,
+    )
+
+    groups_by_account: dict[str, list[str]] = defaultdict(list)
+    for r in src_groups:
+        groups_by_account[str(r["account"])].append(str(r["name"]))
+    ops_accounts = {
+        str(r["account"])
+        for r in sq("SELECT DISTINCT account FROM zt_team WHERE role LIKE '%运维%'")
+        if r.get("account")
+    }
+    product_heads = {
+        str(d["manager"])
+        for d in src_depts
+        if "产品" in str(d["name"] or "") and d.get("manager")
+    }
+    role_links = []
+    for account in sorted(active_accounts):
+        info = user_info_by_account.get(account)
+        if not info or not info["created"]:
+            continue  # 保留 PMS 既有账号的角色，不覆盖 admin 等
+        uid = int(info["id"])
+        groups = groups_by_account.get(account, [])
+        codes: set[str] = set()
+        for g in groups:
+            if g.startswith("31-"):
+                codes.add("DEV")
+            elif g.startswith("32-"):
+                codes.add("TEST")
+            elif g.startswith("21-") or g.startswith("42-"):
+                codes.add("PM")
+            elif g.startswith("13-") or g.startswith("14-"):
+                codes.add("SALES")
+            if g.startswith("51-") or g.startswith("14-"):
+                codes.add("DEPT_HEAD")
+            if g.startswith("01-"):
+                codes.add("EXEC")
+            if g.startswith("00-"):
+                codes.add("PMO")
+        if account in ops_accounts:
+            codes.add("OPS")
+        if account in product_heads:
+            codes.add("PRODUCT_DIRECTOR")
+        if not codes:
+            codes.add("STAFF")
+        for code in sorted(codes):
+            rid = role_by_code.get(code)
+            if rid is None:
+                print(f"  警告：角色 {code} 不存在，忽略账号 {account}", flush=True)
+                continue
+            role_links.append(
+                (next_id(), uid, rid, 0, now, 0, now, 0, 1)
+            )
+    insert_many(
+        target, "t_sys_user_role",
+        ["id", "user_id", "role_id", "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id"],
+        role_links,
+    )
+    # 部门负责人
+    with target.cursor() as cur:
+        for d in src_depts:
+            manager = str(d.get("manager") or "").strip()
+            if manager and manager in user_id_by_account:
+                cur.execute(
+                    "UPDATE t_sys_dept SET leader_id=%s, update_by=0, update_time=%s WHERE id=%s",
+                    (user_id_by_account[manager], now, dept_map[int(d["id"])]),
+                )
+    target.commit()
+
+    print("[5/10] 迁移产品 ...", flush=True)
+    product_map: dict[int, int] = {}
+    product_rows = []
+    used_codes: set[str] = set()
+    for p in src_products:
+        old_id = int(p["id"])
+        new_id = next_id()
+        product_map[old_id] = new_id
+        code = text(p["code"], 32).strip() or f"ZT-P{old_id:05d}"
+        if code in used_codes:
+            code = f"{code[:24]}-{old_id}"[:32]
+        used_codes.add(code)
+        active = p["deleted"] == "0" and p["status"] == "normal"
+        product_rows.append(
+            (
+                new_id, code, text(p["name"], 200), "TRADITIONAL", "", "", 0,
+                "ACTIVE" if active else "INACTIVE", text(p["desc"]), f"禅道产品ID:{old_id}",
+                0, dt(p["createdDate"]) or now, 0, now, 0, 1,
+            )
+        )
+    insert_many(
+        target, "t_crm_product",
+        ["id", "product_code", "product_name", "category", "spec", "unit", "price",
+         "status", "description", "remark", "create_by", "create_time", "update_by",
+         "update_time", "deleted", "tenant_id"],
+        product_rows,
+    )
+    target.commit()
+
+    print("[6/10] 迁移项目与阶段 ...", flush=True)
+    project_map: dict[int, int] = {}
+    project_rows: list[tuple] = []
+    project_team_candidates: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    # 先把项目团队候选收集出来，供 PM 为空时兜底
+    for tm in src_team:
+        if tm["type"] == "project":
+            project_team_candidates[int(tm["root"])].append((str(tm["account"]), str(tm["role"] or "")))
+    project_by_id = {int(p["id"]): p for p in root_projects}
+    for p in root_projects:
+        old_id = int(p["id"])
+        new_id = next_id()
+        project_map[old_id] = new_id
+        pm_account = str(p["PM"] or "").strip()
+        if not pm_account or pm_account not in user_id_by_account:
+            pm_account = ""
+            for account, role in project_team_candidates.get(old_id, []):
+                if "项目负责人" in role or "项目经理" in role:
+                    if account in user_id_by_account:
+                        pm_account = account
+                        break
+        if not pm_account:
+            opened_by = str(p["openedBy"] or "").strip()
+            if opened_by in user_id_by_account:
+                pm_account = opened_by
+        pm_id = int(user_id_by_account.get(pm_account, 0)) if pm_account else 0
+        dept_id = user_dept_map.get(pm_id, root_dept_id)
+        status = map_project_status(p["status"])
+        progress = 100.0 if status in ("COMPLETED", "CLOSED") else min(max(money(p["percent"], 0), 0), 100)
+        opened_at = dt(p["openedDate"]) or dt(p["begin"]) or now
+        updated_at = dt(p["lastEditedDate"]) or dt(p["closedDate"]) or opened_at
+        desc = text(p["desc"])
+        remark_parts = [f"禅道项目ID:{old_id}", f"原状态:{p['status']}"]
+        if desc:
+            remark_parts.append(desc[:2000])
+        project_rows.append(
+            (
+                new_id, text(p["code"], 32).strip() or f"ZTP{old_id:05d}",
+                text(p["name"], 200), "DEV", "INTERNAL", "NORMAL", dept_id, pm_id, 0,
+                None, None, 0, 0, 0, 0, date_val(p["begin"]), date_val(p["end"]),
+                date_val(p["realBegan"]), date_val(p["realEnd"]), progress, "GREEN",
+                status, 1, "\n".join(remark_parts), status == "TERMINATED" and "禅道关闭" or "",
+                0, None, "", 1, "", "",
+                int(user_id_by_account.get(str(p["openedBy"] or "").strip(), 0) or 0),
+                opened_at, int(user_id_by_account.get(str(p["lastEditedBy"] or p["closedBy"] or "").strip(), 0) or 0),
+                updated_at, 0, 1,
+            )
+        )
+    insert_many(
+        target, "t_prj_project",
+        ["id", "project_code", "project_name", "project_type", "secret_level", "level",
+         "dept_id", "pm_id", "sponsor_id", "customer_id", "opportunity_id", "contract_amount",
+         "budget_man_month", "actual_man_month", "plan_hours", "plan_start", "plan_end",
+         "actual_start", "actual_end", "progress", "health", "status", "version", "remark",
+         "terminate_reason", "retro_approval", "retro_due", "summary", "notify_enabled",
+         "suspend_reason", "suspend_note", "create_by", "create_time", "update_by",
+         "update_time", "deleted", "tenant_id"],
+        project_rows,
+    )
+    target.commit()
+
+    # 阶段：sprint/stage 归到对应项目
+    exec_project_map: dict[int, int] = {}
+    stage_map: dict[int, int] = {}
+    stage_rows: list[tuple] = []
+    seq_counter: dict[int, int] = defaultdict(int)
+    for e in src_projects:
+        if e["type"] == "project":
+            continue
+        old_exec_id = int(e["id"])
+        root_project_old = int(e["project"] or 0)
+        if root_project_old not in project_map:
+            continue
+        target_project = project_map[root_project_old]
+        exec_project_map[old_exec_id] = target_project
+        seq_counter[target_project] += 1
+        new_id = next_id()
+        stage_map[old_exec_id] = new_id
+        src_status = e["status"]
+        if src_status in ("closed", "close"):
+            st = "DONE"
+            prog = 100.0
+        elif src_status == "doing":
+            st = "IN_PROGRESS"
+            prog = min(max(money(e["percent"], 0), 0), 100)
+        else:
+            st = "NOT_STARTED"
+            prog = 0.0
+        pm_account = str(e["PM"] or "").strip()
+        owner_id = int(user_id_by_account.get(pm_account, 0) or 0)
+        if not owner_id:
+            project_src = project_by_id.get(root_project_old, {})
+            owner_id = int(user_id_by_account.get(str(project_src.get("PM") or "").strip(), 0) or 0)
+        opened_at = dt(e["openedDate"]) or dt(e["begin"]) or now
+        updated_at = dt(e["lastEditedDate"]) or dt(e["closedDate"]) or opened_at
+        stage_rows.append(
+            (
+                new_id, target_project, text(e["name"], 128), owner_id, seq_counter[target_project],
+                0, date_val(e["begin"]), date_val(e["end"]), date_val(e["realBegan"]),
+                date_val(e["realEnd"]), prog, st, 0, opened_at, 0, updated_at, 0, 1,
+            )
+        )
+    insert_many(
+        target, "t_prj_stage",
+        ["id", "project_id", "stage_name", "owner_id", "seq", "weight", "plan_start",
+         "plan_end", "actual_start", "actual_end", "progress", "status", "create_by",
+         "create_time", "update_by", "update_time", "deleted", "tenant_id"],
+        stage_rows,
+    )
+    target.commit()
+
+    print("[7/10] 迁移项目成员 ...", flush=True)
+    member_roles: dict[tuple[int, int], set[str]] = defaultdict(set)
+    member_join: dict[tuple[int, int], date | None] = {}
+    project_pm_by_old = {
+        int(p["id"]): int(user_id_by_account.get(str(p["PM"] or "").strip(), 0) or 0)
+        for p in root_projects
+    }
+    # 从项目成员补上兜底 PM 之后再覆盖一次项目 pm_id
+    for p in root_projects:
+        target_project = project_map[int(p["id"])]
+        project_row = next((r for r in project_rows if r[0] == target_project), None)
+        if project_row is not None:
+            project_pm_by_old[int(p["id"])] = int(project_row[7])
+    for tm in src_team:
+        root_old = int(tm["root"] or 0)
+        if tm["type"] == "project":
+            target_project = project_map.get(root_old)
+        else:
+            target_project = exec_project_map.get(root_old)
+        account = str(tm["account"] or "").strip()
+        uid = int(user_id_by_account.get(account, 0) or 0)
+        if not target_project or not uid:
+            continue
+        code = normalize_member_role(tm["role"])
+        key = (target_project, uid)
+        member_roles[key].add(code)
+        join_date = date_val(tm["join"])
+        if join_date and (member_join.get(key) is None or join_date < member_join[key]):
+            member_join[key] = join_date
+    # 保证项目经理在成员表里且角色为精确的 PM
+    for old_id, target_project in project_map.items():
+        pm_id = int(project_pm_by_old.get(old_id, 0) or 0)
+        if pm_id:
+            key = (target_project, pm_id)
+            member_roles[key] = {"PM"}
+            member_join.setdefault(key, None)
+    member_rows = []
+    for (target_project, uid), codes in member_roles.items():
+        role_text = "PM" if codes == {"PM"} else ",".join(sorted(c for c in codes if c != "PM"))
+        if not role_text:
+            role_text = "MEMBER"
+        member_rows.append(
+            (
+                next_id(), target_project, uid, user_dept_map.get(uid, root_dept_id),
+                role_text, 100, member_join.get((target_project, uid)), None, "ACTIVE",
+                0, now, 0, now, 0, 1,
+            )
+        )
+    insert_many(
+        target, "t_prj_member",
+        ["id", "project_id", "user_id", "dept_id", "role_in_project", "allocation",
+         "join_date", "leave_date", "status", "create_by", "create_time", "update_by",
+         "update_time", "deleted", "tenant_id"],
+        member_rows,
+    )
+    target.commit()
+
+    print("[8/10] 迁移任务 ...", flush=True)
+    task_map: dict[int, int] = {}
+    valid_tasks = [t for t in src_tasks if int(t["project"] or 0) in project_map]
+    task_project_by_old = {
+        int(t["id"]): project_map.get(int(t["project"] or 0), 0) for t in valid_tasks
+    }
+    skipped_tasks = len(src_tasks) - len(valid_tasks)
+    for t in valid_tasks:
+        task_map[int(t["id"])] = next_id()
+    task_rows = []
+    for t in valid_tasks:
+        old_id = int(t["id"])
+        new_id = task_map[old_id]
+        parent_new = task_map.get(int(t["parent"] or 0), 0) if int(t["parent"] or 0) > 0 else 0
+        project_new = project_map.get(int(t["project"] or 0), 0)
+        stage_new = stage_map.get(int(t["execution"] or 0), 0)
+        owner_id = int(user_id_by_account.get(str(t["assignedTo"] or "").strip(), 0) or 0)
+        status = map_task_status(t["status"])
+        opened_at = dt(t["openedDate"]) or now
+        updated_at = dt(t["lastEditedDate"]) or dt(t["finishedDate"]) or dt(t["closedDate"]) or opened_at
+        creator = int(user_id_by_account.get(str(t["openedBy"] or "").strip(), 0) or 0)
+        updater = int(user_id_by_account.get(str(t["lastEditedBy"] or t["closedBy"] or "").strip(), 0) or 0)
+        task_plan_hours = money(t["estimate"])
+        if task_plan_hours > 1_000_000:
+            task_plan_hours = 0.0  # 禅道存在 1e16 的占位脏值
+        task_rows.append(
+            (
+                new_id, project_new, stage_new, parent_new, f"ZT-T{old_id}",
+                text(t["name"], 200), owner_id, date_val(t["estStarted"]), date_val(t["deadline"]),
+                round(task_plan_hours, 2), round(effort_hours_by_task.get(old_id, 0), 2),
+                0, 100.0 if status == "DONE" else 0.0, map_task_priority(t["pri"]),
+                status, "", map_task_type(t["type"]), creator, opened_at, updater, updated_at, 0, 1,
+            )
+        )
+    insert_many(
+        target, "t_prj_task",
+        ["id", "project_id", "stage_id", "parent_id", "task_code", "task_name", "owner_id",
+         "plan_start", "plan_end", "plan_hours", "actual_hours", "weight", "progress",
+         "priority", "status", "depend_on", "task_type", "create_by", "create_time",
+         "update_by", "update_time", "deleted", "tenant_id"],
+        task_rows,
+    )
+    target.commit()
+
+    print("[9/10] 迁移工时日志（zt_effort）...", flush=True)
+    src_stream_cfg = dict(source_env)
+    stream = connect(
+        src_stream_cfg,
+        host_key="MYSQL_HOST",
+        port_key="MYSQL_PORT",
+        user_key="MYSQL_USER",
+        password_key="MYSQL_PASSWORD",
+        db_key="MYSQL_DATABASE",
+        cursor=pymysql.cursors.SSDictCursor,
+    )
+    stream.autocommit(True)
+    worklog_cols = [
+        "id", "worklog_no", "user_id", "dept_id", "project_id", "task_id", "issue_id",
+        "log_date", "total_hours", "content", "problem", "plan", "status", "is_late",
+        "late_days", "risk_flag", "submit_time", "submit_at", "confirm_by", "confirm_time",
+        "reject_reason", "create_by", "create_time", "update_by", "update_time", "deleted",
+        "tenant_id", "log_type",
+    ]
+    item_cols = [
+        "id", "worklog_id", "project_id", "task_id", "issue_id", "hours", "content",
+        "progress_after", "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id",
+    ]
+    worklog_rows: list[tuple] = []
+    item_rows: list[tuple] = []
+    created_logs = 0
+    skipped_logs = 0
+    clamped_logs = 0
+    processed = 0
+    inserted_logs = 0
+    started = time_module.time()
+    with stream.cursor(pymysql.cursors.SSDictCursor) as scur:
+        scur.execute(
+            """SELECT e.id, e.objectID, e.account, e.date, e.consumed, e.work
+               FROM zt_effort e
+               WHERE e.deleted='0' AND e.date IS NOT NULL AND e.date >= '1990-01-01'
+                 AND e.consumed > 0
+               ORDER BY e.id"""
+        )
+        while True:
+            rows = scur.fetchmany(2000)
+            if not rows:
+                break
+            processed += len(rows)
+            for r in rows:
+                old_task = int(r["objectID"] or 0)
+                target_task = task_map.get(old_task)
+                account = str(r["account"] or "").strip()
+                uid = int(user_id_by_account.get(account, 0) or 0)
+                log_date = date_val(r["date"])
+                target_project = task_project_by_old.get(old_task, 0)
+                if not target_task or not uid or log_date is None or not target_project:
+                    skipped_logs += 1
+                    continue
+                hours = round(money(r["consumed"]), 2)
+                if hours > 999.99:
+                    hours = 999.99
+                    clamped_logs += 1
+                content = text(r["work"]) or "禅道工时记录"
+                log_id = next_id()
+                item_id = next_id()
+                created_time = datetime.combine(log_date, time(18, 0, 0))
+                dept_id = user_dept_map.get(uid, root_dept_id)
+                worklog_rows.append(
+                    (
+                        log_id, f"WLZT{int(r['id']):09d}", uid, dept_id, target_project,
+                        target_task, 0, log_date, hours, content, "", "", "CONFIRMED",
+                        0, 0, 0, log_date, created_time, 0, log_date, "", uid, created_time,
+                        uid, created_time, 0, 1, "PROJECT",
+                    )
+                )
+                item_rows.append(
+                    (
+                        item_id, log_id, target_project, target_task, 0, hours,
+                        content[:1000], 0, uid, created_time, uid, created_time, 0, 1,
+                    )
+                )
+                created_logs += 1
+                if len(worklog_rows) >= 2000:
+                    insert_many(target, "t_wl_worklog", worklog_cols, worklog_rows, batch=2000)
+                    insert_many(target, "t_wl_item", item_cols, item_rows, batch=2000)
+                    target.commit()
+                    inserted_logs += len(worklog_rows)
+                    worklog_rows.clear()
+                    item_rows.clear()
+            if processed % 40000 == 0:
+                print(f"  已读取 {processed} 条，已写入 {inserted_logs + len(worklog_rows)} 条 ...", flush=True)
+    if worklog_rows:
+        insert_many(target, "t_wl_worklog", worklog_cols, worklog_rows, batch=2000)
+        insert_many(target, "t_wl_item", item_cols, item_rows, batch=2000)
+        target.commit()
+        inserted_logs += len(worklog_rows)
+    stream.close()
+    # 任务实际工时与迁入的工时明细保持一致（源任务自带的 consumed 可能和有效工时日志有偏差）
+    with target.cursor() as cur:
+        cur.execute(
+            """UPDATE t_prj_task t
+               LEFT JOIN (
+                   SELECT task_id, ROUND(SUM(hours), 2) AS h
+                   FROM t_wl_item WHERE deleted=0 GROUP BY task_id
+               ) x ON x.task_id = t.id
+               SET t.actual_hours = COALESCE(x.h, 0)"""
+        )
+    target.commit()
+    print(
+        f"  工时读取 {processed}，写入 {inserted_logs}，跳过 {skipped_logs}，"
+        f"超限截断 {clamped_logs}（耗时 {time_module.time()-started:.1f}s）",
+        flush=True,
+    )
+
+    print("[10/10] 迁移 Bug（问题单）...", flush=True)
+    issue_cols = [
+        "id", "issue_no", "issue_type", "project_id", "product_id", "title", "description",
+        "severity", "priority", "status", "resolution", "owner_id", "reporter_id",
+        "found_date", "expect_finish_date", "close_date", "resolved_by", "resolved_at",
+        "reject_source", "reject_reason", "reject_by", "reject_at", "reject_count",
+        "rejectable", "remark", "actual_hours", "create_by", "create_time", "update_by",
+        "update_time", "deleted", "tenant_id",
+    ]
+    log_cols = [
+        "id", "issue_id", "action", "field", "old_value", "new_value", "operator_id",
+        "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id",
+    ]
+    issue_rows = []
+    issue_log_rows = []
+    for b in src_bugs:
+        old_id = int(b["id"])
+        project_new = project_map.get(int(b["project"] or 0), 0)
+        if not project_new:
+            project_new = exec_project_map.get(int(b["execution"] or 0), 0)
+        product_new = product_map.get(int(b["product"] or 0), 0)
+        src_status = str(b["status"] or "")
+        closed = src_status in ("resolved", "closed")
+        reporter_id = int(user_id_by_account.get(str(b["openedBy"] or "").strip(), 0) or 0)
+        owner_id = int(user_id_by_account.get(str(b["assignedTo"] or "").strip(), 0) or 0)
+        closer_id = int(
+            user_id_by_account.get(str(b["closedBy"] or b["resolvedBy"] or "").strip(), 0) or 0
+        )
+        opened_at = dt(b["openedDate"]) or now
+        updated_at = dt(b["lastEditedDate"]) or dt(b["closedDate"]) or dt(b["resolvedDate"]) or opened_at
+        title = text(b["title"], 200)
+        steps = text(b["steps"])
+        header = (
+            f"<p><b>来源：禅道 Bug #{old_id}</b></p>"
+            f"<p><b>原状态：</b>{src_status}；<b>原结论：</b>{text(b['resolution']) or '—'}</p>"
+        )
+        if len(text(b["title"])) > 200:
+            header += f"<p><b>原标题：</b>{text(b['title'])}</p>"
+        description = header + (steps if steps else "<p>（无描述）</p>")
+        close_at = date_val(b["closedDate"]) or date_val(b["resolvedDate"]) if closed else None
+        found_at = dt(b["openedDate"]) or now
+        issue_rows.append(
+            (
+                next_id(), f"BUG-ZT{old_id:05d}", "BUG", project_new, product_new, title,
+                description, map_bug_severity(b["severity"]), map_bug_priority(b["pri"]),
+                "CLOSED" if closed else "OPEN", "FIXED" if closed else "",
+                owner_id, reporter_id, found_at, date_val(b["deadline"]), close_at,
+                closer_id if closed else 0, dt(b["closedDate"]) or dt(b["resolvedDate"]) if closed else None,
+                "", "", 0, None, 0, 0,
+                f"禅道BugID:{old_id}；原状态:{src_status}；原结论:{text(b['resolution']) or '—'}",
+                0, reporter_id, opened_at,
+                int(user_id_by_account.get(str(b["lastEditedBy"] or "").strip(), 0) or 0) or reporter_id,
+                updated_at, 0, 1,
+            )
+        )
+        issue_log_rows.append(
+            (next_id(), issue_rows[-1][0], "CREATE", "", "", f"BUG-ZT{old_id:05d}",
+             reporter_id, reporter_id, opened_at, reporter_id, opened_at, 0, 1)
+        )
+        if len(issue_rows) >= 1000:
+            insert_many(target, "t_iss_issue", issue_cols, issue_rows)
+            insert_many(target, "t_iss_issue_log", log_cols, issue_log_rows)
+            target.commit()
+            issue_rows.clear()
+            issue_log_rows.clear()
+    if issue_rows:
+        insert_many(target, "t_iss_issue", issue_cols, issue_rows)
+        insert_many(target, "t_iss_issue_log", log_cols, issue_log_rows)
+        target.commit()
+
+    # 生产问题：来自 zt_story.type='requirement'（非 zt_issue）
+    prod_issue_rows = []
+    prod_log_rows = []
+    for s in src_prod_stories:
+        old_id = int(s["id"])
+        summary_project = int(s["project"] or 0)
+        target_project = project_map.get(summary_project, 0)
+        if not target_project:
+            target_project = project_map.get(prod_project_fallback.get(old_id, 0), 0)
+        product_old = int(s["summary_product"] or s["product"] or 0)
+        target_product = product_map.get(product_old, 0)
+        src_status = str(s["status"] or "")
+        closed = src_status == "closed"
+        reporter_account = str(s["openedBy"] or s["summary_user"] or "").strip()
+        reporter_id = int(user_id_by_account.get(reporter_account, 0) or 0)
+        assigned = str(s["assignedTo"] or "").strip()
+        owner_id = 0 if assigned in ("", "closed") else int(user_id_by_account.get(assigned, 0) or 0)
+        closer_id = int(user_id_by_account.get(str(s["closedBy"] or "").strip(), 0) or 0)
+        opened_at = dt(s["openedDate"]) or dt(s["summary_time"]) or now
+        closed_at = dt(s["closedDate"])
+        updated_at = closed_at or opened_at
+        spec_row = storyspec_latest.get(old_id) or {}
+        spec = text(spec_row.get("spec"))
+        verify = text(spec_row.get("verify"))
+        title = text(s["title"], 200)
+        header = (
+            f"<p><b>来源：禅道生产问题（需求）# {old_id}</b></p>"
+            f"<p><b>原状态：</b>{src_status}；<b>原整体状态：</b>{s['overallStatus'] if s['overallStatus'] is not None else '—'}；"
+            f"<b>原来源：</b>{text(s['source_type']) or '—'}；<b>原关闭结论：</b>{text(s['closedReason']) or '—'}</p>"
+        )
+        if len(text(s["title"])) > 200:
+            header += f"<p><b>原标题：</b>{text(s['title'])}</p>"
+        if text(s["summary_remark"]):
+            header += f"<p><b>禅道备注：</b>{text(s['summary_remark'])}</p>"
+        description = header + (spec if spec else "<p>（无描述）</p>")
+        if verify:
+            description += f"<p><b>验证说明：</b>{verify}</p>"
+        expect_date = date_val(s["test_plan_time"]) or date_val(s["dev_plan_time"])
+        remark = (
+            f"禅道生产问题ID:{old_id}；原状态:{src_status}；原关闭结论:{text(s['closedReason']) or '—'}"
+        )[:500]
+        issue_no = f"PRD-ZT{old_id:05d}"
+        prod_issue_rows.append(
+            (
+                next_id(), issue_no, "PROD", target_project, target_product, title,
+                description, "MEDIUM", map_bug_priority(s["pri"]),
+                "CLOSED" if closed else "OPEN", "FIXED" if closed else "",
+                owner_id, reporter_id, opened_at, expect_date,
+                date_val(closed_at) if closed else None,
+                closer_id if closed else 0,
+                closed_at if closed else None,
+                "", "", 0, None, 0, 0, remark, 0, reporter_id, opened_at,
+                closer_id or reporter_id, updated_at, 0, 1,
+            )
+        )
+        prod_log_rows.append(
+            (next_id(), prod_issue_rows[-1][0], "CREATE", "", "", issue_no,
+             reporter_id, reporter_id, opened_at, reporter_id, opened_at, 0, 1)
+        )
+    if prod_issue_rows:
+        insert_many(target, "t_iss_issue", issue_cols, prod_issue_rows)
+        insert_many(target, "t_iss_issue_log", log_cols, prod_log_rows)
+    target.commit()
+    print(f"  生产问题写入 {len(prod_issue_rows)} 条", flush=True)
+
+    target.commit()
+    print("迁移完成，开始校验 ...", flush=True)
+    checks = {
+        "depts_zt": "SELECT COUNT(*) c FROM t_sys_dept WHERE dept_code LIKE 'ZT\\_D%'",
+        "users_zt": "SELECT COUNT(*) c FROM t_sys_user WHERE employee_no='ZENTAO'",
+        "products": "SELECT COUNT(*) c FROM t_crm_product",
+        "projects": "SELECT COUNT(*) c FROM t_prj_project",
+        "stages": "SELECT COUNT(*) c FROM t_prj_stage",
+        "members": "SELECT COUNT(*) c FROM t_prj_member",
+        "tasks": "SELECT COUNT(*) c FROM t_prj_task",
+        "worklogs": "SELECT COUNT(*) c FROM t_wl_worklog",
+        "worklog_items": "SELECT COUNT(*) c FROM t_wl_item",
+        "issues": "SELECT COUNT(*) c FROM t_iss_issue",
+        "prod_issues": "SELECT COUNT(*) c FROM t_iss_issue WHERE issue_type='PROD'",
+        "statuses": "SELECT COUNT(*) c FROM t_iss_issue WHERE status='CLOSED'",
+        "issue_logs": "SELECT COUNT(*) c FROM t_iss_issue_log",
+    }
+    for name, sql in checks.items():
+        print(f"  {name}: {tq(sql)[0]['c']}")
+    hours_src = sq(
+        """SELECT ROUND(SUM(consumed),2) h FROM zt_effort
+           WHERE deleted='0' AND date IS NOT NULL AND date >= '1990-01-01' AND consumed > 0"""
+    )[0]["h"]
+    hours_dst = tq("SELECT ROUND(SUM(total_hours),2) h FROM t_wl_worklog")[0]["h"]
+    print(f"  工时总额（源有效口径 vs 目标）：{hours_src} vs {hours_dst}")
+    print(f"  跳过任务 {skipped_tasks}，跳过工时 {skipped_logs}")
+
+    source.close()
+    target.close()
+
+
+if __name__ == "__main__":
+    main()
