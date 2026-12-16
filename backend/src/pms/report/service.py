@@ -493,6 +493,14 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
         }
 
     def issue_item(issue: IssIssue) -> dict[str, object]:
+        due = issue.expect_finish_date
+        if isinstance(due, datetime):
+            due = due.date()
+        overdue_days = (
+            max((today - due).days, 0)
+            if due is not None and str(issue.status) != IssueStatus.CLOSED
+            else 0
+        )
         return {
             "id": str(issue.id),
             "issueNo": issue.issue_no,
@@ -501,6 +509,8 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
             "severity": issue.severity,
             "priority": issue.priority,
             "projectName": issue_project_names.get(int(issue.project_id or 0), ""),
+            "expectFinishDate": due.isoformat() if due is not None else "",
+            "overdueDays": overdue_days,
             "updateTime": (
                 issue.update_time.strftime("%Y-%m-%d %H:%M")
                 if isinstance(issue.update_time, datetime)

@@ -847,8 +847,13 @@ const go = (target: string) => {
                   <template v-if="issue.updateTime"> · 更新 {{ shortTime(issue.updateTime) }}</template>
                 </span>
               </span>
-              <span class="mini-tag" :class="`is-${issueStatusTone[issue.status]}`">
-                {{ issueStatusLabel[issue.status] || issue.status }}
+              <span class="issue-tags">
+                <span v-if="Number(issue.overdueDays || 0) > 0" class="issue-overdue">
+                  超期 {{ issue.overdueDays }} 天
+                </span>
+                <span class="mini-tag" :class="`is-${issueStatusTone[issue.status]}`">
+                  {{ issueStatusLabel[issue.status] || issue.status }}
+                </span>
               </span>
             </button>
           </div>
@@ -1795,6 +1800,26 @@ const go = (target: string) => {
   font-size: 11.5px;
   color: var(--pms-text-3);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-tags {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 超期是问题行第一眼要看到的警示，用红色胶囊放在状态标签前 */
+.issue-overdue {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

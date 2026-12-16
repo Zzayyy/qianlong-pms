@@ -1087,6 +1087,10 @@ export interface WorkbenchIssue {
   severity: string
   priority: string
   projectName: string
+  /** 预计处理完成日期（YYYY-MM-DD），未设置为空串 */
+  expectFinishDate?: string
+  /** 未关闭且预计完成日早于今天的超期天数；未逾期为 0 */
+  overdueDays?: number
   updateTime: string
   /** 未读指派通知 ID，非空时展示「新」 */
   noticeId: string
