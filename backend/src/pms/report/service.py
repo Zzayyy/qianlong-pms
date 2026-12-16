@@ -697,7 +697,7 @@ async def _issue_activities(
             )
             .join(IssIssue, IssIssue.id == IssLog.issue_id)
             .where(*conditions)
-            .order_by(IssLog.id.desc())
+            .order_by(IssLog.create_time.desc(), IssLog.id.desc())
             .limit(limit)
         )
     ).all()

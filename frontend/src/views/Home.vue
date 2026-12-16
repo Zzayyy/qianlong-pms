@@ -2151,7 +2151,7 @@ const go = (target: string) => {
 .feed-title {
   overflow: hidden;
   font-size: 11px;
-  color: var(--pms-text-3);
+  color: var(--pms-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
