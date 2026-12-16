@@ -249,11 +249,20 @@ async def list_issues(
     resolvedById: Annotated[int, Query()] = 0,
     rejected: Annotated[bool, Query()] = False,
     rejectSource: Annotated[str, Query()] = "",
+    overdue: Annotated[bool, Query()] = False,
+    expectUnset: Annotated[bool, Query()] = False,
+    sort: Annotated[
+        str, Query(pattern="^(default|overdue|due|updated)$")
+    ] = "default",
 ) -> object:
     """分页查询问题；`issueType` 区分 Bug（BUG）与生产问题（PROD）。
 
     `rejected=true` 只看被驳回待返工的（状态仍在待处理，带驳回来源）；
     `rejectSource` 再按驳回方收窄（TEST / BROKER / OPS）。
+    `overdue=true` 只看未关闭且已过预计完成日的问题；
+    `expectUnset=true` 只看未关闭且未填写预计完成时间的问题。
+    `sort` 选择列表排序：`default` 默认（未关闭优先、最新创建）、
+    `overdue` 逾期优先、`due` 预计完成时间升序、`updated` 最近更新。
     """
     filters = {
         "issue_type": issueType,
@@ -268,10 +277,13 @@ async def list_issues(
         "resolved_by": resolvedById,
         "rejected": rejected,
         "reject_source": rejectSource,
+        "overdue": overdue,
+        "expect_unset": expectUnset,
     }
     rows = await service.list_issues(
         session,
         **filters,
+        sort=sort,
         offset=(pagination.page_num - 1) * pagination.page_size,
         limit=pagination.page_size,
     )

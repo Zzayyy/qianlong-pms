@@ -104,6 +104,16 @@ const filterProject = ref('')
 const filterProduct = ref('')
 const filterStatus = ref('')
 const filterSeverity = ref('')
+/** 预计完成筛选：空=全部，overdue=仅看逾期，unset=仅看未设置（均只针对未关闭） */
+const filterExpect = ref('')
+/** 列表排序：默认 / 逾期优先 / 预计完成近 / 最近更新 */
+const sortMode = ref('default')
+const SORT_OPTIONS = [
+  { value: 'default', label: '默认' },
+  { value: 'overdue', label: '逾期优先' },
+  { value: 'due', label: '预计完成升序' },
+  { value: 'updated', label: '最近更新' }
+]
 /** 列表视角：默认「指派给我」，个人待办优先；全部作为全局兜底放在最后。 */
 const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('MINE_OWNER')
 /** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 直接落到「指派给我」的待处理。 */
@@ -189,6 +199,9 @@ const load = async () => {
       rejected: rejectedOnly || undefined,
       rejectSource,
       severity: filterSeverity.value || undefined,
+      overdue: filterExpect.value === 'overdue' || undefined,
+      expectUnset: filterExpect.value === 'unset' || undefined,
+      sort: sortMode.value,
       ownerId: personFilter.value
         ? personFilter.value.mode === 'owner'
           ? personFilter.value.id
@@ -262,6 +275,8 @@ const resetFilters = () => {
   filterProduct.value = ''
   filterStatus.value = ''
   filterSeverity.value = ''
+  filterExpect.value = ''
+  sortMode.value = 'default'
   scope.value = 'MINE_OWNER'
   if (personFilter.value) {
     personFilter.value = null
@@ -289,7 +304,13 @@ const viewAll = () => {
 /** 空状态文案：个人视角说清楚“只是我这里没有”，有筛选时说明是筛选问题。 */
 const hasFilters = computed(
   () =>
-    Boolean(keyword.value || filterProject.value || filterProduct.value || filterSeverity.value) ||
+    Boolean(
+      keyword.value ||
+        filterProject.value ||
+        filterProduct.value ||
+        filterSeverity.value ||
+        filterExpect.value
+    ) ||
     (!statusLocked.value && Boolean(filterStatus.value))
 )
 
@@ -539,6 +560,29 @@ onUnmounted(() => {
             :key="value"
             :label="meta.label"
             :value="value"
+          />
+        </el-select>
+        <el-select
+          v-model="filterExpect"
+          class="filter-expect"
+          placeholder="全部预计完成"
+          clearable
+          @change="onSearch"
+        >
+          <el-option label="仅看逾期" value="overdue" />
+          <el-option label="仅看未设置" value="unset" />
+        </el-select>
+        <el-select
+          v-model="sortMode"
+          class="filter-sort"
+          placeholder="排序方式"
+          @change="onSearch"
+        >
+          <el-option
+            v-for="item in SORT_OPTIONS"
+            :key="item.value"
+            :label="`排序：${item.label}`"
+            :value="item.value"
           />
         </el-select>
         <el-input
@@ -884,8 +928,18 @@ onUnmounted(() => {
 }
 
 .filter-status,
-.filter-severity {
+.filter-severity,
+.filter-expect,
+.filter-sort {
   width: 140px;
+}
+
+.filter-expect {
+  width: 150px;
+}
+
+.filter-sort {
+  width: 175px;
 }
 
 .cell-title {
@@ -1026,7 +1080,9 @@ onUnmounted(() => {
   .filter-project,
   .filter-product,
   .filter-status,
-  .filter-severity {
+  .filter-severity,
+  .filter-expect,
+  .filter-sort {
     width: 100%;
   }
 }

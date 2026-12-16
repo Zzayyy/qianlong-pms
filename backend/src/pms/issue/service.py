@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Final
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import BizRuleError, DataForbiddenError, NotFoundError
@@ -57,6 +57,11 @@ _LEVEL_RANK: Final[dict[str, int]] = {
 
 #: 项目终态：已关闭 / 已终止。此时问题归属应转到产品
 _CLOSED_PROJECT_STATUSES: Final[frozenset[str]] = frozenset({"CLOSED", "TERMINATED"})
+
+#: 问题列表可选排序：默认 / 逾期优先 / 预计完成近 / 最近更新
+_ISSUE_SORT_MODES: Final[frozenset[str]] = frozenset(
+    {"default", "overdue", "due", "updated"}
+)
 
 
 def _normalize_type(value: str | None) -> str:
@@ -887,6 +892,8 @@ def _filters(
     resolved_by: int = 0,
     rejected: bool = False,
     reject_source: str = "",
+    overdue: bool = False,
+    expect_unset: bool = False,
 ) -> list[ColumnElement[bool]]:
     """构造查询条件（列表与计数共用）。"""
     conditions: list[ColumnElement[bool]] = [IssIssue.deleted == 0]
@@ -912,6 +919,14 @@ def _filters(
         conditions.append(IssIssue.reject_source != "")
     if reject_source:
         conditions.append(IssIssue.reject_source == reject_source.upper())
+    # 预计完成筛选只针对未关闭问题：逾期=已填且早于今天，未设置=仍未填写
+    if overdue:
+        conditions.append(IssIssue.status != IssueStatus.CLOSED)
+        conditions.append(IssIssue.expect_finish_date.is_not(None))
+        conditions.append(IssIssue.expect_finish_date < date.today())
+    if expect_unset:
+        conditions.append(IssIssue.status != IssueStatus.CLOSED)
+        conditions.append(IssIssue.expect_finish_date.is_(None))
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -940,10 +955,45 @@ async def list_issues(
     resolved_by: int = 0,
     rejected: bool = False,
     reject_source: str = "",
+    overdue: bool = False,
+    expect_unset: bool = False,
+    sort: str = "default",
     offset: int = 0,
     limit: int = 10,
 ) -> list[IssIssue]:
-    """分页查询问题列表（未关闭优先，其次按创建时间倒序）。"""
+    """分页查询问题列表。
+
+    默认排序：未关闭优先（已关闭沉底），其次按创建倒序；`sort` 控制档内顺序——
+    `overdue` 逾期优先（已逾期按日期最早在前 → 未逾期按近到远 → 未设置）、
+    `due` 预计完成时间升序（未设置沉底）、`updated` 最近更新。
+    """
+    sort_mode = sort if sort in _ISSUE_SORT_MODES else "default"
+    closed_rank = case((IssIssue.status == IssueStatus.CLOSED, 1), else_=0)
+    unset_rank = case((IssIssue.expect_finish_date.is_(None), 1), else_=0)
+    if sort_mode == "overdue":
+        bucket = case(
+            (IssIssue.expect_finish_date.is_(None), 2),
+            (IssIssue.expect_finish_date < date.today(), 0),
+            else_=1,
+        )
+        order: list[object] = [
+            closed_rank,
+            bucket,
+            unset_rank,
+            IssIssue.expect_finish_date.asc(),
+            IssIssue.id.desc(),
+        ]
+    elif sort_mode == "due":
+        order = [
+            closed_rank,
+            unset_rank,
+            IssIssue.expect_finish_date.asc(),
+            IssIssue.id.desc(),
+        ]
+    elif sort_mode == "updated":
+        order = [closed_rank, IssIssue.update_time.desc(), IssIssue.id.desc()]
+    else:
+        order = [closed_rank, IssIssue.id.desc()]
     stmt = (
         select(IssIssue)
         .where(
@@ -960,9 +1010,11 @@ async def list_issues(
                 resolved_by=resolved_by,
                 rejected=rejected,
                 reject_source=reject_source,
+                overdue=overdue,
+                expect_unset=expect_unset,
             )
         )
-        .order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
+        .order_by(*order)
         .offset(offset)
         .limit(limit)
     )
@@ -985,6 +1037,8 @@ async def count_issues(
     resolved_by: int = 0,
     rejected: bool = False,
     reject_source: str = "",
+    overdue: bool = False,
+    expect_unset: bool = False,
 ) -> int:
     """问题条数（与列表条件一致）。"""
     result = await session.execute(
@@ -1002,6 +1056,8 @@ async def count_issues(
                 resolved_by=resolved_by,
                 rejected=rejected,
                 reject_source=reject_source,
+                overdue=overdue,
+                expect_unset=expect_unset,
             )
         )
     )
