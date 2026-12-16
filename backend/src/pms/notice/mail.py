@@ -266,6 +266,22 @@ EVENTS: Final[tuple[dict[str, str], ...]] = (
             '<p><a href="{{ link }}" style="color:#1f4fd8;">查看{{ issue.type }}详情</a></p>'
         ),
     },
+    {
+        "eventCode": "ISSUE_OVERDUE_FIRST",
+        "name": "问题首次超期提醒",
+        "message": "Bug / 生产问题首次超过预计完成日时触发，收件人为负责人；多个问题合并为一封",
+        "receiverRoles": "ISSUE_OWNER",
+        "subject": "【PMS】你有 {{ issueCount }} 个问题已超期，请及时处理",
+        "body": (
+            "<p>{{ owner.name }}，以下问题已超过预计处理完成时间，请尽快处理：</p>"
+            "{% for item in issues %}"
+            "<p><b>{{ item.type }} {{ item.no }}</b>：{{ item.title }}<br>"
+            "预计完成：{{ item.expectFinishDate }}，已超期 {{ item.overdueDays }} 天<br>"
+            '<a href="{{ item.link }}" style="color:#1f4fd8;">查看{{ item.type }}详情</a></p>'
+            "{% endfor %}"
+            "<p><b>提醒时间：</b>{{ time }}</p>"
+        ),
+    },
 )
 
 DEFAULT_TEMPLATES: Final[dict[str, dict[str, str]]] = {
@@ -394,6 +410,11 @@ async def _public_base(session: AsyncSession) -> str:
         return base.rstrip("/")
     origins = get_settings().cors_origin_list
     return (origins[0] if origins else "").rstrip("/")
+
+
+async def absolute_link(session: AsyncSession, path: object) -> str:
+    """把站内路由转成邮件里可点击的绝对地址（供汇总类邮件拼多条链接）。"""
+    return _absolute_link(path, await _public_base(session))
 
 
 def render_mail(subject_tpl: str, body_tpl: str, context: dict[str, object]) -> tuple[str, str]:

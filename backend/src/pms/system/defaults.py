@@ -33,6 +33,9 @@ DEFAULT_CONFIGS: Final[Mapping[str, ConfigValue]] = {
     "worklog.team.roleScope": "true",
     "worklog.confirm.required": "false",
     "worklog.remind.enabled": "true",
+    # ---- 问题跟踪 ----
+    "issue.remind.enabled": "true",
+    "issue.remind.mailEnabled": "true",
     # ---- 项目可见性（需求 3）----
     "project.dept.visible": "true",
     "project.public.visible": "true",
@@ -128,6 +131,13 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     ),
     "worklog.confirm.required": "日志提交后是否需要项目经理确认；false=提交即生效",
     "worklog.remind.enabled": "未填日志提醒开关（工作日 09:00 催上一个工作日、15:00 催当天）；仅提醒，不阻断其他流程",
+    # 问题跟踪
+    "issue.remind.enabled": (
+        "问题超期提醒开关（工作日 09:10 给负责人发站内通知）；仅提醒，不阻断其他流程"
+    ),
+    "issue.remind.mailEnabled": (
+        "问题首次超期汇总邮件开关（与站内提醒同任务执行；每个问题对负责人只发一次）"
+    ),
     # 项目
     "project.dept.visible": "是否允许查看本部门其他成员参与的项目进展；false=仅参与项目可见",
     "project.public.visible": "公开项目是否全员可见；false=仅项目成员与授权角色可见",
@@ -243,6 +253,7 @@ CONFIG_GROUPS: Final[Mapping[str, str]] = {
     "job.": "定时任务",
     "audit.": "审计留痕",
     "worklog.": "工作日志",
+    "issue.": "问题跟踪",
     "project.": "项目",
     "change.": "变更管理",
     "approval.": "审批",

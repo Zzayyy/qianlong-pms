@@ -42,6 +42,7 @@ def test_scheduler_jobs() -> None:
     assert set(jobs) == {
         "worklog_remind",
         "worklog_remind_today",
+        "issue_remind",
         "report_aggregate",
         "progress_refresh",
         "change_sla",

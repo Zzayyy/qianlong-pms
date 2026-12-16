@@ -24,6 +24,7 @@ const filters = reactive({ unreadOnly: false, noticeType: '', keyword: '' })
 const TYPE_LABEL: Record<string, string> = {
   SYSTEM: '系统',
   REMINDER: '日志催办',
+  ISSUE_REMINDER: '问题催办',
   COMMENT: '评论回复',
   ASSIGN: '指派'
 }
@@ -35,6 +36,7 @@ const typeLabel = (type: string) => TYPE_LABEL[type] || type || '系统'
 const TYPE_TABS = [
   { value: '', label: '全部' },
   { value: 'REMINDER', label: '日志催办' },
+  { value: 'ISSUE_REMINDER', label: '问题催办' },
   { value: 'ASSIGN', label: '指派' },
   { value: 'SYSTEM', label: '系统' }
 ]

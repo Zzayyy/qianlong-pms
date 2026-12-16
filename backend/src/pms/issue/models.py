@@ -75,3 +75,16 @@ class IssLog(Base, CommonMixin):
     old_value: Mapped[str] = mapped_column(String(500), default="")
     new_value: Mapped[str] = mapped_column(String(500), default="")
     operator_id: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class IssOverdueMail(Base, CommonMixin):
+    """问题首次超期邮件已发记录 `t_iss_overdue_mail`。
+
+    一个「问题 + 负责人」只记一条：首次超期汇总邮件入队成功后写入，
+    后续不再重复发邮件，由站内每日超期提醒继续触达。
+    """
+
+    __tablename__ = "t_iss_overdue_mail"
+
+    issue_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    owner_id: Mapped[int] = mapped_column(BigInteger, default=0)

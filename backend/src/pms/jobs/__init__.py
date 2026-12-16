@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from typing import Any, Final
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -155,6 +155,172 @@ async def job_remind_worklogs(
             count += 1
         await session.commit()
     logger.info("日志催办完成：新增 %s 条（%s）", count, day_text)
+    return count
+
+
+async def job_remind_overdue_issues(day: str | None = None) -> int:
+    """问题超期提醒：工作日站内每日提醒 + 首次超期汇总邮件。
+
+    - 站内：未关闭、已填预计完成时间且早于今天；同一问题同一负责人每天一条；
+    - 邮件：每个「问题 + 负责人」只提醒一次；同一负责人本轮多个首次超期问题
+      合并为一封，已邮件提醒过的问题不再进入邮件，后续靠站内每日提醒。
+    `day` 仅用于测试/补跑时指定比较日期，站内去重与邮件已发判断按实际当天/记录。
+    """
+    from pms.issue.models import IssIssue, IssOverdueMail
+    from pms.issue.state import IssueStatus
+    from pms.system.models import SysNotice
+
+    today = date.today()
+    if is_weekend(today):
+        logger.info("问题超期提醒跳过：%s 为非工作日", today)
+        return 0
+    target = date.fromisoformat(day) if day else today
+    factory = get_session_factory()
+    count = 0
+    mail_count = 0
+    async with factory() as session:
+        config = ConfigService(session)
+        if not await config.get_bool("issue.remind.enabled"):
+            logger.info("问题超期提醒已关闭（issue.remind.enabled=false）")
+            return 0
+        rows = list(
+            (
+                await session.execute(
+                    select(IssIssue).where(
+                        IssIssue.deleted == 0,
+                        IssIssue.status != IssueStatus.CLOSED,
+                        IssIssue.owner_id > 0,
+                        IssIssue.expect_finish_date.is_not(None),
+                        IssIssue.expect_finish_date < target,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        day_start = datetime.combine(today, time.min)
+        day_end = day_start + timedelta(days=1)
+        for issue in rows:
+            biz_type = "ISSUE_PROD" if issue.issue_type == "PROD" else "ISSUE_BUG"
+            duplicate = (
+                await session.execute(
+                    select(SysNotice.id)
+                    .where(
+                        SysNotice.deleted == 0,
+                        SysNotice.receiver_id == issue.owner_id,
+                        SysNotice.notice_type == "ISSUE_REMINDER",
+                        SysNotice.biz_type == biz_type,
+                        SysNotice.biz_id == issue.id,
+                        SysNotice.create_time >= day_start,
+                        SysNotice.create_time < day_end,
+                    )
+                    .limit(1)
+                )
+            ).scalars().first()
+            if duplicate is not None:
+                continue
+            due = issue.expect_finish_date
+            if due is None:
+                continue
+            days = (target - due).days
+            type_label = "生产问题" if issue.issue_type == "PROD" else "Bug"
+            await notice_service.create_notice(
+                session,
+                receiver_id=int(issue.owner_id),
+                title=f"{type_label} {issue.issue_no} 已超期 {days} 天",
+                content=(
+                    f"{issue.title}：预计处理完成 {due.isoformat()}，"
+                    f"已超期 {days} 天，请尽快处理。"
+                ),
+                notice_type="ISSUE_REMINDER",
+                biz_type=biz_type,
+                biz_id=int(issue.id),
+            )
+            count += 1
+
+        # 首次超期汇总邮件：同一负责人本轮最多一封，只含尚未邮件提醒过的问题
+        if (
+            rows
+            and await config.get_bool("issue.remind.mailEnabled")
+            and await mail_service.mail_ready(session) is not None
+        ):
+            existing_rows = (
+                await session.execute(
+                    select(IssOverdueMail.issue_id, IssOverdueMail.owner_id).where(
+                        IssOverdueMail.deleted == 0,
+                        IssOverdueMail.issue_id.in_([int(issue.id) for issue in rows]),
+                    )
+                )
+            ).all()
+            notified = {
+                (int(issue_id), int(owner_id))
+                for issue_id, owner_id in existing_rows
+            }
+            groups: dict[int, list[IssIssue]] = {}
+            for issue in rows:
+                key = (int(issue.id), int(issue.owner_id))
+                if key in notified:
+                    continue
+                groups.setdefault(int(issue.owner_id), []).append(issue)
+            for owner_id, group in groups.items():
+                group.sort(
+                    key=lambda item: (item.expect_finish_date or target, int(item.id))
+                )
+                payloads: list[dict[str, object]] = []
+                for issue in group:
+                    due = issue.expect_finish_date
+                    if due is None:
+                        continue
+                    is_prod = issue.issue_type == "PROD"
+                    link = await mail_service.absolute_link(
+                        session,
+                        f"/prod-issues/{issue.id}" if is_prod else f"/bugs/{issue.id}",
+                    )
+                    payloads.append(
+                        {
+                            "no": issue.issue_no,
+                            "title": issue.title,
+                            "type": "生产问题" if is_prod else "Bug",
+                            "expectFinishDate": due.isoformat(),
+                            "overdueDays": (target - due).days,
+                            "link": link,
+                        }
+                    )
+                if not payloads:
+                    continue
+                sent = await mail_service.notify_event(
+                    session,
+                    "ISSUE_OVERDUE_FIRST",
+                    biz_type="ISSUE_OVERDUE",
+                    biz_id=int(owner_id),
+                    context={
+                        "owner": {
+                            "name": await mail_service.user_name(session, owner_id)
+                        },
+                        "issueCount": len(payloads),
+                        "issues": payloads,
+                        "time": today.isoformat(),
+                    },
+                    user_ids={int(owner_id)},
+                )
+                if sent <= 0:
+                    continue
+                for issue in group:
+                    session.add(
+                        IssOverdueMail(
+                            issue_id=int(issue.id),
+                            owner_id=int(owner_id),
+                            create_by=0,
+                        )
+                    )
+                mail_count += 1
+        await session.commit()
+    logger.info(
+        "问题超期提醒完成：站内 %s 条，首次邮件 %s 封（%s）",
+        count,
+        mail_count,
+        target.isoformat(),
+    )
     return count
 
 
@@ -318,6 +484,11 @@ async def _remind_today_exclusive() -> Any:
     )
 
 
+async def _issue_remind_exclusive() -> Any:
+    """问题超期提醒（带分布式锁，仅站内通知）。"""
+    return await run_exclusive("issue_remind", job_remind_overdue_issues)
+
+
 async def _aggregate_exclusive() -> Any:
     """看板日聚合（带分布式锁）。"""
     return await run_exclusive("report_aggregate", job_aggregate_daily)
@@ -368,6 +539,13 @@ def build_scheduler() -> AsyncIOScheduler:
         CronTrigger(day_of_week="mon-fri", hour=15, minute=0),
         id="worklog_remind_today",
         name="当日日志提醒（工作日 15:00）",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _issue_remind_exclusive,
+        CronTrigger(day_of_week="mon-fri", hour=9, minute=10),
+        id="issue_remind",
+        name="问题超期提醒（工作日 09:10）",
         replace_existing=True,
     )
     scheduler.add_job(
