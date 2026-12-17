@@ -332,6 +332,33 @@ const onSizeChange = () => {
   load()
 }
 
+/**
+ * 分页省略号按钮：Element Plus 默认只前进 pagerCount-2 页，会落到当前已显示的页码上
+ * （如第 1 页点 » 只到第 6 页）。这里改为跳到当前可见页码范围之外的相邻一页。
+ */
+const onPagerMoreClick = (event: MouseEvent) => {
+  const target = event.target as Element | null
+  const more = target?.closest?.('.btn-quicknext, .btn-quickprev') as HTMLElement | null
+  if (!more) return
+  const pager = more.closest('.el-pager')
+  if (!pager) return
+  const totalPages = Math.max(1, Math.ceil(total.value / page.value.pageSize))
+  const numbers = Array.from(pager.querySelectorAll<HTMLElement>('li.number'))
+    .map((el) => Number(el.textContent))
+    .filter((n) => Number.isFinite(n))
+  const middle = numbers.filter((n) => n !== 1 && n !== totalPages)
+  const forward = more.classList.contains('btn-quicknext')
+  const raw = forward
+    ? (middle.length ? Math.max(...middle) : 1) + 1
+    : (middle.length ? Math.min(...middle) : totalPages) - 1
+  const next = Math.min(Math.max(raw, 1), totalPages)
+  event.preventDefault()
+  event.stopPropagation()
+  if (next === page.value.pageNum) return
+  page.value.pageNum = next
+  load()
+}
+
 /* 新建 / 编辑：改为独立页面，描述里要能放大贴图标注 */
 const openCreate = () => {
   router.push(`${listPath.value}/new`)
@@ -816,7 +843,8 @@ onUnmounted(() => {
         v-model:page-size="page.pageSize"
         :total="total"
         :page-sizes="[10, 20, 50]"
-        :layout="isNarrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
+        :layout="isNarrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
+        @click.capture="onPagerMoreClick"
         @current-change="load"
         @size-change="onSizeChange"
       />
@@ -1198,6 +1226,20 @@ onUnmounted(() => {
 :deep(.el-pagination) {
   margin-top: 12px;
   justify-content: flex-end;
+}
+
+/* 省略号按钮悬停时保持三点，不切换成双箭头，避免误以为是「下一页」 */
+:deep(.el-pager .btn-quicknext:hover svg),
+:deep(.el-pager .btn-quickprev:hover svg) {
+  display: none;
+}
+
+:deep(.el-pager .btn-quicknext:hover::after),
+:deep(.el-pager .btn-quickprev:hover::after) {
+  content: '•••';
+  font-size: 11px;
+  letter-spacing: 1px;
+  line-height: 1;
 }
 
 @media (max-width: 768px) {

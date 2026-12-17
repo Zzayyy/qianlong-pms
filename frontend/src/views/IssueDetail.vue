@@ -843,10 +843,23 @@ onBeforeUnmount(revokeImageUrls)
 }
 
 .block-head h4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 600;
-  color: var(--pms-text);
+  line-height: 1.4;
+  color: var(--pms-primary-deep);
+}
+
+/* 标题左侧短竖条：与正文拉开层级，扫读时一眼定位各区块 */
+.block-head h4::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--pms-primary);
 }
 
 .block-count {

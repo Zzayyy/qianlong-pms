@@ -495,7 +495,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span v-else class="cell-muted">未分配</span>
           </template>
         </el-table-column>
-        <el-table-column label="审批" width="86" class-name="pms-mobile-hide">
+        <el-table-column
+          label="审批"
+          width="86"
+          align="center"
+          header-align="center"
+          class-name="col-center pms-mobile-hide"
+          label-class-name="col-center"
+        >
           <template #default="{ row }">
             <el-tag
               v-if="row.canApproveProject"
@@ -508,7 +515,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span v-else class="cell-muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="140" class-name="pms-mobile-hide">
+        <el-table-column
+          label="状态"
+          width="140"
+          align="center"
+          header-align="center"
+          class-name="col-center pms-mobile-hide"
+          label-class-name="col-center"
+        >
           <template #default="{ row }">
             <span class="status-tags">
               <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'" size="small">
@@ -831,8 +845,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .status-tags {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* 审批 / 状态列：表头与标签统一水平居中 */
+:deep(.el-table .col-center .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
 }
 
 /* 窄屏用状态圆点替代独立状态列 */
