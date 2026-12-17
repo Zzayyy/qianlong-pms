@@ -25,6 +25,15 @@ async def depts(
     return ok(await service.dept_options(session, context))
 
 
+@router.get("/roles", summary="人员看板可选角色")
+async def roles(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("report:person:view"))],
+) -> object:
+    """人员看板筛选器可选角色（启用中的系统角色）。"""
+    return ok(await service.role_options(session))
+
+
 @router.get("/members", summary="人员看板列表")
 async def members(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -34,6 +43,7 @@ async def members(
     dateFrom: Annotated[str, Query()] = "",
     dateTo: Annotated[str, Query()] = "",
     keyword: Annotated[str, Query()] = "",
+    roleId: Annotated[int, Query(ge=0)] = 0,
     sortBy: Annotated[str, Query()] = "hours",
     sortOrder: Annotated[str, Query()] = "desc",
     pageNum: Annotated[int, Query(ge=1)] = 1,
@@ -49,6 +59,7 @@ async def members(
             date_from=dateFrom,
             date_to=dateTo,
             keyword=keyword,
+            role_id=roleId,
             sort_by=sortBy,
             sort_order=sortOrder,
             page_num=pageNum,

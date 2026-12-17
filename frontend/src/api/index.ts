@@ -1214,6 +1214,10 @@ export const deptMembers = (deptIds: string[], includeSub = false, days = 30) =>
 export const personDepts = () =>
   get<Record<string, unknown>[]>('/reports/person/depts')
 
+/** 人员看板可选角色（启用中的系统角色）。 */
+export const personRoles = () =>
+  get<Record<string, unknown>[]>('/reports/person/roles')
+
 /** 人员看板列表：可见部门内每人的项目、问题、任务、工时与填写率。 */
 export const personMembers = (params: Record<string, unknown>) =>
   get<Record<string, unknown>>('/reports/person/members', params)

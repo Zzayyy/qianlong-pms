@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { CircleCheck, ShieldAlert, Timer, Users } from 'lucide-vue-next'
-import { personDepts, personMembers } from '@/api'
+import { personDepts, personMembers, personRoles } from '@/api'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
 defineOptions({ name: 'PersonBoardPage' })
@@ -19,12 +19,19 @@ interface DeptNode {
   children?: DeptNode[]
 }
 
+interface RoleOption {
+  id: string
+  roleCode: string
+  roleName: string
+}
+
 interface PersonRow {
   userId: number
   realName: string
   username: string
   deptId: number
   deptName: string
+  roles?: { id: string; roleName: string }[]
   projectCount: number
   bugOwned: number
   bugOpen: number
@@ -61,7 +68,9 @@ const ALL_DEPT = '__all__'
 const router = useRouter()
 const loading = ref(false)
 const flatDepts = ref<DeptRow[]>([])
+const roleOptions = ref<RoleOption[]>([])
 const deptId = ref('')
+const roleId = ref('')
 const includeSub = ref(false)
 const days = ref(30)
 const sortKey = ref('hours:desc')
@@ -182,6 +191,14 @@ const loadDepts = async () => {
     flatDepts.value.length === 1 ? String(flatDepts.value[0].id) : ALL_DEPT
 }
 
+const loadRoles = async () => {
+  try {
+    roleOptions.value = (await personRoles()) as unknown as RoleOption[]
+  } catch {
+    roleOptions.value = []
+  }
+}
+
 async function load() {
   if (!deptId.value) return
   loading.value = true
@@ -196,6 +213,7 @@ async function load() {
       dateFrom: isoDate(start),
       dateTo: isoDate(end),
       keyword: keyword.value.trim() || undefined,
+      roleId: roleId.value || undefined,
       sortBy,
       sortOrder,
       pageNum: pageNum.value,
@@ -249,7 +267,7 @@ const openPerson = (row: any) => {
 }
 
 onMounted(async () => {
-  await loadDepts()
+  await Promise.all([loadDepts(), loadRoles()])
   await load()
 })
 </script>
@@ -275,6 +293,20 @@ onMounted(async () => {
           placeholder="选择部门"
           @change="onDeptChange"
         />
+        <el-select
+          v-model="roleId"
+          class="role-select"
+          placeholder="全部角色"
+          clearable
+          @change="onFilterChange"
+        >
+          <el-option
+            v-for="item in roleOptions"
+            :key="item.id"
+            :value="item.id"
+            :label="item.roleName"
+          />
+        </el-select>
         <el-checkbox
           v-model="includeSub"
           size="small"
@@ -357,6 +389,17 @@ onMounted(async () => {
             <span v-if="row.deptName" class="dept-tag" :class="`dept-${deptTone(row)}`">
               {{ row.deptName }}
             </span>
+            <span v-else class="dept-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="角色" min-width="150" class-name="pms-mobile-hide">
+          <template #default="{ row }">
+            <div v-if="row.roles?.length || row.username === 'zhujm'" class="role-tags">
+              <span v-if="row.username === 'zhujm'" class="role-tag is-chair">董事长</span>
+              <span v-for="role in row.roles" :key="role.id" class="role-tag">
+                {{ role.roleName }}
+              </span>
+            </div>
             <span v-else class="dept-empty">—</span>
           </template>
         </el-table-column>
@@ -537,6 +580,10 @@ onMounted(async () => {
   width: 220px;
 }
 
+.role-select {
+  width: 130px;
+}
+
 .days-select {
   width: 120px;
 }
@@ -693,6 +740,31 @@ onMounted(async () => {
   color: var(--pms-text-2);
 }
 
+.role-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.role-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--pms-line);
+  border-radius: 5px;
+  background: #f2f5fb;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--pms-text-2);
+  white-space: nowrap;
+}
+
+.role-tag.is-chair {
+  background: var(--pms-warn-weak);
+  border-color: var(--pms-warn-line);
+  color: var(--pms-warn);
+  font-weight: 600;
+}
+
 .dept-empty {
   color: var(--pms-text-3);
 }
@@ -839,6 +911,7 @@ onMounted(async () => {
   }
 
   .dept-select,
+  .role-select,
   .days-select,
   .sort-select,
   .table-search {

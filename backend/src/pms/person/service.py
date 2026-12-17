@@ -22,7 +22,7 @@ from pms.common.exceptions import DataForbiddenError, NotFoundError, ParamError
 from pms.core.context import AuthContext
 from pms.issue.models import IssIssue
 from pms.issue.state import IssueStatus, IssueType
-from pms.org.models import SysDept, SysPost, SysUser
+from pms.org.models import SysDept, SysPost, SysRole, SysUser, SysUserRole
 from pms.project import service as project_service
 from pms.project.models import PrjMember, PrjProject, PrjTask
 from pms.project.state import ProjectStatus, TaskStatus
@@ -536,6 +536,21 @@ async def dept_options(
     ]
 
 
+async def role_options(session: AsyncSession) -> list[dict[str, object]]:
+    """人员看板可选角色（启用中的系统角色）。"""
+    rows = (
+        await session.execute(
+            select(SysRole.id, SysRole.role_code, SysRole.role_name)
+            .where(SysRole.deleted == 0, SysRole.status == "ENABLED")
+            .order_by(SysRole.sort, SysRole.id)
+        )
+    ).all()
+    return [
+        {"id": int(role_id), "roleCode": str(role_code), "roleName": str(role_name)}
+        for role_id, role_code, role_name in rows
+    ]
+
+
 async def member_list(
     session: AsyncSession,
     context: AuthContext,
@@ -545,6 +560,7 @@ async def member_list(
     date_from: str = "",
     date_to: str = "",
     keyword: str = "",
+    role_id: int = 0,
     sort_by: str = "hours",
     sort_order: str = "desc",
     page_num: int = 1,
@@ -577,6 +593,23 @@ async def member_list(
             )
         )
     users = list((await session.execute(stmt)).scalars().all())
+    if role_id:
+        role_user_ids = set(
+            (
+                await session.execute(
+                    select(SysUserRole.user_id)
+                    .join(SysRole, SysRole.id == SysUserRole.role_id)
+                    .where(
+                        SysUserRole.role_id == int(role_id),
+                        SysUserRole.deleted == 0,
+                        SysRole.deleted == 0,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        users = [user for user in users if int(user.id) in role_user_ids]
     if not users:
         return {
             "list": [],
@@ -616,6 +649,25 @@ async def member_list(
                 )
             ).all()
         }
+
+    role_rows = (
+        await session.execute(
+            select(SysUserRole.user_id, SysRole.id, SysRole.role_name)
+            .join(SysRole, SysRole.id == SysUserRole.role_id)
+            .where(
+                SysUserRole.user_id.in_(user_ids),
+                SysUserRole.deleted == 0,
+                SysRole.deleted == 0,
+                SysRole.status == "ENABLED",
+            )
+            .order_by(SysRole.sort, SysRole.id)
+        )
+    ).all()
+    role_map: dict[int, list[dict[str, object]]] = {}
+    for role_user_id, role_pk, role_name in role_rows:
+        role_map.setdefault(int(role_user_id), []).append(
+            {"id": int(role_pk), "roleName": str(role_name)}
+        )
 
     hour_map: dict[int, tuple[float, int]] = {}
     for user_id, hours, log_days in (
@@ -780,6 +832,7 @@ async def member_list(
                 "deptId": int(user.dept_id or 0),
                 "deptName": dept_names.get(int(user.dept_id or 0), ""),
                 "postName": post_names.get(int(user.post_id or 0), ""),
+                "roles": role_map.get(uid, []),
                 "projectCount": project_map.get(uid, 0),
                 "taskTotal": task_total,
                 "taskDone": task_done,
