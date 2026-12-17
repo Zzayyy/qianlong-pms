@@ -220,6 +220,14 @@ ROLE_REVOKES: Final[tuple[tuple[str, str], ...]] = (
     ("DEPT_HEAD", "crm:product:manage"),
     ("SALES", "crm:product:manage"),
     ("PM", "crm:product:manage"),
+    # 公司领导收敛为「只读 + 审批」：项目/变更/日志的写权限交回 PMO、部门领导、项目经理等角色
+    ("EXEC", "project:edit"),
+    ("EXEC", "project:task:manage"),
+    ("EXEC", "project:stage:edit"),
+    ("EXEC", "project:doc:upload"),
+    ("EXEC", "project:doc:manage"),
+    ("EXEC", "change:create"),
+    ("EXEC", "worklog:create"),
 )
 
 ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
@@ -284,17 +292,9 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         + (
             # 公司领导看产品清单（报价参考），维护交给销售 / 产品经理
             "crm:product:view",
+            # 只读 + 审批：立项审批、变更审批；项目/变更/日志的编辑与填报由业务角色承担
             "project:approve",
-            # 公司领导可兜底维护项目节点/成员/文档（数据层已视为项目管理者）
-            "project:edit",
-            "project:task:manage",
-            "project:stage:edit",
-            "project:doc:upload",
-            "project:doc:manage",
-            # 公司领导可直接发起重大变更（L3 场景），不必让 PM 代提
-            "change:create",
             "change:approve",
-            "worklog:create",
             "weekly:project:view",
             "weekly:summary:view",
             "weekly:personal:read",
