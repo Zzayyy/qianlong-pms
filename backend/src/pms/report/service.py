@@ -17,7 +17,7 @@ from pms.issue.service import reject_log_parts
 from pms.issue.state import ISSUE_REJECT_SOURCES, ISSUE_TYPES
 from pms.org.models import SysDept, SysUser
 from pms.project import service as project_service
-from pms.project.models import PrjMember, PrjProject, PrjRisk, PrjTask
+from pms.project.models import PrjMember, PrjProject, PrjRisk, PrjStage, PrjTask
 from pms.project.progress import HealthThresholds, evaluate_health
 from pms.project.state import ProjectStatus
 from pms.report.metrics import (
@@ -60,6 +60,11 @@ _HEALTH_ACTIVE: Final[frozenset[str]] = frozenset(
 )
 _HEALTH_TERMINAL: Final[frozenset[str]] = frozenset(
     {"COMPLETED", "ACCEPTED", "CLOSED", "TERMINATED"}
+)
+
+#: 只有已启动项目才检查阶段超期（与 project/progress.py 的阶段状态推进口径一致）
+_STAGE_OVERDUE_PROJECT_STATUSES: Final[frozenset[str]] = frozenset(
+    {"APPROVED", "IN_PROGRESS", "SUSPENDED"}
 )
 
 
@@ -788,6 +793,27 @@ async def _health_thresholds(config: ConfigService) -> HealthThresholds:
     )
 
 
+async def _stage_overdue_projects(
+    session: AsyncSession, project_ids: set[int] | list[int]
+) -> set[int]:
+    """存在未完成且已过计划结束日的阶段的项目 ID 集合（批量查询）。"""
+    ids = {int(project_id) for project_id in project_ids if project_id}
+    if not ids:
+        return set()
+    rows = await session.execute(
+        select(PrjStage.project_id)
+        .where(
+            PrjStage.project_id.in_(ids),
+            PrjStage.deleted == 0,
+            PrjStage.status.notin_(["DONE", "CANCELLED"]),
+            PrjStage.plan_end.is_not(None),
+            PrjStage.plan_end < date.today(),
+        )
+        .distinct()
+    )
+    return {int(project_id) for (project_id,) in rows.all()}
+
+
 def _build_metric(
     project: PrjProject,
     *,
@@ -798,6 +824,7 @@ def _build_metric(
     change_count: int,
     log_fill_rate: float,
     thresholds: HealthThresholds,
+    stage_overdue: bool = False,
 ) -> ProjectMetric:
     """按已聚合好的分项计算项目指标（不落库，单项目与批量看板共用同一口径）。"""
     progress = float(project.progress)
@@ -822,6 +849,15 @@ def _build_metric(
             open_issue_count=issue_open,
             thresholds=thresholds,
         )
+    # 任一未完成阶段已过计划结束日：健康度至少判黄（已判红则保持红）
+    if (
+        not terminal
+        and stage_overdue
+        and thresholds.delay_enabled
+        and str(project.status) in _STAGE_OVERDUE_PROJECT_STATUSES
+        and health == "GREEN"
+    ):
+        health = "YELLOW"
     return ProjectMetric(
         project_id=project.id,
         project_name=project.project_name,
@@ -838,6 +874,7 @@ def _build_metric(
         issue_open=issue_open,
         change_count=change_count,
         log_fill_rate=log_fill_rate,
+        stage_overdue=stage_overdue,
     )
 
 
@@ -897,6 +934,9 @@ async def project_metric(
     )
     fill_rate = await _project_fill_rate(session, project.id, start_date)
     thresholds = await _health_thresholds(ConfigService(session))
+    stage_overdue = int(project.id) in await _stage_overdue_projects(
+        session, [int(project.id)]
+    )
     return _build_metric(
         project,
         planned_hours=planned,
@@ -906,6 +946,7 @@ async def project_metric(
         change_count=change_count,
         log_fill_rate=fill_rate,
         thresholds=thresholds,
+        stage_overdue=stage_overdue,
     )
 
 
@@ -1023,6 +1064,17 @@ def _health_dimensions(
                 ),
             }
         )
+        if metric.stage_overdue:
+            items.append(
+                {
+                    "key": "stageDelay",
+                    "label": "阶段超期",
+                    "value": 1,
+                    "display": "有未完成阶段已超期",
+                    "level": "YELLOW",
+                    "hint": "任一未完成阶段超过计划结束日，健康度至少判黄",
+                }
+            )
     if thresholds.risk_high_open:
         items.append(
             {
@@ -1862,6 +1914,7 @@ async def _metrics_of(
         return round(submitted / required * 100, 2)
 
     thresholds = await _health_thresholds(ConfigService(session))
+    overdue_stage_projects = await _stage_overdue_projects(session, project_ids)
     return [
         _build_metric(
             project,
@@ -1872,6 +1925,7 @@ async def _metrics_of(
             change_count=change_count_map.get(int(project.id), 0),
             log_fill_rate=fill_rate_of(project),
             thresholds=thresholds,
+            stage_overdue=int(project.id) in overdue_stage_projects,
         )
         for project in projects
     ]

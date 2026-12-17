@@ -28,6 +28,7 @@ class ProjectMetric:
     issue_open: int = 0
     change_count: int = 0
     log_fill_rate: float = 100.0
+    stage_overdue: bool = False
 
 
 def earned_value(planned_hours: float, progress: float) -> float:
