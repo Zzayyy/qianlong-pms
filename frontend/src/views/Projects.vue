@@ -1884,6 +1884,8 @@ const loadDetail = async (id: string, tab?: unknown) => {
   detailLoading.value = true
   try {
     detail.value = await projectDetail(id)
+    // 拿到项目名就立即更新标签栏 / 面包屑，不等后面各页签的统计接口全部加载完
+    setPageTitle(pagePath, String(detail.value.projectName || ''))
     addMemberIds.value = []
     stages.value = await listStages(id)
     members.value = await listMembers(id)
@@ -1910,7 +1912,6 @@ const loadDetail = async (id: string, tab?: unknown) => {
       projectLogsLoadedAt.value = 0
     }
     // 标签栏与面包屑改用项目名，同时打开多个项目时不再是一排「项目详情」
-    setPageTitle(pagePath, String(detail.value.projectName || ''))
     const target = typeof tab === 'string' ? tab : 'plan'
     const allowed = new Set(['team', 'plan', 'risks', 'issues', 'docs'])
     if (store.has('change:view')) allowed.add('changes')
@@ -2991,6 +2992,32 @@ const riskOwnerOptions = computed(() => {
   }
 })
 
+/** 编辑阶段负责人候选：历史阶段负责人已停用时补占位回显，避免编辑弹窗显示数字 ID。 */
+const stageEditOwnerOptions = computed(() => {
+  const base = ownerOptions.value
+  const currentId = String(stageForm.value.ownerId || '')
+  if (!currentId) return base
+  const exists = [...base.picked, ...base.rest].some(
+    (user: any) => String(user.id) === currentId
+  )
+  if (exists) return base
+  const stage: any = stages.value.find(
+    (item: any) => String(item.id) === String(stageForm.value.id)
+  )
+  return {
+    picked: base.picked,
+    rest: [
+      {
+        id: currentId,
+        realName: stage?.ownerName || '原负责人',
+        username: '',
+        inactive: true
+      },
+      ...base.rest
+    ]
+  }
+})
+
 /** 立项阶段负责人候选：只列本次已选的项目组成员（项目经理默认在组内），避免和成员选择重复。 */
 const stageOwnerOptions = computed(() => {
   const ids = new Set<string>((createForm.value.memberIds || []).map(String))
@@ -3988,6 +4015,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               {{ detail.projectCode }}
               <template v-if="deptName(detail.deptId)"> · {{ deptName(detail.deptId) }}</template>
               · 项目经理 {{ detail.pmName || userName(detail.pmId) }}
+              <el-tag
+                v-if="pmDisabled"
+                size="small"
+                type="info"
+                effect="plain"
+                class="member-disabled-tag"
+              >
+                已停用
+              </el-tag>
               <template v-if="detail.customerId">
                 · 客户 {{ detail.customerName || '未命名客户'
                 }}<template v-if="detail.customerCode">（{{ detail.customerCode }}）</template>
@@ -4237,9 +4273,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     <span v-else class="cell-muted">未排期</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="阶段负责人" width="130" class-name="pms-mobile-hide">
+                <el-table-column label="阶段负责人" width="150" class-name="pms-mobile-hide">
                   <template #default="{ row }">
-                    <span>{{ row.ownerName || (row.ownerId ? userName(row.ownerId) : '未指定') }}</span>
+                    <span class="member-name">
+                      <span>{{
+                        row.ownerName || (row.ownerId ? userName(row.ownerId) : '未指定')
+                      }}</span>
+                      <el-tag
+                        v-if="row.ownerDisabled"
+                        size="small"
+                        type="info"
+                        effect="plain"
+                      >
+                        已停用
+                      </el-tag>
+                    </span>
                   </template>
                 </el-table-column>
                 <el-table-column label="计划进度" width="150" class-name="pms-mobile-hide">
@@ -5214,20 +5262,22 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="field span-2">
           <label>阶段负责人</label>
           <el-select v-model="stageForm.ownerId" filterable clearable placeholder="选择负责人">
-            <el-option-group v-if="ownerOptions.picked.length" label="项目组成员">
+            <el-option-group v-if="stageEditOwnerOptions.picked.length" label="项目组成员">
               <el-option
-                v-for="user in ownerOptions.picked"
+                v-for="user in stageEditOwnerOptions.picked"
                 :key="user.id"
-                :label="`${user.realName}（${user.username}）`"
+                :label="user.username ? `${user.realName}（${user.username}）` : `${user.realName}（已停用）`"
                 :value="user.id"
+                :disabled="user.inactive"
               />
             </el-option-group>
             <el-option-group label="其他人员">
               <el-option
-                v-for="user in ownerOptions.rest"
+                v-for="user in stageEditOwnerOptions.rest"
                 :key="user.id"
-                :label="`${user.realName}（${user.username}）`"
+                :label="user.username ? `${user.realName}（${user.username}）` : `${user.realName}（已停用）`"
                 :value="user.id"
+                :disabled="user.inactive"
               />
             </el-option-group>
           </el-select>
@@ -5307,6 +5357,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     : `${user.realName}（已停用）`
                 "
                 :value="String(user.id)"
+                :disabled="user.inactive"
               />
             </el-option-group>
           </el-select>

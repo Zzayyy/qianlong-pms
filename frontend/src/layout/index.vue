@@ -343,16 +343,72 @@ const syncCachedViews = () => {
 
 const iconOf = (path: string) => {
   if (path === '/403') return ShieldAlert
+  const item = flatNav.value.find(
+    (entry) => entry.path === path || path.startsWith(`${entry.path}/`)
+  )
+  if (item) return item.icon
   const parentPath = route.meta.parentPath as string | undefined
   return (
-    flatNav.value.find((item) => item.path === path)?.icon ??
-    (parentPath ? flatNav.value.find((item) => item.path === parentPath)?.icon : undefined) ??
+    (parentPath ? flatNav.value.find((entry) => entry.path === parentPath)?.icon : undefined) ??
     LayoutDashboard
   )
 }
 
-// 工作台常驻第一个标签页：关掉其他页也有地方可回
-tabs.value.push({ path: '/home', label: '工作台', icon: House })
+/** 标签页按账号持久化到 sessionStorage：浏览器刷新后恢复，新开窗口不沿用。 */
+const tabsStorageKey = () => `pms:tabs:${store.profile?.username || 'guest'}`
+
+const clearStoredTabs = () => {
+  try {
+    sessionStorage.removeItem(tabsStorageKey())
+  } catch {
+    /* 存储不可用时忽略 */
+  }
+}
+
+const saveTabs = () => {
+  try {
+    const rows = tabs.value.map((tab) => ({
+      path: tab.path,
+      label: tabLabel(tab) || tab.label
+    }))
+    if (!rows.length) {
+      sessionStorage.removeItem(tabsStorageKey())
+      return
+    }
+    sessionStorage.setItem(tabsStorageKey(), JSON.stringify(rows))
+  } catch {
+    /* 存储不可用时忽略 */
+  }
+}
+
+const restoreTabs = () => {
+  let restored: TabItem[] = []
+  try {
+    const raw = sessionStorage.getItem(tabsStorageKey())
+    const parsed = raw ? JSON.parse(raw) : []
+    if (Array.isArray(parsed)) {
+      const seen = new Set<string>()
+      for (const item of parsed) {
+        const path = String(item?.path || '')
+        if (!path || seen.has(path)) continue
+        seen.add(path)
+        restored.push({
+          path,
+          label: String(item?.label || '') || path,
+          icon: iconOf(path)
+        })
+      }
+    }
+  } catch {
+    restored = []
+  }
+  // 工作台常驻第一个标签页：关掉其他页也有地方可回
+  const home = restored.find((tab) => tab.path === '/home')
+  const others = restored.filter((tab) => tab.path !== '/home').slice(0, 11)
+  tabs.value = [home ?? { path: '/home', label: '工作台', icon: House }, ...others]
+}
+
+restoreTabs()
 syncCachedViews()
 
 const scrollActiveTab = () => {
@@ -383,6 +439,12 @@ watch(() => route.path, addTab, { immediate: true })
  * 这样同时打开多个项目标签时靠名字区分，而不是一排「项目详情」。
  */
 const tabLabel = (tab: TabItem) => pageTitleOf(tab.path) || tab.label
+
+// 标签增删、关闭或页面自定义标题变化时，同步写入当前账号的会话缓存
+watch(
+  () => tabs.value.map((tab) => `${tab.path}|${tabLabel(tab)}`).join('\n'),
+  () => saveTabs()
+)
 
 const closeTab = (tab: TabItem) => {
   const index = tabs.value.findIndex((item) => item.path === tab.path)
@@ -571,6 +633,7 @@ const savePassword = async () => {
     await changePassword(pwdForm.oldPassword, pwdForm.newPassword)
     pwdVisible.value = false
     ElMessage.success('密码已修改，请重新登录')
+    clearStoredTabs()
     store.logout()
     tabs.value = []
     router.push('/login')
@@ -605,6 +668,7 @@ const onUserCommand = async (command: string) => {
   } catch {
     /* 令牌已失效也允许本地登出 */
   }
+  clearStoredTabs()
   store.logout()
   tabs.value = []
   router.push('/login')

@@ -765,6 +765,15 @@ async def stages(
         uid for ids in member_map.values() for uid in ids
     }
     names = await _user_names(session, user_ids)
+    owner_ids = {item.owner_id for item in items if item.owner_id}
+    disabled_owner_ids: set[int] = set()
+    if owner_ids:
+        rows = await session.execute(
+            select(SysUser.id).where(
+                SysUser.id.in_(owner_ids), SysUser.status != "ENABLED"
+            )
+        )
+        disabled_owner_ids = {int(row[0]) for row in rows.all()}
     return ok(
         [
             {
@@ -772,6 +781,7 @@ async def stages(
                 "stageName": item.stage_name,
                 "ownerId": item.owner_id,
                 "ownerName": names.get(item.owner_id, ""),
+                "ownerDisabled": item.owner_id in disabled_owner_ids,
                 "memberIds": member_map.get(item.id, []),
                 "memberNames": [names.get(uid, "") for uid in member_map.get(item.id, [])],
                 "seq": item.seq,
