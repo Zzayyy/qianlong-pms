@@ -64,6 +64,7 @@ const flatDepts = ref<DeptRow[]>([])
 const deptId = ref('')
 const includeSub = ref(false)
 const days = ref(30)
+const sortKey = ref('hours:desc')
 const keyword = ref('')
 const pageNum = ref(1)
 const pageSize = ref(20)
@@ -86,7 +87,7 @@ const num = (value: unknown, digits = 0) => {
 }
 
 /** 部门标签配色：按部门名稳定散列，保证同一部门每次进入页面都是同一颜色 */
-const DEPT_TONES = ['blue', 'teal', 'purple', 'amber', 'slate'] as const
+const DEPT_TONES = ['blue', 'teal', 'purple', 'amber', 'rose', 'cyan', 'slate'] as const
 
 const deptTone = (row: any) => {
   const key = row.deptName || String(row.deptId || '')
@@ -188,12 +189,15 @@ async function load() {
     const end = new Date()
     const start = new Date(end)
     start.setDate(end.getDate() - Math.max(days.value, 1) + 1)
+    const [sortBy, sortOrder] = sortKey.value.split(':')
     const data = await personMembers({
       deptIds: selectedDeptIds().join(','),
       includeSub: includeSub.value || undefined,
       dateFrom: isoDate(start),
       dateTo: isoDate(end),
       keyword: keyword.value.trim() || undefined,
+      sortBy,
+      sortOrder,
       pageNum: pageNum.value,
       pageSize: pageSize.value
     })
@@ -285,15 +289,6 @@ onMounted(async () => {
           <el-option :value="180" label="近 180 天" />
           <el-option :value="365" label="近一年" />
         </el-select>
-        <el-input
-          v-model="keyword"
-          class="table-search"
-          placeholder="搜索姓名 / 账号"
-          clearable
-          @keyup.enter="onFilterChange"
-          @clear="onFilterChange"
-        />
-        <el-button type="primary" :loading="loading" @click="onFilterChange">查询</el-button>
       </div>
     </div>
 
@@ -313,11 +308,33 @@ onMounted(async () => {
     </section>
 
     <div class="pms-card">
-      <div class="pms-card-head">
-        <span class="title">成员列表</span>
-        <span class="pms-note">
-          {{ deptLabel }} · {{ rangeText }} · {{ total }} 人
-        </span>
+      <div class="pms-card-head list-head">
+        <div class="list-head-title">
+          <span class="title">成员列表</span>
+          <span class="list-summary">
+            {{ deptLabel }} · {{ rangeText }} · {{ total }} 人
+          </span>
+        </div>
+        <div class="list-tools">
+          <el-select v-model="sortKey" class="sort-select" @change="onFilterChange">
+            <el-option value="hours:desc" label="工时 高 → 低" />
+            <el-option value="projectCount:desc" label="参与项目 多 → 少" />
+            <el-option value="bugOwned:desc" label="Bug 负责 多 → 少" />
+            <el-option value="bugOpen:desc" label="Bug 未闭 多 → 少" />
+            <el-option value="prodOpen:desc" label="生产问题未闭 多 → 少" />
+            <el-option value="fillRate:asc" label="日志填写率 低 → 高" />
+            <el-option value="fillRate:desc" label="日志填写率 高 → 低" />
+          </el-select>
+          <el-input
+            v-model="keyword"
+            class="table-search"
+            placeholder="搜索姓名 / 账号"
+            clearable
+            @keyup.enter="onFilterChange"
+            @clear="onFilterChange"
+          />
+          <el-button type="primary" :loading="loading" @click="onFilterChange">查询</el-button>
+        </div>
       </div>
       <el-table
         v-loading="loading"
@@ -490,12 +507,42 @@ onMounted(async () => {
   margin-left: auto;
 }
 
+.list-head {
+  row-gap: 10px;
+}
+
+.list-head-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.list-summary {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--pms-text-3);
+}
+
+.list-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .dept-select {
   width: 220px;
 }
 
 .days-select {
   width: 120px;
+}
+
+.sort-select {
+  width: 170px;
 }
 
 .table-search {
@@ -626,6 +673,18 @@ onMounted(async () => {
   background: var(--pms-warn-weak);
   border-color: var(--pms-warn-line);
   color: var(--pms-warn);
+}
+
+.dept-rose {
+  background: #fdeef3;
+  border-color: #f7d2df;
+  color: #b22c5b;
+}
+
+.dept-cyan {
+  background: #e8f6fc;
+  border-color: #c7e6f6;
+  color: #0b6a94;
 }
 
 .dept-slate {
@@ -773,13 +832,15 @@ onMounted(async () => {
 }
 
 @media (max-width: 768px) {
-  .head-ops {
+  .head-ops,
+  .list-tools {
     width: 100%;
     margin-left: 0;
   }
 
   .dept-select,
   .days-select,
+  .sort-select,
   .table-search {
     width: 100%;
   }

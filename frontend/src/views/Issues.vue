@@ -507,6 +507,7 @@ onUnmounted(() => {
           <el-radio-button value="MINE_CLOSED">由我解决</el-radio-button>
           <el-radio-button value="ALL" class="scope-all">全部</el-radio-button>
         </el-radio-group>
+        <span class="toolbar-divider" aria-hidden="true"></span>
         <el-select
           v-model="filterProject"
           class="filter-project"
@@ -590,16 +591,18 @@ onUnmounted(() => {
             :value="item.value"
           />
         </el-select>
-        <el-input
-          v-model="keyword"
-          class="filter-keyword"
-          placeholder="搜索编号 / 标题 / 描述"
-          clearable
-          @keyup.enter="onSearch"
-          @clear="onSearch"
-        />
-        <el-button type="primary" @click="onSearch">查询</el-button>
-        <el-button @click="resetFilters">重置</el-button>
+        <div class="toolbar-search">
+          <el-input
+            v-model="keyword"
+            class="filter-keyword"
+            placeholder="搜索编号 / 标题 / 描述"
+            clearable
+            @keyup.enter="onSearch"
+            @clear="onSearch"
+          />
+          <el-button type="primary" @click="onSearch">查询</el-button>
+          <el-button @click="resetFilters">重置</el-button>
+        </div>
       </div>
       <el-table :data="rows" row-key="id" size="small" :empty-text="`暂无${pageTitle}`">
         <template #empty>
@@ -886,15 +889,23 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
-/* 列表视角切换：比默认 small 尺寸再放大一档，作为主要筛选入口更醒目 */
+/* 列表视角切换：主筛选入口，放大一档并与条件筛选区隔开 */
 .scope-tabs :deep(.el-radio-button__inner) {
-  padding: 9px 20px;
+  padding: 8px 16px;
   font-size: 14px;
   font-weight: 500;
+}
+
+.toolbar-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--el-border-color);
 }
 
 /* 工作画像跳转来的「指定人员」筛选：保留品牌色标记，但和右侧下拉同高 */
@@ -948,7 +959,7 @@ onUnmounted(() => {
 
 /* 「全部」是全局兜底，和三个个人视角隔开，单独成一个入口 */
 .scope-tabs :deep(.el-radio-button.scope-all) {
-  margin-left: 10px;
+  margin-left: 6px;
 }
 
 .scope-tabs :deep(.el-radio-button.scope-all .el-radio-button__inner) {
@@ -962,28 +973,37 @@ onUnmounted(() => {
   padding: 6px 0 2px;
 }
 
+/* 搜索与查询按钮紧跟筛选条件，作为同一组操作；放不下时整组换行，避免按钮单独掉队 */
+.toolbar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-search :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
 .filter-keyword {
-  width: 240px;
+  width: 200px;
 }
 
 .filter-project,
 .filter-product {
-  width: 200px;
+  width: 160px;
 }
 
 .filter-status,
-.filter-severity,
-.filter-expect,
-.filter-sort {
-  width: 140px;
+.filter-severity {
+  width: 128px;
 }
 
 .filter-expect {
-  width: 150px;
+  width: 138px;
 }
 
 .filter-sort {
-  width: 175px;
+  width: 150px;
 }
 
 .cell-title {
@@ -1181,6 +1201,15 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
+  .toolbar-search {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .toolbar-divider {
+    display: none;
+  }
+
   .filter-keyword,
   .filter-project,
   .filter-product,

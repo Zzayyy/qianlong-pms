@@ -404,24 +404,58 @@ const restoreTabs = () => {
   }
   // 工作台常驻第一个标签页：关掉其他页也有地方可回
   const home = restored.find((tab) => tab.path === '/home')
-  const others = restored.filter((tab) => tab.path !== '/home').slice(0, 11)
+  const others = restored.filter((tab) => tab.path !== '/home')
   tabs.value = [home ?? { path: '/home', label: '工作台', icon: House }, ...others]
 }
 
 restoreTabs()
 syncCachedViews()
 
+/** 标签页不设上限，超出宽度时由标签栏横向滚动承载，避免前面的标签被悄悄顶掉。 */
+const tabsOverflow = ref(false)
+const syncTabsOverflow = () => {
+  const el = tabbar.value
+  if (el) tabsOverflow.value = el.scrollWidth > el.clientWidth + 1
+}
+
 const scrollActiveTab = () => {
-  const el = tabbar.value?.querySelector<HTMLElement>('.tab.is-active')
-  if (!el) return
+  const bar = tabbar.value
+  const el = bar?.querySelector<HTMLElement>('.tab.is-active')
+  if (!bar || !el || bar.scrollWidth <= bar.clientWidth) return
+  const pad = 16
+  const left = el.offsetLeft
+  const right = left + el.offsetWidth
+  let target = bar.scrollLeft
+  if (left - pad < bar.scrollLeft) target = Math.max(0, left - pad)
+  else if (right + pad > bar.scrollLeft + bar.clientWidth) {
+    target = right + pad - bar.clientWidth
+  }
+  if (target === bar.scrollLeft) return
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  el.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
+  bar.scrollTo({ left: target, behavior: reduce ? 'auto' : 'smooth' })
+}
+
+/** 标签栏支持鼠标滚轮横向滚动；触控板横向手势同样适用，滚到尽头时不拦截页面。 */
+const onTabsWheel = (event: WheelEvent) => {
+  const el = tabbar.value
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  const raw =
+    Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (!raw) return
+  const step =
+    event.deltaMode === 1
+      ? raw * 24
+      : event.deltaMode === 2
+        ? raw * el.clientWidth
+        : raw
+  const before = el.scrollLeft
+  el.scrollLeft = before + step
+  if (el.scrollLeft !== before) event.preventDefault()
 }
 
 const addTab = () => {
   if (!route.meta.title) return
   if (!tabs.value.some((tab) => tab.path === route.path)) {
-    if (tabs.value.length >= 12) tabs.value.splice(1, 1)
     tabs.value.push({
       path: route.path,
       label: route.meta.title as string,
@@ -429,7 +463,10 @@ const addTab = () => {
     })
   }
   syncCachedViews()
-  nextTick(scrollActiveTab)
+  nextTick(() => {
+    syncTabsOverflow()
+    scrollActiveTab()
+  })
 }
 
 watch(() => route.path, addTab, { immediate: true })
@@ -443,7 +480,10 @@ const tabLabel = (tab: TabItem) => pageTitleOf(tab.path) || tab.label
 // 标签增删、关闭或页面自定义标题变化时，同步写入当前账号的会话缓存
 watch(
   () => tabs.value.map((tab) => `${tab.path}|${tabLabel(tab)}`).join('\n'),
-  () => saveTabs()
+  () => {
+    saveTabs()
+    nextTick(syncTabsOverflow)
+  }
 )
 
 const closeTab = (tab: TabItem) => {
@@ -561,17 +601,26 @@ const onCtxKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape') closeContextMenu()
 }
 
+let tabsResizeObserver: ResizeObserver | undefined
+
 onMounted(() => {
   document.addEventListener('click', closeContextMenu)
   window.addEventListener('resize', closeContextMenu)
   window.addEventListener('scroll', closeContextMenu, true)
   window.addEventListener('keydown', onCtxKeydown)
+  nextTick(syncTabsOverflow)
+  if (tabbar.value && typeof ResizeObserver !== 'undefined') {
+    tabsResizeObserver = new ResizeObserver(syncTabsOverflow)
+    tabsResizeObserver.observe(tabbar.value)
+  }
 })
 onUnmounted(() => {
   document.removeEventListener('click', closeContextMenu)
   window.removeEventListener('resize', closeContextMenu)
   window.removeEventListener('scroll', closeContextMenu, true)
   window.removeEventListener('keydown', onCtxKeydown)
+  tabsResizeObserver?.disconnect()
+  tabsResizeObserver = undefined
 })
 
 const profileVisible = ref(false)
@@ -950,7 +999,13 @@ const markAllNotices = async () => {
       </header>
 
       <div class="tabs-bar">
-        <div ref="tabbar" class="tabs" role="tablist">
+        <div
+          ref="tabbar"
+          class="tabs"
+          :class="{ 'has-overflow': tabsOverflow }"
+          role="tablist"
+          @wheel="onTabsWheel"
+        >
           <div
             v-for="tab in tabs"
             :key="tab.path"
@@ -1723,20 +1778,58 @@ const markAllNotices = async () => {
 }
 
 .tabs {
+  position: relative;
   width: 100%;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 0;
+  padding: 0;
   overflow-x: auto;
-  scrollbar-width: none;
+  overflow-y: hidden;
 }
 
+/* 溢出时补偿滚动条占位，让标签视觉上仍处于标签栏垂直居中 */
+.tabs.has-overflow {
+  padding-top: 6px;
+}
+
+/* 滚动条占位 6px 方便鼠标抓取，滑块本身只画中间 2px，保持细淡观感 */
 .tabs::-webkit-scrollbar {
-  display: none;
+  height: 6px;
+}
+
+.tabs::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tabs::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-color: rgba(148, 163, 184, 0.3);
+  background-clip: content-box;
+}
+
+.tabs:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.45);
+}
+
+.tabs::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(71, 85, 105, 0.62);
+}
+
+/* 仅 Firefox 走标准细滚动条；Chrome/Edge 设置 scrollbar-width 会忽略 ::-webkit-scrollbar */
+@supports (-moz-appearance: none) {
+  .tabs {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+  }
 }
 
 .tab {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;

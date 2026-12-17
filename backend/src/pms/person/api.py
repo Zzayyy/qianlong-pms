@@ -34,6 +34,8 @@ async def members(
     dateFrom: Annotated[str, Query()] = "",
     dateTo: Annotated[str, Query()] = "",
     keyword: Annotated[str, Query()] = "",
+    sortBy: Annotated[str, Query()] = "hours",
+    sortOrder: Annotated[str, Query()] = "desc",
     pageNum: Annotated[int, Query(ge=1)] = 1,
     pageSize: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> object:
@@ -47,6 +49,8 @@ async def members(
             date_from=dateFrom,
             date_to=dateTo,
             keyword=keyword,
+            sort_by=sortBy,
+            sort_order=sortOrder,
             page_num=pageNum,
             page_size=pageSize,
         )

@@ -545,6 +545,8 @@ async def member_list(
     date_from: str = "",
     date_to: str = "",
     keyword: str = "",
+    sort_by: str = "hours",
+    sort_order: str = "desc",
     page_num: int = 1,
     page_size: int = 20,
 ) -> dict[str, object]:
@@ -798,9 +800,19 @@ async def member_list(
             }
         )
 
-    rows.sort(
-        key=lambda row: (-float(cast(float, row["hours"])), str(row["realName"]))
-    )
+    sort_fields = {
+        "hours": lambda r: float(cast(float, r["hours"])),
+        "projectCount": lambda r: int(cast(int, r["projectCount"])),
+        "bugOwned": lambda r: int(cast(int, r["bugOwned"])),
+        "bugOpen": lambda r: int(cast(int, r["bugOpen"])),
+        "prodOwned": lambda r: int(cast(int, r["prodOwned"])),
+        "prodOpen": lambda r: int(cast(int, r["prodOpen"])),
+        "fillRate": lambda r: float(cast(float, r["fillRate"])),
+    }
+    getter = sort_fields.get((sort_by or "").strip(), sort_fields["hours"])
+    ascending = (sort_order or "").strip().lower() == "asc"
+    rows.sort(key=lambda row: str(row["realName"]))
+    rows.sort(key=getter, reverse=not ascending)
     total = len(rows)
     total_hours = round(
         sum(float(cast(float, row["hours"])) for row in rows), 2
