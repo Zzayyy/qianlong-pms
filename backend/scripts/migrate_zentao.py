@@ -1,7 +1,7 @@
 """禅道 -> PMS 数据迁移脚本（只读禅道库，清空并重建 PMS 业务数据）。
 
 迁移范围：
-- 部门（在 PMS 现有根节点「总公司」下追加禅道部门树）
+- 部门（在 PMS 现有根节点「总公司」下追加禅道部门树；上海/成都-客服部按岗位拆分为测试/运维/交付三个部门）
 - 用户：保留 PMS 现有账号；新增禅道正常用户（启用）及历史引用账号（禁用）；
   按禅道用户组映射 PMS 角色，未匹配到角色的归入 STAFF
 - 产品：全部 zt_product（含已删除，状态置为 INACTIVE）
@@ -39,6 +39,24 @@ from pms.system.seed import DEFAULT_PASSWORD  # noqa: E402
 
 BACKUP_FILE = ROOT.parent / "sql" / "qloffice.sql"
 BATCH = 1000
+
+# 原「客服部」按成员岗位拆分为测试 / 运维 / 交付三个平级部门：
+# (分类, 部门编码, 部门名称, 排序)；分类顺序 TEST -> OPS -> IMPL 也对应归类优先级
+SPLIT_DEPTS = {
+    "上海-客服部": [
+        ("TEST", "SH_TEST", "上海-测试部", 2),
+        ("OPS", "SH_OPS", "上海-运维部", 3),
+        ("IMPL", "SH_DELIVERY", "上海-交付部", 4),
+    ],
+    "成都-客服部": [
+        ("TEST", "CD_TEST", "成都-测试部", 1),
+        ("OPS", "CD_OPS", "成都-运维部", 2),
+        ("IMPL", "CD_DELIVERY", "成都-交付部", 3),
+    ],
+}
+SPLIT_DEPT_CODES = tuple(
+    code for depts in SPLIT_DEPTS.values() for _cat, code, _name, _sort in depts
+)
 
 CLEAR_TABLES = [
     "t_chg_approval",
@@ -430,7 +448,11 @@ def main() -> None:
                WHERE u.employee_no='ZENTAO'"""
         )
         cur.execute("DELETE FROM t_sys_user WHERE employee_no='ZENTAO'")
-        cur.execute("DELETE FROM t_sys_dept WHERE dept_code LIKE 'ZT\\_D%'")
+        split_codes = "'" + "','".join(SPLIT_DEPT_CODES) + "'"
+        cur.execute(
+            f"DELETE FROM t_sys_dept WHERE dept_code LIKE 'ZT\\_D%' "
+            f"OR dept_code IN ({split_codes})"
+        )
         for table in sorted(set(CLEAR_TABLES)):
             cur.execute(f"DELETE FROM `{table}`")
         cur.execute("SET FOREIGN_KEY_CHECKS=1")
@@ -484,6 +506,7 @@ def main() -> None:
 
     print("[3/10] 迁移部门 ...", flush=True)
     dept_map: dict[int, int] = {}
+    split_targets: dict[int, dict[str, int]] = {}
     dept_level: dict[int, int] = {}
     dept_path: dict[int, str] = {}
     dept_rows = []
@@ -501,6 +524,26 @@ def main() -> None:
             target_parent = dept_map.get(pid, root_dept_id) if pid else root_dept_id
             parent_level = int(root_dept[0]["level"]) if not pid else dept_level[target_parent]
             parent_path = str(root_dept[0]["path"]) if not pid else dept_path[target_parent]
+            dept_name = text(d["name"], 128)
+            if dept_name in SPLIT_DEPTS:
+                ids: dict[str, int] = {}
+                for category, code, name, sort in SPLIT_DEPTS[dept_name]:
+                    new_id = next_id()
+                    level = parent_level + 1
+                    path = f"{parent_path}{new_id}/"
+                    ids[category] = new_id
+                    dept_level[new_id] = level
+                    dept_path[new_id] = path
+                    dept_rows.append(
+                        (
+                            new_id, name, target_parent, code, "DEPT",
+                            path, level, sort, "ENABLED", 0, now, 0, now, 0, 1,
+                        )
+                    )
+                split_targets[sid] = ids
+                dept_map[sid] = ids["TEST"]
+                progressed = True
+                continue
             new_id = next_id()
             level = parent_level + 1
             path = f"{parent_path}{new_id}/"
@@ -509,7 +552,7 @@ def main() -> None:
             dept_path[new_id] = path
             dept_rows.append(
                 (
-                    new_id, text(d["name"], 128), target_parent, f"ZT_D{sid}", "DEPT",
+                    new_id, dept_name, target_parent, f"ZT_D{sid}", "DEPT",
                     path, level, int(d["ql_group"] or 0), "ENABLED", 0, now, 0, now, 0, 1,
                 )
             )
@@ -526,6 +569,33 @@ def main() -> None:
     target.commit()
 
     print("[4/10] 迁移用户与角色 ...", flush=True)
+    ops_accounts = {
+        str(r["account"])
+        for r in sq("SELECT DISTINCT account FROM zt_team WHERE role LIKE '%运维%'")
+        if r.get("account")
+    }
+    impl_accounts = {
+        str(r["account"])
+        for r in sq(
+            "SELECT DISTINCT account FROM zt_team "
+            "WHERE role LIKE '%实施%' OR role LIKE '%技术支持%'"
+        )
+        if r.get("account")
+    }
+
+    def split_category(account: str) -> str:
+        """客服部人员归类：运维优先，其次实施/技术支持（交付），其余为测试。"""
+        if account in ops_accounts:
+            return "OPS"
+        if account in impl_accounts:
+            return "IMPL"
+        return "TEST"
+
+    def user_target_dept(account: str, dept_old: int) -> int:
+        if dept_old in split_targets:
+            return split_targets[dept_old][split_category(account)]
+        return dept_map.get(dept_old, root_dept_id)
+
     default_hash = hash_password(DEFAULT_PASSWORD)
     new_user_rows = []
     user_info_by_account = {}
@@ -545,11 +615,11 @@ def main() -> None:
             mobile = ""
         if account in user_id_by_account:
             target_id = user_id_by_account[account]
-            user_dept_map.setdefault(target_id, dept_map.get(dept_old, root_dept_id))
+            user_dept_map.setdefault(target_id, user_target_dept(account, dept_old))
             user_info_by_account[account] = {"id": target_id, "active": is_active, "created": False}
             continue
         target_id = next_id()
-        dept_id = dept_map.get(dept_old, root_dept_id)
+        dept_id = user_target_dept(account, dept_old)
         new_user_rows.append(
             (
                 target_id, account, default_hash, real_name, mobile, email, dept_id,
@@ -572,11 +642,6 @@ def main() -> None:
     groups_by_account: dict[str, list[str]] = defaultdict(list)
     for r in src_groups:
         groups_by_account[str(r["account"])].append(str(r["name"]))
-    ops_accounts = {
-        str(r["account"])
-        for r in sq("SELECT DISTINCT account FROM zt_team WHERE role LIKE '%运维%'")
-        if r.get("account")
-    }
     product_heads = {
         str(d["manager"])
         for d in src_depts
@@ -1123,8 +1188,12 @@ def main() -> None:
 
     target.commit()
     print("迁移完成，开始校验 ...", flush=True)
+    split_codes_sql = "'" + "','".join(SPLIT_DEPT_CODES) + "'"
     checks = {
-        "depts_zt": "SELECT COUNT(*) c FROM t_sys_dept WHERE dept_code LIKE 'ZT\\_D%'",
+        "depts_zt": (
+            "SELECT COUNT(*) c FROM t_sys_dept WHERE dept_code LIKE 'ZT\\_D%' "
+            f"OR dept_code IN ({split_codes_sql})"
+        ),
         "users_zt": "SELECT COUNT(*) c FROM t_sys_user WHERE employee_no='ZENTAO'",
         "products": "SELECT COUNT(*) c FROM t_crm_product",
         "projects": "SELECT COUNT(*) c FROM t_prj_project",
