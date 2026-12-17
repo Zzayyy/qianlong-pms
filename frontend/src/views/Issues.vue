@@ -347,6 +347,11 @@ const viewDetail = (row: any) => router.push(`${listPath.value}/${row.id}`)
 /** 操作列状态按钮：待处理直接关闭（带结论），已关闭可重开。 */
 const nextStatus = (row: any) => (row.status === 'OPEN' ? 'CLOSED' : 'OPEN')
 const statusActionLabel = (row: any) => (row.status === 'OPEN' ? '关闭' : '重开')
+const onRowCommand = (command: string, row: any) => {
+  if (command === 'edit') openEdit(row)
+  else if (command === 'reject') openReject(row)
+  else if (command === 'delete') void remove(row)
+}
 
 const setStatus = async (row: any, status: string, resolution = '') => {
   try {
@@ -608,14 +613,20 @@ onUnmounted(() => {
             </el-button>
           </div>
         </template>
-        <el-table-column label="编号" width="88">
+        <el-table-column label="编号" width="116">
           <template #default="{ row }">
-            <el-button link type="primary" class="num-cell" @click="viewDetail(row)">
+            <el-button
+              link
+              type="primary"
+              class="num-cell"
+              :title="row.issueNo || '—'"
+              @click="viewDetail(row)"
+            >
               {{ row.issueNo || '—' }}
             </el-button>
           </template>
         </el-table-column>
-        <el-table-column label="问题" min-width="182">
+        <el-table-column label="问题" min-width="220">
           <template #default="{ row }">
             <el-button link type="primary" class="cell-title" @click="viewDetail(row)">
               {{ row.title }}
@@ -625,22 +636,38 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="项目" min-width="110" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.projectName || '—' }}</template>
-        </el-table-column>
-        <!-- 生产问题在项目结项后靠产品归集，Bug 不涉及产品 -->
-        <el-table-column v-if="isProd" label="产品" min-width="100" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.productName || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="严重程度" width="80">
+        <el-table-column :label="isProd ? '项目 / 产品' : '项目'" min-width="130">
           <template #default="{ row }">
-            <el-tag size="small" :type="severityMeta(row.severity).type" effect="plain">
-              {{ severityMeta(row.severity).label }}
-            </el-tag>
+            <div class="cell-stack">
+              <span
+                class="text-line"
+                :class="{ 'is-empty': !row.projectName }"
+                :title="row.projectName || ''"
+              >
+                {{ row.projectName || '—' }}
+              </span>
+              <span
+                v-if="isProd"
+                class="text-line is-sub"
+                :class="{ 'is-empty': !row.productName }"
+                :title="row.productName || ''"
+              >
+                {{ row.productName || '—' }}
+              </span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="优先级" width="72">
-          <template #default="{ row }">{{ PRIORITY[row.priority] || row.priority || '—' }}</template>
+        <el-table-column label="等级" width="92">
+          <template #default="{ row }">
+            <div class="cell-stack level-cell">
+              <el-tag size="small" :type="severityMeta(row.severity).type" effect="plain">
+                {{ severityMeta(row.severity).label }}
+              </el-tag>
+              <span class="priority-line">
+                优先级 {{ PRIORITY[row.priority] || row.priority || '—' }}
+              </span>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
@@ -659,14 +686,23 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="负责人" width="90" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
-        </el-table-column>
-        <el-table-column label="提报人" width="90" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.reporterName || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="工时" width="60" align="right">
-          <template #default="{ row }">{{ row.actualHours ? `${row.actualHours}h` : '—' }}</template>
+        <el-table-column label="负责 / 提报" width="110">
+          <template #default="{ row }">
+            <div class="cell-stack">
+              <span class="person-line">
+                <em>负责</em>
+                <span class="person-name" :title="row.ownerName || '未指派'">
+                  {{ row.ownerName || '未指派' }}
+                </span>
+              </span>
+              <span class="person-line is-muted">
+                <em>提报</em>
+                <span class="person-name" :title="row.reporterName || '—'">
+                  {{ row.reporterName || '—' }}
+                </span>
+              </span>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="预计完成" width="104">
           <template #default="{ row }">
@@ -716,12 +752,11 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="canManage ? 210 : 182" fixed="right">
+        <el-table-column label="操作" width="124" fixed="right">
           <template #default="{ row }">
             <div class="row-ops">
               <el-button link type="primary" @click="viewDetail(row)">详情</el-button>
               <template v-if="canEditRow(row)">
-                <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
                 <el-dropdown
                   v-if="nextStatus(row) === 'CLOSED'"
                   trigger="click"
@@ -748,17 +783,26 @@ onUnmounted(() => {
                 >
                   {{ statusActionLabel(row) }}
                 </el-button>
-                <el-button
-                  v-if="row.status === 'CLOSED' && canRejectRow(row)"
-                  link
-                  type="danger"
-                  @click="openReject(row)"
+                <el-dropdown
+                  trigger="click"
+                  @command="(command) => onRowCommand(String(command), row)"
                 >
-                  驳回
-                </el-button>
-                <el-button v-if="row.canDelete" link type="danger" @click="remove(row)">
-                  删除
-                </el-button>
+                  <el-button link type="primary">更多</el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="row.status === 'CLOSED' && canRejectRow(row)"
+                        command="reject"
+                      >
+                        驳回
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="row.canDelete" command="delete" divided>
+                        删除
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </template>
             </div>
           </template>
@@ -966,6 +1010,65 @@ onUnmounted(() => {
   gap: 4px;
 }
 
+/* 等级列：严重程度标签 + 优先级两行 */
+.level-cell {
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.priority-line {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--pms-text-3);
+  white-space: nowrap;
+}
+
+/* 项目 / 产品、负责 / 提报：两行堆叠，超长省略并保留 title */
+.text-line {
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--pms-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text-line.is-sub {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.text-line.is-empty {
+  color: var(--pms-text-3);
+}
+
+.person-line {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--pms-text);
+}
+
+.person-line em {
+  flex: none;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--pms-text-3);
+}
+
+.person-line.is-muted {
+  color: var(--pms-text-2);
+}
+
+.person-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 发现 / 处理双日期：标签 + 日期两行，空值弱化 */
 .cell-stack {
   display: flex;
@@ -1053,7 +1156,9 @@ onUnmounted(() => {
 
 .num-cell {
   padding: 0;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* 操作列：一行排开，不再折行 */

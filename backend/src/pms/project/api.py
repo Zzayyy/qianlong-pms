@@ -1275,15 +1275,15 @@ async def members(
     from pms.org.models import SysUser
 
     items = await service.list_members(session, project_id)
-    names: dict[int, tuple[str, str]] = {}
+    names: dict[int, tuple[str, str, str]] = {}
     user_ids = [item.user_id for item in items if item.user_id]
     if user_ids:
         rows = await session.execute(
-            select(SysUser.id, SysUser.real_name, SysUser.username).where(
-                SysUser.id.in_(user_ids)
-            )
+            select(
+                SysUser.id, SysUser.real_name, SysUser.username, SysUser.status
+            ).where(SysUser.id.in_(user_ids))
         )
-        names = {row[0]: (row[1], row[2]) for row in rows.all()}
+        names = {row[0]: (row[1], row[2], row[3]) for row in rows.all()}
     return ok(
         [
             {
@@ -1296,9 +1296,11 @@ async def members(
                 "allocation": float(item.allocation),
                 "joinDate": item.join_date,
                 # 账号可能已被删除（历史数据），不要把雪花 ID 当姓名展示
-                "realName": names.get(item.user_id, ("", ""))[0] or "账号已删除",
-                "username": names.get(item.user_id, ("", ""))[1],
+                "realName": names.get(item.user_id, ("", "", ""))[0] or "账号已删除",
+                "username": names.get(item.user_id, ("", "", ""))[1],
                 "userMissing": item.user_id not in names,
+                # 迁移保留的停用账号：前端标注「已停用」，避免误以为是当前在职人员
+                "userDisabled": names.get(item.user_id, ("", "", ""))[2] == "DISABLED",
             }
             for item in items
         ]
@@ -1430,21 +1432,22 @@ async def list_directors(
     project = await service.get_project(session, project_id)
     await ensure_project_visible(session, context, project)
     items = await service.list_directors(session, project_id)
-    names: dict[int, tuple[str, str]] = {}
+    names: dict[int, tuple[str, str, str]] = {}
     user_ids = [item.user_id for item in items if item.user_id]
     if user_ids:
         rows = await session.execute(
-            select(SysUser.id, SysUser.real_name, SysUser.username).where(
-                SysUser.id.in_(user_ids)
-            )
+            select(
+                SysUser.id, SysUser.real_name, SysUser.username, SysUser.status
+            ).where(SysUser.id.in_(user_ids))
         )
-        names = {row[0]: (row[1], row[2]) for row in rows.all()}
+        names = {row[0]: (row[1], row[2], row[3]) for row in rows.all()}
     return ok(
         [
             {
                 "userId": item.user_id,
-                "realName": names.get(item.user_id, ("", ""))[0] or "账号已删除",
-                "username": names.get(item.user_id, ("", ""))[1],
+                "realName": names.get(item.user_id, ("", "", ""))[0] or "账号已删除",
+                "username": names.get(item.user_id, ("", "", ""))[1],
+                "userDisabled": names.get(item.user_id, ("", "", ""))[2] == "DISABLED",
             }
             for item in items
         ]
@@ -1735,6 +1738,13 @@ class AlertIgnoreIn(AlertKeyIn):
     days: int = 7
 
 
+class AlertIgnoreAllIn(BaseModel):
+    """一键忽略多条预警：传当前页面展示的预警 key 列表，默认忽略 7 天。"""
+
+    keys: list[str] = Field(min_length=1)
+    days: int = 7
+
+
 def _alert_out(item: object) -> dict[str, object]:
     """预警出参（不落库，转正后才写风险台账）。"""
     assert isinstance(item, alert_service.Alert)
@@ -1813,6 +1823,30 @@ async def ignore_alert(
     )
     await session.commit()
     return ok({"mutedUntil": until})
+
+
+@router.post("/{project_id}/alerts/ignore-all", summary="一键忽略预警")
+async def ignore_all_alerts(
+    project_id: int,
+    body: AlertIgnoreAllIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[
+        AuthContext, Depends(require_permissions("project:edit"))
+    ],
+) -> object:
+    """忽略多条待处理预警一段时间（默认 7 天）；已不存在的 key 自动跳过。"""
+    project = await service.get_project(session, project_id)
+    await ensure_project_manager(session, context, project)
+    keys = {str(key) for key in body.keys if str(key).strip()}
+    current = await alert_service.list_alerts(session, project_id)
+    targets = [item for item in current if item.key in keys]
+    until = ""
+    for item in targets:
+        until = await alert_service.mute_alert(
+            session, project_id, item.key, body.days, context.user_id
+        )
+    await session.commit()
+    return ok({"count": len(targets), "mutedUntil": until})
 
 
 # ------------------------------ 基线 ------------------------------

@@ -39,12 +39,19 @@ const deptName = (id: string | number) =>
 
 const personName = (id: string | number) => {
   const hit = props.users.find((user) => String(user.id) === String(id))
-  return hit ? hit.realName : '未知人员'
+  if (!hit) return '未知人员'
+  const name = hit.realName || hit.username || '未知人员'
+  return isInactiveUser(hit) ? `${name}（已停用）` : name
 }
+
+/** 迁移保留的停用账号只用于已选回显，不能作为新的人员候选被选中。 */
+const isInactiveUser = (user: any) =>
+  Boolean(user?.disabled || user?.userDisabled || user?.status === 'DISABLED')
 
 const filteredUsers = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return props.users.filter((user) => {
+    if (isInactiveUser(user)) return false
     const matchKw =
       !kw ||
       String(user.realName || '').toLowerCase().includes(kw) ||

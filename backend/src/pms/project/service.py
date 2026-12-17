@@ -2345,7 +2345,7 @@ async def list_recent_activities(
     问题只取登记、转派、关闭/重开、等级上调等关键操作，
     标题/描述编辑和评论不进入动态；无 issue:view 权限时不查询问题。
     """
-    from pms.change.models import ChgRequest
+    from pms.change.models import ChgItem, ChgRequest
     from pms.issue.models import IssIssue, IssLog
     from pms.org.models import SysUser
 
@@ -2369,6 +2369,55 @@ async def list_recent_activities(
             )
         ).scalars().all()
     )
+    # 变更动态摘要：一次取回本批变更的字段级明细，展示「字段：旧值 → 新值」
+    change_details: dict[int, str] = {}
+    change_ids = [int(change.id) for change in changes]
+    if change_ids:
+        item_rows = (
+            await session.execute(
+                select(
+                    ChgItem.request_id,
+                    ChgItem.field_name,
+                    ChgItem.before_value,
+                    ChgItem.after_value,
+                )
+                .where(
+                    ChgItem.request_id.in_(change_ids),
+                    ChgItem.deleted == 0,
+                )
+                .order_by(ChgItem.request_id, ChgItem.id)
+            )
+        ).all()
+        status_text = {
+            "IN_PROGRESS": "进行中",
+            "DONE": "已完成",
+            "NOT_STARTED": "未开始",
+            "CANCELLED": "已取消",
+            "SUSPENDED": "已挂起",
+            "CLOSED": "已关闭",
+            "OPEN": "待处理",
+        }
+
+        def brief(value: object) -> str:
+            text_value = str(value or "").strip()
+            if not text_value:
+                return "空"
+            text_value = status_text.get(text_value.upper(), text_value)
+            return text_value if len(text_value) <= 60 else f"{text_value[:60]}…"
+
+        grouped_items: dict[int, list[str]] = {}
+        for request_id, field_name, before_value, after_value in item_rows:
+            field = str(field_name or "").strip()
+            if not field:
+                continue
+            grouped_items.setdefault(int(request_id), []).append(
+                f"{field}：{brief(before_value)} → {brief(after_value)}"
+            )
+        for request_id, parts in grouped_items.items():
+            head = "；".join(parts[:3])
+            change_details[request_id] = (
+                f"{head} 等 {len(parts)} 项" if len(parts) > 3 else head
+            )
     issue_rows: list[tuple[IssLog, IssIssue]] = []
     if include_issues:
         issue_rows = list(
@@ -2438,6 +2487,7 @@ async def list_recent_activities(
                 "type": "CHANGE",
                 "typeLabel": "变更",
                 "title": change.title,
+                "detail": change_details.get(int(change.id), ""),
                 "level": change.level,
                 "status": change.status,
                 "operatorName": names.get(int(change.submitter_id), ""),

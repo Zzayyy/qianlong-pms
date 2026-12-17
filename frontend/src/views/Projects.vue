@@ -34,6 +34,7 @@ import {
   deptOptions,
   downloadProjectFile,
   generateWeekly,
+  ignoreAllProjectAlerts,
   ignoreProjectAlert,
   listCustomers,
   listMembers,
@@ -797,6 +798,7 @@ const riskForm = ref<any>({
   level: 'MEDIUM',
   probability: 50,
   ownerId: '',
+  ownerName: '',
   dueDate: ''
 })
 /** 风险登记与节点维护同权：project:edit + 本项目管理权。 */
@@ -821,13 +823,19 @@ const riskFiltering = computed(
   () => Boolean(riskKeyword.value || riskLevel.value || riskSourceFilter.value || riskOnlyOpen.value)
 )
 
-/** 标题下的副信息：只放概率（历史「问题」类型条目额外标注一下类型）。 */
-const riskSubText = (row: any) => {
-  const parts: string[] = []
-  if (row.riskType === 'ISSUE') parts.push('问题')
+/** 标题下的副信息：历史「问题」类型条目额外标注类型（发生概率已独立成列）。 */
+const riskSubText = (row: any) => (row.riskType === 'ISSUE' ? '问题' : '')
+/** 发生概率列：未填写（0）时显示占位，与表单的百分比口径一致。 */
+const riskProbabilityText = (row: any) => {
   const probability = Number(row.probability || 0)
-  if (probability > 0) parts.push(`概率 ${Math.round(probability)}%`)
-  return parts.join(' · ')
+  return probability > 0 ? `${Math.round(probability)}%` : '—'
+}
+/** 责任人列：无负责人时显示未指派，不显示空白或原始数字 ID。 */
+const riskOwnerText = (row: any) => {
+  if (row.ownerName) return row.ownerName
+  if (!row.ownerId) return '未指派'
+  const hit = users.value.find((user: any) => String(user.id) === String(row.ownerId))
+  return hit?.realName || '—'
 }
 const openRiskCount = computed(() => risks.value.filter((item) => item.status === 'OPEN').length)
 
@@ -843,6 +851,7 @@ const loadRisks = async () => {
 const alerts = ref<any[]>([])
 const alertsLoading = ref(false)
 const alertConverting = ref('')
+const alertIgnoringAll = ref(false)
 /** 列表默认只露 3 条，条数多时折叠，避免预警把风险台账挤出首屏 */
 const ALERT_PREVIEW_LIMIT = 3
 const alertExpanded = ref(false)
@@ -886,8 +895,10 @@ const loadAlerts = async () => {
   alertsLoading.value = true
   try {
     const data = await listProjectAlerts(detail.value.id)
-    // 里程碑已从界面下线：后端仍会按历史数据推导逾期预警，这里过滤掉无法处理的条目
-    alerts.value = (data.list || []).filter((item: any) => item.source !== 'MILESTONE')
+    // 任务与里程碑已从界面下线：后端仍会按历史数据推导逾期预警，这里过滤掉无法处理的条目
+    alerts.value = (data.list || []).filter(
+      (item: any) => item.source !== 'MILESTONE' && item.source !== 'TASK'
+    )
   } catch {
     alerts.value = []
   } finally {
@@ -934,6 +945,30 @@ const ignoreAlert = async (row: any) => {
   await loadAlerts()
 }
 
+/** 一键忽略当前展示的全部待处理预警（默认 7 天，仍可手动登记风险）。 */
+const ignoreAllAlerts = async () => {
+  if (!alerts.value.length || alertIgnoringAll.value) return
+  try {
+    await ElMessageBox.confirm(
+      `忽略当前 ${alerts.value.length} 条待处理预警？7 天内不再提示；如果情况恶化，仍可手动登记风险。`,
+      '一键忽略预警',
+      { type: 'info', confirmButtonText: '全部忽略 7 天', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  alertIgnoringAll.value = true
+  try {
+    const keys = alerts.value.map((item: any) => String(item.key))
+    const result = await ignoreAllProjectAlerts(detail.value.id, keys, 7)
+    ElMessage.success(`已忽略 ${result.count} 条预警至 ${result.mutedUntil}`)
+    alertExpanded.value = false
+    await loadAlerts()
+  } finally {
+    alertIgnoringAll.value = false
+  }
+}
+
 /**
  * 描述合并读取：老数据里「潜在影响 / 应对措施」是独立字段，
  * 编辑时并回描述，避免历史信息在合并后丢失。
@@ -954,6 +989,7 @@ const openRisk = (row?: any) => {
         level: row.level || 'MEDIUM',
         probability: Number(row.probability || 0),
         ownerId: row.ownerId ? String(row.ownerId) : '',
+        ownerName: row.ownerName || '',
         dueDate: row.dueDate || ''
       }
     : {
@@ -964,6 +1000,7 @@ const openRisk = (row?: any) => {
         level: 'MEDIUM',
         probability: 50,
         ownerId: String(store.profile?.id || ''),
+        ownerName: String(store.profile?.realName || ''),
         dueDate: ''
       }
   riskVisible.value = true
@@ -1048,7 +1085,8 @@ const directorPickerUsers = computed(() => {
         id: item.userId,
         realName: item.realName || String(item.userId),
         username: '',
-        deptId: item.deptId
+        deptId: item.deptId,
+        disabled: Boolean(item.userDisabled)
       })
     }
   })
@@ -1842,6 +1880,7 @@ const openActivity = (item: ProjectActivity) => {
  * 落地页签由 `?tab=` 决定（缺省「计划」），变更记录 / 周报按权限决定是否可用，不可用时回落到「计划」。
  */
 const loadDetail = async (id: string, tab?: unknown) => {
+  const projectChanged = String(detail.value.id || '') !== String(id)
   detailLoading.value = true
   try {
     detail.value = await projectDetail(id)
@@ -1859,13 +1898,17 @@ const loadDetail = async (id: string, tab?: unknown) => {
     weeklyPage.value.pageNum = 1
     weeklyTargetReport.value = null
     await loadWeeklies()
-    // 换项目时团队日志回到本周第一页，避免沿用上一个项目的筛选
-    projectLogsScope.value = 'WEEK'
-    projectLogsKeyword.value = ''
-    projectLogsPage.value.pageNum = 1
-    projectLogs.value = []
-    projectLogsTotal.value = 0
-    projectLogsSummary.value = null
+    // 换项目时团队日志回到本周第一页，避免沿用上一个项目的筛选；同一项目从标签栏返回时保留缓存
+    if (projectChanged) {
+      projectLogsScope.value = 'WEEK'
+      projectLogsKeyword.value = ''
+      projectLogsPage.value.pageNum = 1
+      projectLogs.value = []
+      projectLogsTotal.value = 0
+      projectLogsSummary.value = null
+      projectLogsLoadedKey.value = ''
+      projectLogsLoadedAt.value = 0
+    }
     // 标签栏与面包屑改用项目名，同时打开多个项目时不再是一排「项目详情」
     setPageTitle(pagePath, String(detail.value.projectName || ''))
     const target = typeof tab === 'string' ? tab : 'plan'
@@ -1874,7 +1917,12 @@ const loadDetail = async (id: string, tab?: unknown) => {
     if (canViewWeekly.value) allowed.add('weekly')
     if (canViewTeamLogs.value) allowed.add('logs')
     activeTab.value = allowed.has(target) ? target : 'plan'
-    if (activeTab.value === 'logs') void loadProjectLogs()
+    if (activeTab.value === 'logs') ensureProjectLogsLoaded()
+    // 从其他页面经标签栏返回时地址栏不带 ?tab=，把当前页签补回地址栏，刷新后也能保持
+    const queryTab = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab
+    if (String(queryTab || '') !== activeTab.value) {
+      void router.replace({ path: route.path, query: { ...route.query, tab: activeTab.value } })
+    }
     await nextTick()
     pageEl.value?.scrollIntoView({ block: 'start' })
   } catch {
@@ -1889,7 +1937,7 @@ const loadDetail = async (id: string, tab?: unknown) => {
 watch(activeTab, (value) => {
   if (isDetailView && value === 'risks' && detail.value.id) void loadAlerts()
   if (isDetailView && value === 'issues' && detail.value.id) void loadIssueStats()
-  if (isDetailView && value === 'logs' && detail.value.id) void loadProjectLogs()
+  if (isDetailView && value === 'logs' && detail.value.id) ensureProjectLogsLoaded()
   // 明细页签里改过风险 / 变更后回到概览，动态要跟上
   if (isDetailView && detail.value.id) void loadActivities(String(detail.value.id))
 })
@@ -1908,6 +1956,29 @@ const refreshDetail = async () => {
 
 /** 项目经理选择器回显：单选 PersonPicker 需要数组形态。 */
 const pmPickerIds = computed(() => (detail.value.pmId ? [String(detail.value.pmId)] : []))
+/** 迁移保留的停用项目经理不在启用人员列表里，补一条回显（选择弹窗内会过滤掉不可重选）。 */
+const pmPickerUsers = computed(() => {
+  const list = users.value.slice()
+  const pmId = String(detail.value.pmId || '')
+  if (!pmId || list.some((user: any) => String(user.id) === pmId)) return list
+  const member: any = members.value.find(
+    (item: any) => String(item.userId ?? item.id) === pmId
+  )
+  list.push({
+    id: detail.value.pmId,
+    realName: detail.value.pmName || member?.realName || '未知人员',
+    username: member?.username || '',
+    deptId: member?.deptId || detail.value.deptId || 0,
+    disabled: true
+  })
+  return list
+})
+const pmDisabled = computed(() =>
+  members.value.some(
+    (item: any) =>
+      String(item.userId ?? item.id) === String(detail.value.pmId || '') && item.userDisabled
+  )
+)
 
 /**
  * 项目经理改为「选完即生效」：不再需要确认按钮，留痕原因由系统按
@@ -2208,6 +2279,10 @@ const projectLogsSummary = ref<TeamWorklogSummary | null>(null)
 const projectLogsScope = ref<'WEEK' | 'ALL'>('WEEK')
 const projectLogsKeyword = ref('')
 const projectLogsPage = ref({ pageNum: 1, pageSize: 20 })
+/** 团队日志页签缓存标记：切页签不重复请求，超过 STALE_MS 后在后台静默刷新 */
+const projectLogsLoadedKey = ref('')
+const projectLogsLoadedAt = ref(0)
+const PROJECT_LOGS_STALE_MS = 60_000
 const weeklyEditing = ref(false)
 const weeklySaving = ref(false)
 
@@ -2395,10 +2470,28 @@ const currentWeekRange = () => {
   return { start, end: `${endDate.getFullYear()}-${month}-${day}` }
 }
 
+/** 团队日志当前查询条件标识：项目 + 范围 + 关键字 + 页码。 */
+const projectLogsKey = () => {
+  const weekOnly = projectLogsScope.value === 'WEEK'
+  const week = currentWeekRange()
+  return [
+    detail.value.id,
+    projectLogsScope.value,
+    weekOnly ? `${week.start}|${week.end}` : '',
+    projectLogsKeyword.value.trim(),
+    projectLogsPage.value.pageNum,
+    projectLogsPage.value.pageSize
+  ].join('|')
+}
+
+let projectLogsRequestSeq = 0
+
 /** 项目团队日志：按「本周 / 整个项目周期」取已生效日志，附人数与工时汇总。 */
-const loadProjectLogs = async () => {
+const fetchProjectLogs = async (silent = false) => {
   if (!detail.value.id || !canViewTeamLogs.value) return
-  projectLogsLoading.value = true
+  const key = projectLogsKey()
+  const seq = ++projectLogsRequestSeq
+  if (!silent) projectLogsLoading.value = true
   try {
     const weekOnly = projectLogsScope.value === 'WEEK'
     const week = currentWeekRange()
@@ -2410,21 +2503,45 @@ const loadProjectLogs = async () => {
       pageNum: projectLogsPage.value.pageNum,
       pageSize: projectLogsPage.value.pageSize
     })
+    if (seq !== projectLogsRequestSeq) return
     projectLogs.value = data.list || []
     projectLogsTotal.value = Number(data.total || 0)
     projectLogsSummary.value = data.summary || null
+    projectLogsLoadedKey.value = key
+    projectLogsLoadedAt.value = Date.now()
   } catch {
+    if (seq !== projectLogsRequestSeq || silent) return
     projectLogs.value = []
     projectLogsTotal.value = 0
     projectLogsSummary.value = null
+    projectLogsLoadedKey.value = ''
+    projectLogsLoadedAt.value = 0
   } finally {
-    projectLogsLoading.value = false
+    if (!silent && seq === projectLogsRequestSeq) projectLogsLoading.value = false
+  }
+}
+
+/** 手动刷新 / 筛选 / 分页：强制请求并显示加载状态。 */
+const loadProjectLogs = () => {
+  void fetchProjectLogs(false)
+}
+
+/** 进入团队日志页签：同查询条件下命中缓存直接展示，超过 60 秒后台静默刷新。 */
+const ensureProjectLogsLoaded = () => {
+  if (!detail.value.id || !canViewTeamLogs.value || projectLogsLoading.value) return
+  const key = projectLogsKey()
+  if (projectLogsLoadedKey.value !== key) {
+    void fetchProjectLogs(false)
+    return
+  }
+  if (Date.now() - projectLogsLoadedAt.value >= PROJECT_LOGS_STALE_MS) {
+    void fetchProjectLogs(true)
   }
 }
 
 const searchProjectLogs = () => {
   projectLogsPage.value.pageNum = 1
-  void loadProjectLogs()
+  void fetchProjectLogs(false)
 }
 
 const switchProjectLogScope = (key: 'WEEK' | 'ALL') => {
@@ -2851,6 +2968,29 @@ const ownerOptions = computed(() => {
   return groupUsers(preferred)
 })
 
+/** 风险责任人候选：当前责任人已停用而不在启用人员列表里时，补占位选项避免回显数字 ID。 */
+const riskOwnerOptions = computed(() => {
+  const base = ownerOptions.value
+  const currentId = String(riskForm.value.ownerId || '')
+  if (!currentId) return base
+  const exists = [...base.picked, ...base.rest].some(
+    (user: any) => String(user.id) === currentId
+  )
+  if (exists) return base
+  return {
+    picked: base.picked,
+    rest: [
+      {
+        id: currentId,
+        realName: riskForm.value.ownerName || '原负责人',
+        username: '',
+        inactive: true
+      },
+      ...base.rest
+    ]
+  }
+})
+
 /** 立项阶段负责人候选：只列本次已选的项目组成员（项目经理默认在组内），避免和成员选择重复。 */
 const stageOwnerOptions = computed(() => {
   const ids = new Set<string>((createForm.value.memberIds || []).map(String))
@@ -2928,7 +3068,8 @@ onMounted(async () => {
  */
 onActivated(() => {
   if (!isDetailView || !detail.value.id) return
-  void loadDetail(projectId, route.query.tab)
+  // 从问题详情等页面经标签栏返回时地址栏不带 ?tab=，沿用缓存里当前页签避免跳回阶段
+  void loadDetail(projectId, route.query.tab ?? activeTab.value)
 })
 
 onUnmounted(() => window.removeEventListener('resize', syncWidth))
@@ -4194,9 +4335,15 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               size="small"
               class="issue-table"
             >
-              <el-table-column label="编号" width="110">
+              <el-table-column label="编号" width="120">
                 <template #default="{ row }">
-                  <el-button link type="primary" @click="openIssueDetail(row)">
+                  <el-button
+                    link
+                    type="primary"
+                    class="issue-no-link"
+                    :title="row.issueNo"
+                    @click="openIssueDetail(row)"
+                  >
                     {{ row.issueNo }}
                   </el-button>
                 </template>
@@ -4360,6 +4507,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <span class="pane-spacer"></span>
                 <span v-if="!canManageRisk" class="alert-tip">仅项目经理 / PMO 可处理</span>
                 <el-button
+                  v-if="canManageRisk"
+                  size="small"
+                  link
+                  :loading="alertIgnoringAll"
+                  title="忽略全部待处理预警 7 天"
+                  @click="ignoreAllAlerts"
+                >
+                  一键忽略
+                </el-button>
+                <el-button
                   circle
                   size="small"
                   :icon="RefreshCw"
@@ -4485,6 +4642,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   </el-tag>
                 </template>
               </el-table-column>
+              <el-table-column label="概率" width="72">
+                <template #default="{ row }">{{ riskProbabilityText(row) }}</template>
+              </el-table-column>
               <el-table-column label="来源" width="86">
                 <template #default="{ row }">
                   <el-tag size="small" effect="plain" :type="riskSource(row.source).type">
@@ -4493,7 +4653,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </template>
               </el-table-column>
               <el-table-column label="责任人" width="100">
-                <template #default="{ row }">{{ row.ownerName || userName(row.ownerId) }}</template>
+                <template #default="{ row }">{{ riskOwnerText(row) }}</template>
               </el-table-column>
               <el-table-column label="截止日" width="118" class-name="pms-mobile-hide">
                 <template #default="{ row }">{{ row.dueDate || '—' }}</template>
@@ -4792,13 +4952,18 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   class="pm-picker"
                   size="small"
                   single
-                  :users="users"
+                  :users="pmPickerUsers"
                   :depts="depts"
                   title="选择项目经理"
                   placeholder="选择项目经理"
                   @update:model-value="onPickPm"
                 />
-                <b v-else class="member-pm">{{ detail.pmName || userName(detail.pmId) }}</b>
+                <b v-else class="member-pm">
+                  {{ detail.pmName || userName(detail.pmId) }}
+                  <el-tag v-if="pmDisabled" size="small" type="info" effect="plain" class="member-disabled-tag">
+                    已停用
+                  </el-tag>
+                </b>
               </div>
 
               <div class="member-field">
@@ -4844,7 +5009,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <el-table :data="members" size="small" empty-text="暂无成员">
               <el-table-column label="姓名" min-width="130">
                 <template #default="{ row }">
-                  <span :class="{ muted: row.userMissing }">{{ row.realName || '账号已删除' }}</span>
+                  <span class="member-name" :class="{ muted: row.userMissing }">
+                    {{ row.realName || '账号已删除' }}
+                    <el-tag
+                      v-if="row.userDisabled"
+                      size="small"
+                      type="info"
+                      effect="plain"
+                    >
+                      已停用
+                    </el-tag>
+                  </span>
                 </template>
               </el-table-column>
               <el-table-column prop="username" label="账号" min-width="120" class-name="pms-mobile-hide" />
@@ -4932,7 +5107,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 v-for="item in activities"
                 :key="`${item.type}-${item.id}`"
                 class="activity-item"
-                :title="`${item.typeLabel}${item.operatorName ? ` · ${item.operatorName}` : ''} · ${item.title}（${item.time}）`"
+                :title="`${item.typeLabel}${item.operatorName ? ` · ${item.operatorName}` : ''} · ${item.title}${item.detail ? ` · ${item.detail}` : ''}（${item.time}）`"
                 @click="openActivity(item)"
               >
                 <el-tag
@@ -4944,7 +5119,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 >
                   {{ item.typeLabel }}
                 </el-tag>
-                <span class="activity-title">{{ item.title || '未命名记录' }}</span>
+                <span class="activity-main">
+                  <span class="activity-title">{{ item.title || '未命名记录' }}</span>
+                  <span v-if="item.detail" class="activity-detail">{{ item.detail }}</span>
+                </span>
                 <span class="activity-time">{{ shortTime(item.time) }}</span>
               </li>
             </ul>
@@ -5000,6 +5178,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span>{{ item.time }}</span>
           </div>
           <b>{{ item.title }}</b>
+          <span v-if="item.detail" class="activity-drawer-detail">{{ item.detail }}</span>
           <span class="activity-drawer-meta">
             {{ item.operatorName || '系统' }}
             <template v-if="item.type === 'BUG' || item.type === 'PROD'">
@@ -5110,19 +5289,23 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="field">
           <label>责任人</label>
           <el-select v-model="riskForm.ownerId" filterable clearable placeholder="选择责任人">
-            <el-option-group v-if="ownerOptions.picked.length" label="项目组成员">
+            <el-option-group v-if="riskOwnerOptions.picked.length" label="项目组成员">
               <el-option
-                v-for="user in ownerOptions.picked"
+                v-for="user in riskOwnerOptions.picked"
                 :key="user.id"
-                :label="`${user.realName}（${user.username}）`"
+                :label="user.username ? `${user.realName}（${user.username}）` : user.realName"
                 :value="String(user.id)"
               />
             </el-option-group>
             <el-option-group label="其他人员">
               <el-option
-                v-for="user in ownerOptions.rest"
+                v-for="user in riskOwnerOptions.rest"
                 :key="user.id"
-                :label="`${user.realName}（${user.username}）`"
+                :label="
+                  user.username
+                    ? `${user.realName}（${user.username}）`
+                    : `${user.realName}（已停用）`
+                "
                 :value="String(user.id)"
               />
             </el-option-group>
@@ -5481,6 +5664,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+/* 问题编号：保证 BUG-ZT / PRD-ZT 完整显示，不被省略 */
+.issue-no-link {
+  padding: 0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* 暂停原因弹窗：字段纵向排列 */
@@ -6005,6 +6196,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .owner-mark {
   color: var(--el-color-primary);
+}
+
+.member-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.member-disabled-tag {
+  margin-left: 4px;
 }
 
 /* 立项时的人+组内角色分配：行内左对齐，下拉固定宽度避免被 .field 的 100% 规则撑满 */
@@ -6552,13 +6753,28 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-weight: 500;
 }
 
-.activity-title {
+.activity-main {
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   min-width: 0;
+}
+
+.activity-title {
   overflow: hidden;
   font-size: 12px;
   line-height: 1.5;
   color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-detail {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--pms-text-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6649,6 +6865,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-weight: 500;
   line-height: 1.55;
   color: var(--pms-text);
+}
+
+.activity-drawer-detail {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--pms-text-2);
+  word-break: break-word;
 }
 
 .activity-drawer-meta {

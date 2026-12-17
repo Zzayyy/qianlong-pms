@@ -196,6 +196,8 @@ export interface ProjectActivity {
   type: 'RISK' | 'ISSUE' | 'CHANGE' | 'BUG' | 'PROD'
   typeLabel: string
   title: string
+  /** 变更动态使用：字段级变更摘要，如「自动通知：是 → 否」 */
+  detail?: string
   /** 风险等级 HIGH/MEDIUM/LOW，变更级别 L1/L2/L3，问题严重程度（可能为空） */
   level: string
   status: string
@@ -238,6 +240,13 @@ export const convertProjectAlert = (id: string, key: string) =>
 
 export const ignoreProjectAlert = (id: string, key: string, days = 7) =>
   post<{ mutedUntil: string }>(`/projects/${id}/alerts/ignore`, { key, days })
+
+/** 一键忽略多条预警（只忽略仍在待处理状态的 key）。 */
+export const ignoreAllProjectAlerts = (id: string, keys: string[], days = 7) =>
+  post<{ count: number; mutedUntil: string }>(`/projects/${id}/alerts/ignore-all`, {
+    keys,
+    days
+  })
 
 export const listMembers = (id: string) => get<Record<string, unknown>[]>(`/projects/${id}/members`)
 
