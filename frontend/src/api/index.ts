@@ -355,6 +355,8 @@ export interface TeamWorklogSummary {
 
 export interface TeamWorklogPage extends Page<Record<string, unknown>> {
   summary: TeamWorklogSummary
+  /** 普通项目成员受组内角色隔离：仅能查看本人与同角色成员日志（开发与测试互看） */
+  roleRestricted?: boolean
 }
 
 /** 项目团队日志：只回已生效日志；项目经理/领导层或项目成员（受「项目组互看」开关控制）。 */

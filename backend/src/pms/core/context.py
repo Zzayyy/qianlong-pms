@@ -46,6 +46,11 @@ class AuthContext:
         return _DEPT_HEAD_ROLE in self.roles
 
     @property
+    def is_admin(self) -> bool:
+        """是否系统管理员。"""
+        return "ADMIN" in self.roles
+
+    @property
     def is_privileged(self) -> bool:
         """是否公司领导或 PMO。"""
         return bool(self.roles & _PRIVILEGED_ROLES)

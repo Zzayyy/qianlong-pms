@@ -1215,6 +1215,9 @@ async def can_view(
     log_type = str(worklog.log_type or "").upper()
     if log_type_meta(log_type).personal_only:
         return worklog.user_id == context.user_id
+    # 系统管理员可查看全公司非个人日志（团队日志列表本就对其开放，详情需保持一致）
+    if context.is_admin:
+        return True
     if log_type.startswith("MEETING"):
         return await _meeting_visible(session, context, worklog)
     config = ConfigService(session)
@@ -1285,6 +1288,42 @@ async def can_view(
     ):
         return False
     return True
+
+
+async def team_log_authors(
+    session: AsyncSession, context: AuthContext, project: PrjProject
+) -> tuple[bool, set[int] | None]:
+    """项目团队日志的组内角色隔离：返回 `(是否受限, 允许查看的作者ID集合)`。
+
+    - 开关关闭、系统管理员 / 部门领导 / 公司领导 / PMO、项目经理、组内 PM / 总监，
+      以及非项目组成员（如凭项目周报权限查看的管理角色）不受限，返回 `(False, None)`；
+    - 普通项目成员只能看本人 + 同角色成员日志（开发与测试互看）。
+    """
+    if not await ConfigService(session).get_bool("worklog.team.roleScope"):
+        return False, None
+    if context.is_admin or context.is_dept_head or context.is_privileged:
+        return False, None
+    if int(project.pm_id or 0) == context.user_id:
+        return False, None
+    rows = (
+        await session.execute(
+            select(PrjMember.user_id, PrjMember.role_in_project).where(
+                PrjMember.project_id == project.id, PrjMember.deleted == 0
+            )
+        )
+    ).all()
+    members = {int(user_id): _member_role_set(role) for user_id, role in rows}
+    viewer_roles = members.get(context.user_id)
+    if viewer_roles is None:
+        return False, None
+    if viewer_roles & _TEAM_MANAGER_ROLES:
+        return False, None
+    viewer_expanded = _expand_team_roles(viewer_roles)
+    allowed = {context.user_id}
+    for user_id, roles in members.items():
+        if _expand_team_roles(roles) & viewer_expanded:
+            allowed.add(user_id)
+    return True, allowed
 
 
 async def _meeting_visible(

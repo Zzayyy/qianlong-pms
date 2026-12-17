@@ -485,9 +485,23 @@ async def team_worklogs(
     if not allowed:
         raise DataForbiddenError("无该项目团队日志查看权限")
 
+    # 与日志详情同口径：普通项目成员按组内角色隔离（开发与测试互看），
+    # 管理角色 / 项目经理 / 总监不受限；列表、总数与汇总统一按该范围统计。
+    role_restricted, allowed_authors = await service.team_log_authors(
+        session, context, project
+    )
+    requested_user = int(userId) if userId else None
+    if role_restricted and allowed_authors is not None:
+        if requested_user:
+            visible_user_ids = [requested_user] if requested_user in allowed_authors else [-1]
+        else:
+            visible_user_ids = sorted(allowed_authors)
+    else:
+        visible_user_ids = [requested_user] if requested_user else None
+
     filters: dict[str, object] = {
         "project_id": projectId,
-        "user_ids": [userId] if userId else None,
+        "user_ids": visible_user_ids,
         "date_from": dateFrom or None,
         "date_to": dateTo or None,
         "status": _TEAM_LOG_STATUSES,
@@ -536,6 +550,8 @@ async def team_worklogs(
             "pageSize": page_size,
             "pages": (total + page_size - 1) // page_size if page_size > 0 else 0,
             "summary": summary,
+            # 前端展示提示：普通成员仅能看到同角色成员日志（开发与测试互看）
+            "roleRestricted": role_restricted,
         }
     )
 

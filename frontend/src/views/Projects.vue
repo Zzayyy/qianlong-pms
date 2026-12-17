@@ -737,6 +737,21 @@ const issueStats = ref<ProjectIssueStats>({
   list: []
 })
 const issueLoading = ref(false)
+/** 问题页签缓存标记：切页签不重复请求，超过 STALE_MS 后在后台静默刷新 */
+const issueStatsLoadedKey = ref('')
+const issueStatsLoadedAt = ref(0)
+const ISSUE_STATS_STALE_MS = 60_000
+let issueStatsRequestSeq = 0
+/** 问题列表前端分页：默认每页 20 条，避免几百条问题一次性全部渲染 */
+const issuePage = ref({ pageNum: 1, pageSize: 20 })
+const ISSUE_PAGE_SIZES = [10, 20, 50, 100]
+const pagedIssueList = computed(() => {
+  const start = (issuePage.value.pageNum - 1) * issuePage.value.pageSize
+  return issueStats.value.list.slice(start, start + issuePage.value.pageSize)
+})
+const onIssueSizeChange = () => {
+  issuePage.value.pageNum = 1
+}
 
 const ISSUE_SEVERITY: Record<string, { label: string; type: 'info' | 'warning' | 'danger' }> = {
   LOW: { label: '低', type: 'info' },
@@ -766,13 +781,39 @@ const isIssueRejected = (row: any) =>
 const issueRejectMeta = (row: any) => dictOf(ISSUE_REJECT_SOURCE, row.rejectSource)
 const issueTypeLabel = (value: string) => (value === 'PROD' ? '生产问题' : 'Bug')
 
-const loadIssueStats = async () => {
+const issueStatsKey = () => String(detail.value.id || '')
+
+const fetchIssueStats = async (silent = false) => {
   if (!detail.value.id) return
-  issueLoading.value = true
+  const key = issueStatsKey()
+  const seq = ++issueStatsRequestSeq
+  if (!silent) issueLoading.value = true
   try {
-    issueStats.value = await projectIssueStats(detail.value.id)
+    const data = await projectIssueStats(detail.value.id)
+    if (seq !== issueStatsRequestSeq) return
+    issueStats.value = data
+    issueStatsLoadedKey.value = key
+    issueStatsLoadedAt.value = Date.now()
+    const total = data.list?.length || 0
+    const maxPage = Math.max(1, Math.ceil(total / issuePage.value.pageSize))
+    if (issuePage.value.pageNum > maxPage) issuePage.value.pageNum = maxPage
+  } catch {
+    if (seq !== issueStatsRequestSeq || silent) return
   } finally {
-    issueLoading.value = false
+    if (!silent && seq === issueStatsRequestSeq) issueLoading.value = false
+  }
+}
+
+/** 进入问题页签：同项目命中缓存直接展示，超过 60 秒后台静默刷新。 */
+const ensureIssueStatsLoaded = () => {
+  if (!detail.value.id || issueLoading.value) return
+  const key = issueStatsKey()
+  if (issueStatsLoadedKey.value !== key) {
+    void fetchIssueStats(false)
+    return
+  }
+  if (Date.now() - issueStatsLoadedAt.value >= ISSUE_STATS_STALE_MS) {
+    void fetchIssueStats(true)
   }
 }
 
@@ -1881,6 +1922,11 @@ const openActivity = (item: ProjectActivity) => {
  */
 const loadDetail = async (id: string, tab?: unknown) => {
   const projectChanged = String(detail.value.id || '') !== String(id)
+  if (projectChanged) {
+    issuePage.value.pageNum = 1
+    issueStatsLoadedKey.value = ''
+    issueStatsLoadedAt.value = 0
+  }
   detailLoading.value = true
   try {
     detail.value = await projectDetail(id)
@@ -1893,8 +1939,8 @@ const loadDetail = async (id: string, tab?: unknown) => {
     riskOnlyOpen.value = false
     await loadRisks()
     await loadAlerts()
-    // 页签标题要显示问题数量，详情加载时就取一次（切页签时再刷新）
-    await loadIssueStats()
+    // 页签标题要显示问题数量，详情加载时取一次；同项目已有缓存则复用
+    ensureIssueStatsLoaded()
     await loadActivities(id)
     weeklyFilter.value = { weekStart: '', status: '' }
     weeklyPage.value.pageNum = 1
@@ -1908,6 +1954,7 @@ const loadDetail = async (id: string, tab?: unknown) => {
       projectLogs.value = []
       projectLogsTotal.value = 0
       projectLogsSummary.value = null
+      projectLogsRoleRestricted.value = false
       projectLogsLoadedKey.value = ''
       projectLogsLoadedAt.value = 0
     }
@@ -1937,7 +1984,7 @@ const loadDetail = async (id: string, tab?: unknown) => {
 /** 切到「风险」时重新算一次预警，避免在计划页改完排期后仍然看到旧预警。 */
 watch(activeTab, (value) => {
   if (isDetailView && value === 'risks' && detail.value.id) void loadAlerts()
-  if (isDetailView && value === 'issues' && detail.value.id) void loadIssueStats()
+  if (isDetailView && value === 'issues' && detail.value.id) ensureIssueStatsLoaded()
   if (isDetailView && value === 'logs' && detail.value.id) ensureProjectLogsLoaded()
   // 明细页签里改过风险 / 变更后回到概览，动态要跟上
   if (isDetailView && detail.value.id) void loadActivities(String(detail.value.id))
@@ -2284,6 +2331,8 @@ const projectLogsPage = ref({ pageNum: 1, pageSize: 20 })
 const projectLogsLoadedKey = ref('')
 const projectLogsLoadedAt = ref(0)
 const PROJECT_LOGS_STALE_MS = 60_000
+/** 当前账号是否受团队日志组内角色隔离（用于工具栏提示） */
+const projectLogsRoleRestricted = ref(false)
 const weeklyEditing = ref(false)
 const weeklySaving = ref(false)
 
@@ -2508,6 +2557,7 @@ const fetchProjectLogs = async (silent = false) => {
     projectLogs.value = data.list || []
     projectLogsTotal.value = Number(data.total || 0)
     projectLogsSummary.value = data.summary || null
+    projectLogsRoleRestricted.value = Boolean(data.roleRestricted)
     projectLogsLoadedKey.value = key
     projectLogsLoadedAt.value = Date.now()
   } catch {
@@ -2515,6 +2565,7 @@ const fetchProjectLogs = async (silent = false) => {
     projectLogs.value = []
     projectLogsTotal.value = 0
     projectLogsSummary.value = null
+    projectLogsRoleRestricted.value = false
     projectLogsLoadedKey.value = ''
     projectLogsLoadedAt.value = 0
   } finally {
@@ -4010,7 +4061,28 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <div class="detail">
         <div class="detail-head">
           <div>
-            <h3>{{ detail.projectName || '项目详情' }}</h3>
+            <div class="detail-title-row">
+              <h3>{{ detail.projectName || '项目详情' }}</h3>
+              <el-tag :type="statusMeta(detail.status).type">
+                {{ statusMeta(detail.status).label }}
+              </el-tag>
+              <el-tag
+                v-if="detail.retroApproval === 1"
+                :type="retroDuePassed ? 'danger' : 'warning'"
+              >
+                待补审批{{ detail.retroDue ? ` · 截止 ${detail.retroDue}` : '' }}
+              </el-tag>
+              <el-tag v-else-if="detail.retroApproval === 2" type="danger">
+                补审批被驳回
+              </el-tag>
+              <el-tag
+                v-if="detail.status === 'SUSPENDED' && detail.suspendReason"
+                type="info"
+                :title="detail.suspendNote || ''"
+              >
+                暂停原因：{{ suspendReasonText(detail.suspendReason) }}
+              </el-tag>
+            </div>
             <p class="detail-meta">
               {{ detail.projectCode }}
               <template v-if="deptName(detail.deptId)"> · {{ deptName(detail.deptId) }}</template>
@@ -4046,38 +4118,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-tooltip>
             </div>
           </div>
-          <!-- 第一行：状态与设置；第二行：状态流转按钮（用 ops-break 强制换行） -->
+          <!-- 第一行：项目设置（编辑信息 / 自动通知）；第二行：状态流转按钮（用 ops-break 强制换行） -->
           <div class="detail-head-ops">
-            <el-tag :type="statusMeta(detail.status).type">{{ statusMeta(detail.status).label }}</el-tag>
-            <el-tag v-if="detail.retroApproval === 1" :type="retroDuePassed ? 'danger' : 'warning'">
-              待补审批{{ detail.retroDue ? ` · 截止 ${detail.retroDue}` : '' }}
-            </el-tag>
-            <el-tag v-else-if="detail.retroApproval === 2" type="danger">补审批被驳回</el-tag>
-            <el-tag
-              v-if="detail.status === 'SUSPENDED' && detail.suspendReason"
-              type="info"
-              :title="detail.suspendNote || ''"
-            >
-              暂停原因：{{ suspendReasonText(detail.suspendReason) }}
-            </el-tag>
-            <el-tooltip
-              :content="`健康度：${healthMeta(detail.health).label} · ${healthSummary}`"
-              placement="top"
-            >
-              <button
-                type="button"
-                class="health health-btn"
-                :class="`is-${healthMeta(detail.health).key}`"
-                title="点击查看健康度明细"
-                @click="healthDetailVisible = true"
-              >
-                <i></i>{{ healthMeta(detail.health).label }}
-                <span class="health-more">明细<ChevronRight :size="11" :stroke-width="2" /></span>
-              </button>
-            </el-tooltip>
             <el-button v-if="canEdit && canManage" link type="primary" @click="openBasic">
               编辑信息
             </el-button>
+            <span v-if="canEdit && canManage" class="ops-divider"></span>
             <span v-if="canEdit && canManage" class="notify-switch">
               <el-tooltip
                 content="关闭后本项目不再自动发送立项提交、审批结果、状态变更等邮件，其它项目不受影响"
@@ -4222,8 +4268,22 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span>合同额</span>
             <b>{{ money(detail.contractAmount) }}</b>
           </div>
-          <div class="metric" :class="`is-health-${healthMeta(detail.health).key}`">
-            <span>健康度</span>
+          <div
+            class="metric metric-clickable"
+            :class="`is-health-${healthMeta(detail.health).key}`"
+            role="button"
+            tabindex="0"
+            :title="`点击查看健康度明细：${healthSummary}`"
+            @click="healthDetailVisible = true"
+            @keydown.enter.prevent="healthDetailVisible = true"
+            @keydown.space.prevent="healthDetailVisible = true"
+          >
+            <span>
+              健康度
+              <em class="health-more health-card-more">
+                明细<ChevronRight :size="11" :stroke-width="2" />
+              </em>
+            </span>
             <b>{{ healthMeta(detail.health).label }}</b>
           </div>
         </div>
@@ -4377,76 +4437,82 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </div>
             </div>
 
-            <el-table
-              v-if="issueStats.list.length"
-              :data="issueStats.list"
-              size="small"
-              class="issue-table"
-            >
-              <el-table-column label="编号" width="120">
-                <template #default="{ row }">
-                  <el-button
-                    link
-                    type="primary"
-                    class="issue-no-link"
-                    :title="row.issueNo"
-                    @click="openIssueDetail(row)"
-                  >
-                    {{ row.issueNo }}
-                  </el-button>
-                </template>
-              </el-table-column>
-              <el-table-column label="类型" width="100">
-                <template #default="{ row }">
-                  <el-tag
-                    size="small"
-                    effect="plain"
-                    :type="row.issueType === 'PROD' ? 'warning' : 'primary'"
-                  >
-                    {{ issueTypeLabel(row.issueType) }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="标题" min-width="220" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.title }}</template>
-              </el-table-column>
-              <el-table-column label="严重程度" width="92">
-                <template #default="{ row }">
-                  <el-tag
-                    size="small"
-                    effect="plain"
-                    :type="issueSeverityMeta(row.severity).type"
-                  >
-                    {{ issueSeverityMeta(row.severity).label }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="148">
-                <template #default="{ row }">
-                  <div class="issue-state-cell">
-                    <el-tag size="small" :type="issueStateMeta(row).type">
-                      {{ issueStateMeta(row).label }}
-                    </el-tag>
-                    <el-tag
-                      v-if="isIssueRejected(row)"
-                      size="small"
-                      :type="issueRejectMeta(row).type"
-                      :title="row.rejectReason || ''"
+            <template v-if="issueStats.list.length">
+              <el-table :data="pagedIssueList" size="small" class="issue-table">
+                <el-table-column label="编号" width="120">
+                  <template #default="{ row }">
+                    <el-button
+                      link
+                      type="primary"
+                      class="issue-no-link"
+                      :title="row.issueNo"
+                      @click="openIssueDetail(row)"
                     >
-                      {{ issueRejectMeta(row).label }}
+                      {{ row.issueNo }}
+                    </el-button>
+                  </template>
+                </el-table-column>
+                <el-table-column label="类型" width="100">
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      effect="plain"
+                      :type="row.issueType === 'PROD' ? 'warning' : 'primary'"
+                    >
+                      {{ issueTypeLabel(row.issueType) }}
                     </el-tag>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column label="负责人" width="110" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
-              </el-table-column>
-              <el-table-column label="发现日期" width="112">
-                <template #default="{ row }">
-                  {{ String(row.foundDate || '').slice(0, 10) || '—' }}
-                </template>
-              </el-table-column>
-            </el-table>
+                  </template>
+                </el-table-column>
+                <el-table-column label="标题" min-width="220" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.title }}</template>
+                </el-table-column>
+                <el-table-column label="严重程度" width="92">
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      effect="plain"
+                      :type="issueSeverityMeta(row.severity).type"
+                    >
+                      {{ issueSeverityMeta(row.severity).label }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="状态" width="148">
+                  <template #default="{ row }">
+                    <div class="issue-state-cell">
+                      <el-tag size="small" :type="issueStateMeta(row).type">
+                        {{ issueStateMeta(row).label }}
+                      </el-tag>
+                      <el-tag
+                        v-if="isIssueRejected(row)"
+                        size="small"
+                        :type="issueRejectMeta(row).type"
+                        :title="row.rejectReason || ''"
+                      >
+                        {{ issueRejectMeta(row).label }}
+                      </el-tag>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="负责人" width="110" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.ownerName || '未指派' }}</template>
+                </el-table-column>
+                <el-table-column label="发现日期" width="112">
+                  <template #default="{ row }">
+                    {{ String(row.foundDate || '').slice(0, 10) || '—' }}
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-pagination
+                v-model:current-page="issuePage.pageNum"
+                v-model:page-size="issuePage.pageSize"
+                :page-sizes="ISSUE_PAGE_SIZES"
+                :total="issueStats.list.length"
+                :layout="isNarrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
+                class="weekly-pager"
+                @size-change="onIssueSizeChange"
+              />
+            </template>
             <el-empty v-else description="该项目暂无 Bug / 生产问题" :image-size="64" />
           </el-tab-pane>
 
@@ -4483,6 +4549,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 @click="loadProjectLogs"
               />
               <span class="pane-spacer"></span>
+              <span
+                class="block-tip log-scope-tip"
+                title="团队日志按项目组内角色隔离：普通成员仅显示本人与同角色成员的日志，开发与测试互看；项目经理 / 总监及管理角色可查看全部"
+              >
+                {{
+                  projectLogsRoleRestricted
+                    ? '仅显示同角色日志（开发与测试互看）'
+                    : '当前账号可查看全部日志'
+                }}
+              </span>
               <span class="block-tip">
                 实时数据 · {{ projectLogsSummary?.memberCount ?? 0 }} 人参与 /
                 {{ projectLogsSummary?.totalHours ?? 0 }} h
@@ -4493,7 +4569,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               :data="projectLogs"
               size="small"
               max-height="460"
+              class="weekly-log-table"
               empty-text="当前范围内没有已生效的团队日志"
+              @row-click="openTeamWorklog"
             >
               <el-table-column label="日期" width="146">
                 <template #default="{ row }">
@@ -7125,6 +7203,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   gap: 12px;
 }
 
+/* 标题行：项目名 + 状态 / 待补审批 / 暂停原因等只读信息标签 */
+.detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .detail-head h3 {
   margin: 0;
   font-size: 16px;
@@ -7252,6 +7338,36 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* 健康度卡片可点击打开明细：整卡热区 + 键盘可访问 */
+.metric-clickable {
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.metric-clickable > span {
+  width: 100%;
+}
+
+.metric-clickable:hover,
+.metric-clickable:focus-visible {
+  border-color: var(--pms-primary);
+  box-shadow: 0 0 0 2px rgba(53, 109, 243, 0.12);
+  outline: none;
+}
+
+.health-card-more {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11px;
+}
+
+.metric-clickable:hover .health-card-more,
+.metric-clickable:focus-visible .health-card-more {
+  color: var(--pms-primary);
 }
 
 .terminate-alert {
@@ -7417,6 +7533,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .block-tip {
   font-size: 12px;
   color: var(--pms-text-3);
+}
+
+.log-scope-tip {
+  color: var(--pms-warn, #b96a00);
 }
 
 /* ---------------- 计划：阶段按行平铺 ---------------- */
