@@ -310,10 +310,12 @@ const tabs = ref<TabItem[]>([])
 const tabbar = ref<HTMLElement | null>(null)
 
 /**
- * keep-alive 白名单：只缓存台账型业务页，避免全量缓存造成陈旧数据与内存占用。
+ * keep-alive 白名单：只缓存台账型业务页与看板，避免全量缓存造成陈旧数据与内存占用。
  * 值与页面组件 `defineOptions({ name })` 保持一致。
  */
 const KEEP_ALIVE_VIEWS: Record<string, string> = {
+  '/dashboard': 'DashboardPage',
+  '/dept-board': 'ReportsPage',
   '/projects': 'ProjectsPage',
   '/changes': 'ChangesPage',
   '/worklogs': 'WorklogsPage',

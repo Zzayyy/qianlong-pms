@@ -24,7 +24,10 @@ import {
 import ChartBox from '@/components/ChartBox.vue'
 import PersonProfileDrawer from '@/components/PersonProfileDrawer.vue'
 import { ISSUE_REJECT_SOURCE } from '@/utils/dict'
+import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import { useUserStore } from '@/stores/user'
+
+defineOptions({ name: 'ReportsPage' })
 
 interface DeptRow {
   id: string
@@ -560,7 +563,10 @@ const loadBoard = async () => {
     loading.value = false
   }
   await loadRejects()
+  markLoaded()
 }
+
+const { markLoaded } = useKeepAliveRefresh(loadBoard)
 
 /** 部门或范围变化：看板与驳回记录都重查，驳回分页回到第一页。 */
 const onScopeChange = () => {

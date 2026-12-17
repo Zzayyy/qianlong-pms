@@ -17,6 +17,9 @@ import {
 } from 'lucide-vue-next'
 import { companyBoard } from '@/api'
 import ChartBox from '@/components/ChartBox.vue'
+import { useKeepAliveRefresh } from '@/utils/keepAlive'
+
+defineOptions({ name: 'DashboardPage' })
 
 /* ------------------------------ 类型 ------------------------------ */
 
@@ -139,12 +142,15 @@ const load = async () => {
     board.value = (await companyBoard(days.value)) as unknown as CompanyBoard
     const now = new Date()
     loadedAt.value = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    markLoaded()
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
   } finally {
     loading.value = false
   }
 }
+
+const { markLoaded } = useKeepAliveRefresh(load)
 
 const setDays = (value: number) => {
   if (days.value === value) return

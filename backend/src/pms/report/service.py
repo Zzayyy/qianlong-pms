@@ -10,13 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from pms.core.context import AuthContext
+from pms.change.models import ChgRequest
 from pms.crm.models import CrmProduct
 from pms.issue.models import IssIssue, IssLog
 from pms.issue.service import reject_log_parts
 from pms.issue.state import ISSUE_REJECT_SOURCES, ISSUE_TYPES
 from pms.org.models import SysDept, SysUser
 from pms.project import service as project_service
-from pms.project.models import PrjProject, PrjRisk, PrjTask
+from pms.project.models import PrjMember, PrjProject, PrjRisk, PrjTask
 from pms.project.progress import HealthThresholds, evaluate_health
 from pms.project.state import ProjectStatus
 from pms.report.metrics import (
@@ -32,7 +33,7 @@ from pms.report.models import StProjectDaily, StWorklogDaily
 from pms.system.config_service import ConfigService
 from pms.worklog import service as worklog_service
 from pms.worklog.models import WlItem, WlWorklog
-from pms.worklog.rules import workdays_between
+from pms.worklog.rules import WorklogStatus, workdays_between
 
 _CONFIRMED: Final[str] = "CONFIRMED"
 
@@ -787,6 +788,59 @@ async def _health_thresholds(config: ConfigService) -> HealthThresholds:
     )
 
 
+def _build_metric(
+    project: PrjProject,
+    *,
+    planned_hours: float,
+    actual_hours: float,
+    risk_open: int,
+    issue_open: int,
+    change_count: int,
+    log_fill_rate: float,
+    thresholds: HealthThresholds,
+) -> ProjectMetric:
+    """按已聚合好的分项计算项目指标（不落库，单项目与批量看板共用同一口径）。"""
+    progress = float(project.progress)
+    start_date = project.plan_start
+    if start_date is not None and not isinstance(start_date, date):
+        start_date = date.fromisoformat(str(start_date))
+    spi = schedule_index(planned_hours, progress, project.plan_start, project.plan_end)
+    cpi = cost_index(planned_hours, actual_hours, progress)
+    terminal = str(project.status) in _HEALTH_TERMINAL
+    # 已交付/关闭/终止的项目不再计延期，健康度固定为健康（与项目列表口径一致）
+    delayed = 0 if terminal else delay_days(project.plan_end)
+    # 未到计划开始日：还没有考核基准，暂按健康处理（否则新立项项目因无日志直接被判红）
+    if terminal or (start_date is not None and date.today() < start_date):
+        health = "GREEN"
+    else:
+        health = evaluate_health(
+            spi_value=spi,
+            cpi_value=cpi,
+            delay_days=delayed,
+            high_risk_open=risk_open > 0,
+            log_fill_rate=log_fill_rate,
+            open_issue_count=issue_open,
+            thresholds=thresholds,
+        )
+    return ProjectMetric(
+        project_id=project.id,
+        project_name=project.project_name,
+        dept_id=project.dept_id,
+        status=project.status,
+        health=str(health),
+        progress=progress,
+        spi=spi,
+        cpi=cpi,
+        delay_days=delayed,
+        planned_hours=planned_hours,
+        actual_hours=actual_hours,
+        risk_open=risk_open,
+        issue_open=issue_open,
+        change_count=change_count,
+        log_fill_rate=log_fill_rate,
+    )
+
+
 async def project_metric(
     session: AsyncSession, project: PrjProject, actual_hours: float | None = None
 ) -> ProjectMetric:
@@ -794,7 +848,7 @@ async def project_metric(
 
     实际工时口径：**已生效日志明细汇总**（`worklog_service.project_actual_hours`），
     任务实际工时只是它的下钻视图，因此没建任务的项目同样有实际工时。
-    批量场景（看板、日聚合）由调用方预先算好 `actual_hours` 传入，避免逐个查询。
+    批量场景（看板、日聚合）走 `_metrics_of`，一次批量查询后再调用 `_build_metric`。
     """
     tasks = await project_service.list_tasks(session, project.id)
     planned = float(sum(float(task.plan_hours) for task in tasks))
@@ -803,13 +857,9 @@ async def project_metric(
         if actual_hours is not None
         else await worklog_service.project_actual_hours(session, project.id)
     )
-    progress = float(project.progress)
     start_date = project.plan_start
     if start_date is not None and not isinstance(start_date, date):
         start_date = date.fromisoformat(str(start_date))
-    spi = schedule_index(planned, progress, project.plan_start, project.plan_end)
-    cpi = cost_index(planned, actual, progress)
-    delayed = delay_days(project.plan_end)
 
     # 注意：结果必须立即取值，后续 await 会关闭上一个 Result
     risk_open = int(
@@ -836,8 +886,6 @@ async def project_metric(
             )
         ).scalar_one()
     )
-    from pms.change.models import ChgRequest
-
     change_count = int(
         (
             await session.execute(
@@ -848,37 +896,16 @@ async def project_metric(
         ).scalar_one()
     )
     fill_rate = await _project_fill_rate(session, project.id, start_date)
-
-    config = ConfigService(session)
-    # 未到计划开始日：还没有考核基准，暂按健康处理（否则新立项项目因无日志直接被判红）
-    if start_date is not None and date.today() < start_date:
-        health = "GREEN"
-    else:
-        health = evaluate_health(
-            spi_value=spi,
-            cpi_value=cpi,
-            delay_days=delayed,
-            high_risk_open=risk_open > 0,
-            log_fill_rate=fill_rate,
-            open_issue_count=issue_open,
-            thresholds=await _health_thresholds(config),
-        )
-    return ProjectMetric(
-        project_id=project.id,
-        project_name=project.project_name,
-        dept_id=project.dept_id,
-        status=project.status,
-        health=str(health),
-        progress=progress,
-        spi=spi,
-        cpi=cpi,
-        delay_days=delayed,
+    thresholds = await _health_thresholds(ConfigService(session))
+    return _build_metric(
+        project,
         planned_hours=planned,
         actual_hours=actual,
         risk_open=risk_open,
         issue_open=issue_open,
         change_count=change_count,
         log_fill_rate=fill_rate,
+        thresholds=thresholds,
     )
 
 
@@ -1704,19 +1731,148 @@ async def aggregate_daily(session: AsyncSession, stat_date: str | None = None) -
 async def _metrics_of(
     session: AsyncSession, dept_ids: list[int] | None
 ) -> list[ProjectMetric]:
-    """按部门（或全部）计算项目指标集合。"""
+    """按部门（或全部）批量计算项目指标集合。
+
+    原先逐个调用 `project_metric` 会为每个项目串行查任务 / 风险 / 变更 / 成员 / 日志，
+    项目上千时变成几千次 SQL；这里改为先按项目批量聚合各分项，再统一组装指标。
+    """
     stmt = select(PrjProject).where(
         PrjProject.deleted == 0, PrjProject.status != "DRAFT"
     )
     if dept_ids:
         stmt = stmt.where(PrjProject.dept_id.in_(dept_ids))
-    result = await session.execute(stmt.order_by(PrjProject.id.desc()).limit(500))
+    result = await session.execute(stmt.order_by(PrjProject.id.desc()))
     projects = list(result.scalars().all())
-    hours_map = await worklog_service.project_actual_hours_map(
-        session, {project.id for project in projects}
+    if not projects:
+        return []
+    project_ids = {int(project.id) for project in projects}
+
+    def grouped_int(rows) -> dict[int, int]:
+        return {int(key): int(value or 0) for key, value in rows}
+
+    planned_hours_map = {
+        int(project_id): float(total or 0)
+        for project_id, total in (
+            await session.execute(
+                select(PrjTask.project_id, func.coalesce(func.sum(PrjTask.plan_hours), 0))
+                .where(PrjTask.project_id.in_(project_ids), PrjTask.deleted == 0)
+                .group_by(PrjTask.project_id)
+            )
+        ).all()
+    }
+    actual_hours_map = await worklog_service.project_actual_hours_map(session, project_ids)
+    risk_open_map = grouped_int(
+        (
+            await session.execute(
+                select(PrjRisk.project_id, func.count(PrjRisk.id))
+                .where(
+                    PrjRisk.project_id.in_(project_ids),
+                    PrjRisk.risk_type == "RISK",
+                    PrjRisk.status == "OPEN",
+                    PrjRisk.deleted == 0,
+                )
+                .group_by(PrjRisk.project_id)
+            )
+        ).all()
     )
+    issue_open_map = grouped_int(
+        (
+            await session.execute(
+                select(PrjRisk.project_id, func.count(PrjRisk.id))
+                .where(
+                    PrjRisk.project_id.in_(project_ids),
+                    PrjRisk.risk_type == "ISSUE",
+                    PrjRisk.status == "OPEN",
+                    PrjRisk.deleted == 0,
+                )
+                .group_by(PrjRisk.project_id)
+            )
+        ).all()
+    )
+    change_count_map = grouped_int(
+        (
+            await session.execute(
+                select(ChgRequest.project_id, func.count(ChgRequest.id))
+                .where(ChgRequest.project_id.in_(project_ids), ChgRequest.deleted == 0)
+                .group_by(ChgRequest.project_id)
+            )
+        ).all()
+    )
+
+    # 成员与近 30 天填日志情况：批量取一次，再按项目计划开始日裁剪窗口
+    members_by_project: dict[int, list[int]] = {}
+    for project_id, user_id in (
+        await session.execute(
+            select(PrjMember.project_id, PrjMember.user_id).where(
+                PrjMember.project_id.in_(project_ids), PrjMember.deleted == 0
+            )
+        )
+    ).all():
+        members_by_project.setdefault(int(project_id), []).append(int(user_id or 0))
+    member_user_ids = {uid for uids in members_by_project.values() for uid in uids if uid}
+    today = date.today()
+    base_from = today - timedelta(days=30)
+    submitted_dates: dict[int, set[date]] = {}
+    if member_user_ids:
+        log_rows = await session.execute(
+            select(WlWorklog.user_id, WlWorklog.log_date)
+            .where(
+                WlWorklog.deleted == 0,
+                WlWorklog.user_id.in_(member_user_ids),
+                WlWorklog.log_date >= base_from.isoformat(),
+                WlWorklog.log_date <= today.isoformat(),
+                WlWorklog.status.in_(
+                    [
+                        WorklogStatus.SUBMITTED,
+                        WorklogStatus.CONFIRMED,
+                        WorklogStatus.PENDING_APPROVE,
+                    ]
+                ),
+            )
+            .distinct()
+        )
+        for user_id, log_date in log_rows.all():
+            if log_date is None:
+                continue
+            if not isinstance(log_date, date):
+                log_date = date.fromisoformat(str(log_date))
+            submitted_dates.setdefault(int(user_id), set()).add(log_date)
+
+    def fill_rate_of(project: PrjProject) -> float:
+        members = members_by_project.get(int(project.id), [])
+        if not members:
+            return 100.0
+        started_on = project.plan_start
+        if started_on is not None and not isinstance(started_on, date):
+            started_on = date.fromisoformat(str(started_on))
+        date_from = base_from
+        if started_on is not None and started_on > date_from:
+            date_from = started_on
+        if date_from > today:
+            return 100.0
+        required = workdays_between(date_from, today) * len(members)
+        if required <= 0:
+            return 100.0
+        submitted = sum(
+            1
+            for user_id in members
+            for log_date in submitted_dates.get(user_id, ())
+            if log_date >= date_from
+        )
+        return round(submitted / required * 100, 2)
+
+    thresholds = await _health_thresholds(ConfigService(session))
     return [
-        await project_metric(session, project, hours_map.get(project.id, 0.0))
+        _build_metric(
+            project,
+            planned_hours=planned_hours_map.get(int(project.id), 0.0),
+            actual_hours=actual_hours_map.get(int(project.id), 0.0),
+            risk_open=risk_open_map.get(int(project.id), 0),
+            issue_open=issue_open_map.get(int(project.id), 0),
+            change_count=change_count_map.get(int(project.id), 0),
+            log_fill_rate=fill_rate_of(project),
+            thresholds=thresholds,
+        )
         for project in projects
     ]
 
