@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, ChevronDown, CloudUpload } from 'lucide-vue-next'
@@ -397,6 +397,8 @@ const applyDescriptionTemplate = async (command: string | number | object) => {
     }
   }
   form.description = template.html
+  await nextTick()
+  editorRef.value?.focusEnd()
   ElMessage.success(`已应用模板「${template.name}」`)
 }
 

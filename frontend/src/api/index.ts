@@ -1608,6 +1608,8 @@ export interface IssueDetailData extends IssueItem {
   attachments: IssueAttachment[]
   /** 项目成员 / 提报人 / 负责人 / 问题管理员才可上传附件 */
   canUpload?: boolean
+  /** 与 canUpload 同权限：可发表评论 */
+  canComment?: boolean
 }
 
 export const listIssues = (params: Record<string, unknown>) =>
@@ -1616,6 +1618,10 @@ export const listIssues = (params: Record<string, unknown>) =>
 export const issueOptions = () => get<IssueFormOptions>('/issues/options')
 
 export const issueDetail = (id: string) => get<IssueDetailData>(`/issues/${id}`)
+
+/** 发表评论：写入问题历史记录，不修改问题描述与状态。 */
+export const addIssueComment = (id: string, content: string) =>
+  post<{ id: string; issueId: string }>(`/issues/${id}/comments`, { content })
 
 /** 问题附件：上传图片/文档后挂在问题项目下。 */
 export const uploadIssueFile = (id: string, form: FormData) =>

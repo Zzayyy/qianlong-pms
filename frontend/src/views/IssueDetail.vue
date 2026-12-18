@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, CloudUpload, Download, Trash2 } from 'lucide-vue-next'
+import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
+import { ArrowLeft, CloudUpload, Download, PenLine, Trash2 } from 'lucide-vue-next'
 import {
+  addIssueComment,
   changeIssueStatus,
   deleteIssue,
   deleteIssueFile,
@@ -230,7 +231,7 @@ const valueText = (field: string, value: string) => {
 const logText = (log: IssueDetailData['logs'][number]) => {
   if (log.action === 'CREATE') return '创建了问题'
   if (log.action === 'DELETE') return '删除了问题'
-  if (log.action === 'COMMENT') return '添加了备注'
+  if (log.action === 'COMMENT') return '发表了评论'
   if (log.action === 'REJECT') {
     // 新日志来源写在 oldValue，旧日志是「测试驳回：原因」整段
     const label = ISSUE_REJECT_SOURCE[String(log.oldValue || '').toUpperCase()]?.label
@@ -296,6 +297,40 @@ const isLongNote = (content: string) =>
   content.length > LONG_NOTE_LEN || content.split('\n').length > 4
 const toggleNote = (id: string) => {
   noteExpanded.value[id] = !noteExpanded.value[id]
+}
+
+/** 评论输入：默认收起为「写评论」入口，展开后纯文本输入；不修改问题描述 */
+const commentText = ref('')
+const commentSubmitting = ref(false)
+const commentEditing = ref(false)
+const commentInputRef = ref<InputInstance | null>(null)
+/** 点开「写评论」后直接把光标放进输入框，已有草稿不选中，避免误删 */
+const openComment = async () => {
+  commentEditing.value = true
+  await nextTick()
+  commentInputRef.value?.focus()
+}
+const cancelComment = () => {
+  if (commentSubmitting.value) return
+  commentEditing.value = false
+  commentText.value = ''
+}
+const submitComment = async () => {
+  const content = commentText.value.trim()
+  const id = String(detail.value?.id || '')
+  if (!content || !id || commentSubmitting.value) return
+  commentSubmitting.value = true
+  try {
+    await addIssueComment(id, content)
+    commentText.value = ''
+    commentEditing.value = false
+    ElMessage.success('评论已发表')
+    await load()
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    commentSubmitting.value = false
+  }
 }
 
 const setStatus = async (status: string, resolution = '') => {
@@ -393,6 +428,21 @@ const uploadRequest = async (options: any, label = '附件') => {
 
 /** 拖拽上传：文件统一进附件列表（图片请在描述里粘贴，直接内嵌到正文） */
 const dropRef = ref<any>()
+const dragActive = ref(false)
+const dragDepth = ref(0)
+const onDropDragEnter = () => {
+  if (uploading.value) return
+  dragDepth.value += 1
+  dragActive.value = true
+}
+const onDropDragLeave = () => {
+  dragDepth.value = Math.max(dragDepth.value - 1, 0)
+  if (dragDepth.value === 0) dragActive.value = false
+}
+const onDropDrop = () => {
+  dragDepth.value = 0
+  dragActive.value = false
+}
 const dropUploadRequest = async (options: any) => {
   await uploadRequest(options, '附件')
   dropRef.value?.clearFiles()
@@ -546,7 +596,6 @@ onBeforeUnmount(revokeImageUrls)
           <div class="attach-block">
             <div class="block-head">
               <h4>附件<span class="block-count">{{ attachments.length }}</span></h4>
-              <span v-if="uploading" class="uploading-tip">上传中…</span>
             </div>
             <ul v-if="attachments.length" class="attach-list">
               <li v-for="item in attachments" :key="String(item.fileId)">
@@ -571,21 +620,32 @@ onBeforeUnmount(revokeImageUrls)
               </li>
             </ul>
             <p v-else class="empty-line">暂无附件</p>
-            <el-upload
+            <div
               v-if="detail?.canUpload"
-              ref="dropRef"
-              drag
-              multiple
-              :show-file-list="false"
-              :http-request="dropUploadRequest"
-              :disabled="uploading"
-              class="drop-upload"
+              class="drop-zone"
+              :class="{ 'is-dragover': dragActive, 'is-uploading': uploading }"
+              @dragenter.prevent="onDropDragEnter"
+              @dragover.prevent
+              @dragleave.prevent="onDropDragLeave"
+              @drop.prevent="onDropDrop"
             >
-              <div class="drop-inner">
-                <CloudUpload :size="18" :stroke-width="1.8" />
-                <span>拖拽附件到这里，或 <em>点击选择</em></span>
-              </div>
-            </el-upload>
+              <el-upload
+                ref="dropRef"
+                drag
+                multiple
+                :show-file-list="false"
+                :http-request="dropUploadRequest"
+                :disabled="uploading"
+                class="drop-upload"
+              >
+                <div class="drop-inner">
+                  <CloudUpload class="drop-icon" :size="18" :stroke-width="1.8" />
+                  <span v-if="uploading">正在上传，请稍候…</span>
+                  <span v-else-if="dragActive">松开鼠标即可上传</span>
+                  <span v-else>拖拽附件到这里，或 <em>点击选择</em></span>
+                </div>
+              </el-upload>
+            </div>
           </div>
         </div>
 
@@ -612,6 +672,47 @@ onBeforeUnmount(revokeImageUrls)
         <div class="pms-card">
           <div class="block-head">
             <h4>历史记录<span class="block-count">{{ historyLogs.length }}</span></h4>
+            <el-button
+              v-if="detail?.canComment && !commentEditing"
+              class="comment-trigger"
+              link
+              type="primary"
+              size="small"
+              :icon="PenLine"
+              @click="openComment"
+            >
+              写评论
+            </el-button>
+          </div>
+          <div v-if="detail?.canComment && commentEditing" class="comment-box">
+            <el-input
+              ref="commentInputRef"
+              v-model="commentText"
+              type="textarea"
+              :rows="3"
+              resize="none"
+              maxlength="2000"
+              placeholder="补充处理说明、验证结果或讨论意见；评论不会修改问题描述"
+            />
+            <div class="comment-actions">
+              <span v-if="commentText.length" class="comment-tip">
+                {{ commentText.length }} / 2000
+              </span>
+              <span class="comment-btns">
+                <el-button size="small" :disabled="commentSubmitting" @click="cancelComment">
+                  取消
+                </el-button>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :loading="commentSubmitting"
+                  :disabled="!commentText.trim()"
+                  @click="submitComment"
+                >
+                  发表评论
+                </el-button>
+              </span>
+            </div>
           </div>
           <ol v-if="historyViews.length" class="log-list">
             <li v-for="(item, index) in historyViews" :key="String(item.log.id)">
@@ -1004,6 +1105,65 @@ onBeforeUnmount(revokeImageUrls)
   background: rgba(217, 48, 38, 0.1);
 }
 
+/* 评论入口：藏在历史记录标题右侧，点开后再展开输入区，平时不占时间线空间 */
+.comment-trigger {
+  padding: 0;
+  font-weight: 500;
+}
+
+.comment-box {
+  margin-bottom: 12px;
+  padding: 8px 10px 7px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: var(--pms-surface);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.comment-box:focus-within {
+  border-color: var(--pms-primary);
+  box-shadow: 0 0 0 3px rgba(53, 109, 243, 0.08);
+}
+
+.comment-box :deep(.el-textarea__inner) {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--pms-text);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.comment-box :deep(.el-textarea__inner::placeholder) {
+  color: var(--pms-text-3);
+}
+
+.comment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pms-line-soft);
+}
+
+.comment-tip {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.comment-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 /* 历史记录：倒序时间线，最新一条右侧标「最新」 */
 .log-list {
   position: relative;
@@ -1258,14 +1418,16 @@ onBeforeUnmount(revokeImageUrls)
   color: var(--pms-text-3);
 }
 
-.uploading-tip {
-  font-size: 12px;
-  color: var(--pms-text-3);
+/* 拖拽上传：悬停 / 拖入高亮并轻跳，上传中显示流动进度条 */
+.drop-zone {
+  position: relative;
+  margin-top: 10px;
+  border-radius: 8px;
 }
 
-/* 拖拽上传：图片与文档共用一个紧凑入口 */
 .drop-upload {
-  margin-top: 10px;
+  display: block;
+  margin-top: 0;
 }
 
 .drop-upload :deep(.el-upload) {
@@ -1282,12 +1444,79 @@ onBeforeUnmount(revokeImageUrls)
   border: 1px dashed var(--pms-line);
   border-radius: 8px;
   background: #fafbfe;
-  transition: border-color 0.15s, background 0.15s;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
 }
 
-.drop-upload :deep(.el-upload-dragger:hover) {
+.drop-zone:not(.is-uploading):hover :deep(.el-upload-dragger) {
   border-color: var(--pms-primary, #2f6bff);
   background: #f2f6ff;
+}
+
+/* Element Plus 自己也会给拖拽中的 dragger 加 is-dragover，这里统一成同一套视觉效果 */
+.drop-zone.is-dragover :deep(.el-upload-dragger),
+.drop-upload :deep(.el-upload-dragger.is-dragover) {
+  border-style: solid;
+  border-color: var(--pms-primary, #2f6bff);
+  background: #edf3ff;
+  box-shadow: 0 0 0 3px rgba(53, 109, 243, 0.12);
+  transform: translateY(-1px);
+}
+
+.drop-zone.is-dragover .drop-inner {
+  color: var(--pms-primary-deep, #285edb);
+  font-weight: 500;
+}
+
+.drop-zone.is-dragover .drop-icon {
+  color: var(--pms-primary, #2f6bff);
+  animation: drop-bounce 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes drop-bounce {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-3px);
+  }
+}
+
+.drop-zone.is-uploading :deep(.el-upload-dragger) {
+  border-color: var(--pms-primary, #2f6bff);
+  background: #f5f8ff;
+  cursor: progress;
+}
+
+.drop-zone.is-uploading::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--pms-primary, #2f6bff) 45%,
+    transparent 100%
+  );
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: drop-progress 1.1s linear infinite;
+}
+
+@keyframes drop-progress {
+  from {
+    background-position: -60% 0;
+  }
+  to {
+    background-position: 160% 0;
+  }
 }
 
 .drop-inner {
@@ -1296,6 +1525,13 @@ onBeforeUnmount(revokeImageUrls)
   gap: 8px;
   font-size: 12.5px;
   color: var(--pms-text-3);
+  transition: color 0.18s ease;
+}
+
+.drop-icon {
+  transition:
+    color 0.18s ease,
+    transform 0.18s ease;
 }
 
 .drop-inner em {

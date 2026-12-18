@@ -93,6 +93,12 @@ class RejectIn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class IssueCommentIn(BaseModel):
+    """发表评论入参：纯文本、保留换行；不会修改问题描述。"""
+
+    content: str = Field(min_length=1, max_length=2000)
+
+
 async def _project_names(
     session: AsyncSession, project_ids: set[int]
 ) -> dict[int, str]:
@@ -491,8 +497,9 @@ async def issue_detail(
         )
     data["rejectLogs"] = reject_logs
     data["attachments"] = attachments
-    # 前端据此隐藏上传入口：项目成员、提报人、负责人或问题管理员才可传
+    # 前端据此隐藏上传入口 / 评论输入区：附件允许项目成员，评论仅提报人、负责人与管理员
     data["canUpload"] = await _can_upload(session, context, issue)
+    data["canComment"] = _can_comment(context, issue)
     return ok(data)
 
 
@@ -507,6 +514,17 @@ async def _can_upload(
     return await project_service.is_member(
         session, int(issue.project_id or 0), context.user_id
     )
+
+
+def _can_comment(context: AuthContext, issue: IssIssue) -> bool:
+    """评论口径：提报人 / 负责人 / 问题管理员（issue:manage）/ 公司领导（EXEC）。
+
+    与附件上传不同，普通项目成员不能评论；问题管理员权限已覆盖
+    ADMIN / PMO / 部门领导 / 项目经理 / 运维等可维护问题的角色。
+    """
+    if context.has_permission("issue:manage") or context.is_privileged:
+        return True
+    return context.user_id in {int(issue.reporter_id or 0), int(issue.owner_id or 0)}
 
 
 @router.post("/{issue_id}/attachments", summary="上传问题附件")
@@ -697,6 +715,25 @@ async def reject_issue(
             "rejectCount": int(issue.reject_count or 0),
         }
     )
+
+
+@router.post("/{issue_id}/comments", summary="发表评论")
+async def create_comment(
+    issue_id: int,
+    body: IssueCommentIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
+) -> object:
+    """发表评论：写入操作历史（action=COMMENT），不修改问题描述与状态。
+
+    仅提报人、负责人、问题管理员与公司领导可评论。
+    """
+    issue = await service.get_issue(session, issue_id)
+    if not _can_comment(context, issue):
+        raise DataForbiddenError("仅提报人、负责人、问题管理员或公司领导可评论")
+    log = await service.add_comment(session, issue_id, context.user_id, body.content)
+    await session.commit()
+    return ok({"id": log.id, "issueId": issue.id})
 
 
 @router.delete("/{issue_id}", summary="删除问题")

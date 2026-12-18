@@ -958,6 +958,23 @@ const uploadOneReqFile = async (file: File, requirementId: string) => {
   await uploadRequirementFile(form)
 }
 
+/** 需求附件拖拽区反馈：拖入高亮 / 松手上传，上传中显示流动进度 */
+const reqDragActive = ref(false)
+const reqDragDepth = ref(0)
+const onReqDragEnter = () => {
+  if (reqUploading.value) return
+  reqDragDepth.value += 1
+  reqDragActive.value = true
+}
+const onReqDragLeave = () => {
+  reqDragDepth.value = Math.max(reqDragDepth.value - 1, 0)
+  if (reqDragDepth.value === 0) reqDragActive.value = false
+}
+const onReqDrop = () => {
+  reqDragDepth.value = 0
+  reqDragActive.value = false
+}
+
 /** el-upload 自定义上传：编辑态立即上传，新增态先排队，保存后补传。 */
 const doReqUpload = async (options: any) => {
   if (!reqEditingId.value) {
@@ -2309,26 +2326,37 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </el-form>
 
       <div class="form-section-title">需求文件</div>
-      <el-upload
-        class="req-drop"
-        drag
-        multiple
-        action="#"
-        :show-file-list="false"
-        :disabled="reqUploading"
-        :http-request="doReqUpload"
+      <div
+        class="req-drop-zone"
+        :class="{ 'is-dragover': reqDragActive, 'is-uploading': reqUploading }"
+        @dragenter.prevent="onReqDragEnter"
+        @dragover.prevent
+        @dragleave.prevent="onReqDragLeave"
+        @drop.prevent="onReqDrop"
       >
-        <div v-loading="reqUploading" class="req-drop-text">
-          <b>把需求文件拖到这里，或点击选择</b>
-          <span>
-            {{
-              reqEditingId
-                ? '支持 pdf / word / excel / 图片 / 压缩包，单文件 ≤ 20MB'
-                : '先选好文件，保存需求后自动上传'
-            }}
-          </span>
-        </div>
-      </el-upload>
+        <el-upload
+          class="req-drop"
+          drag
+          multiple
+          action="#"
+          :show-file-list="false"
+          :disabled="reqUploading"
+          :http-request="doReqUpload"
+        >
+          <div v-loading="reqUploading" class="req-drop-text">
+            <b v-if="reqDragActive">松开鼠标即可上传</b>
+            <b v-else-if="reqUploading">正在上传，请稍候…</b>
+            <b v-else>把需求文件拖到这里，或点击选择</b>
+            <span v-if="!reqDragActive && !reqUploading">
+              {{
+                reqEditingId
+                  ? '支持 pdf / word / excel / 图片 / 压缩包，单文件 ≤ 20MB'
+                  : '先选好文件，保存需求后自动上传'
+              }}
+            </span>
+          </div>
+        </el-upload>
+      </div>
       <ul v-if="reqPendingFiles.length" class="req-file-list">
         <li v-for="(file, index) in reqPendingFiles" :key="`${file.name}-${index}`">
           <span class="req-file-name" :title="file.name">{{ file.name }}</span>
@@ -3188,6 +3216,82 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 /* 需求附件：拖拽区 + 文件清单（沿用项目文档的交互习惯） */
+.req-drop-zone {
+  position: relative;
+  border-radius: 10px;
+}
+
+.req-drop-zone :deep(.el-upload-dragger) {
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+
+.req-drop-zone:not(.is-uploading):hover :deep(.el-upload-dragger) {
+  border-color: var(--pms-primary, #2f6bff);
+  background: #f2f6ff;
+}
+
+.req-drop-zone.is-dragover :deep(.el-upload-dragger),
+.req-drop-zone .req-drop :deep(.el-upload-dragger.is-dragover) {
+  border-style: solid;
+  border-color: var(--pms-primary, #2f6bff);
+  background: #edf3ff;
+  box-shadow: 0 0 0 3px rgba(53, 109, 243, 0.12);
+  transform: translateY(-1px);
+}
+
+.req-drop-zone.is-dragover .req-drop-text b {
+  color: var(--pms-primary-deep, #285edb);
+  animation: req-drop-bounce 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes req-drop-bounce {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-3px);
+  }
+}
+
+.req-drop-zone.is-uploading :deep(.el-upload-dragger) {
+  border-color: var(--pms-primary, #2f6bff);
+  background: #f5f8ff;
+  cursor: progress;
+}
+
+.req-drop-zone.is-uploading::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--pms-primary, #2f6bff) 45%,
+    transparent 100%
+  );
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: req-drop-progress 1.1s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes req-drop-progress {
+  from {
+    background-position: -60% 0;
+  }
+  to {
+    background-position: 160% 0;
+  }
+}
+
 .req-drop :deep(.el-upload) {
   display: block;
   width: 100%;

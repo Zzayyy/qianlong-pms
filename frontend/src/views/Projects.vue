@@ -1560,6 +1560,23 @@ watch(directorIds, (next) => {
   void syncDirectors(next || [])
 })
 
+/** 文档拖拽区反馈：拖入高亮 / 松手上传，上传中显示流动进度 */
+const docDragActive = ref(false)
+const docDragDepth = ref(0)
+const onDocDragEnter = () => {
+  if (uploading.value) return
+  docDragDepth.value += 1
+  docDragActive.value = true
+}
+const onDocDragLeave = () => {
+  docDragDepth.value = Math.max(docDragDepth.value - 1, 0)
+  if (docDragDepth.value === 0) docDragActive.value = false
+}
+const onDocDrop = () => {
+  docDragDepth.value = 0
+  docDragActive.value = false
+}
+
 /** el-upload 自定义上传：统一走 `/files`，成功后刷新列表。 */
 const doUpload = async (options: any) => {
   if (!canUploadDoc.value) {
@@ -5515,20 +5532,31 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <p v-if="docUploadTarget === 'STAGE' && !stages.length" class="ops-hint">
           请先在「阶段」页签新增阶段
         </p>
-        <el-upload
-          class="doc-drop is-dialog"
-          drag
-          action="#"
-          multiple
-          :show-file-list="false"
-          :disabled="uploading"
-          :http-request="doUpload"
+        <div
+          class="doc-drop-zone"
+          :class="{ 'is-dragover': docDragActive, 'is-uploading': uploading }"
+          @dragenter.prevent="onDocDragEnter"
+          @dragover.prevent
+          @dragleave.prevent="onDocDragLeave"
+          @drop.prevent="onDocDrop"
         >
-          <div v-loading="uploading" class="doc-drop-text">
-            <b>拖拽文件到此处，或点击选择</b>
-            <span>支持多选，单文件 ≤ 20MB</span>
-          </div>
-        </el-upload>
+          <el-upload
+            class="doc-drop is-dialog"
+            drag
+            action="#"
+            multiple
+            :show-file-list="false"
+            :disabled="uploading"
+            :http-request="doUpload"
+          >
+            <div v-loading="uploading" class="doc-drop-text">
+              <b v-if="docDragActive">松开鼠标即可上传</b>
+              <b v-else-if="uploading">正在上传，请稍候…</b>
+              <b v-else>拖拽文件到此处，或点击选择</b>
+              <span v-if="!docDragActive && !uploading">支持多选，单文件 ≤ 20MB</span>
+            </div>
+          </el-upload>
+        </div>
       </div>
       <template #footer>
         <el-button @click="docUploadVisible = false">关闭</el-button>
@@ -7768,6 +7796,83 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .doc-drop-text span {
   font-size: 11.5px;
   color: var(--pms-text-3);
+}
+
+/* 文档拖拽区：与问题附件保持同一套拖入 / 上传中反馈 */
+.doc-drop-zone {
+  position: relative;
+  border-radius: 8px;
+}
+
+.doc-drop-zone :deep(.el-upload-dragger) {
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+
+.doc-drop-zone:not(.is-uploading):hover :deep(.el-upload-dragger) {
+  border-color: var(--pms-primary, #2f6bff);
+  background: #f2f6ff;
+}
+
+.doc-drop-zone.is-dragover :deep(.el-upload-dragger),
+.doc-drop-zone .doc-drop :deep(.el-upload-dragger.is-dragover) {
+  border-style: solid;
+  border-color: var(--pms-primary, #2f6bff);
+  background: #edf3ff;
+  box-shadow: 0 0 0 3px rgba(53, 109, 243, 0.12);
+  transform: translateY(-1px);
+}
+
+.doc-drop-zone.is-dragover .doc-drop-text b {
+  color: var(--pms-primary-deep, #285edb);
+  animation: doc-drop-bounce 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes doc-drop-bounce {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-3px);
+  }
+}
+
+.doc-drop-zone.is-uploading :deep(.el-upload-dragger) {
+  border-color: var(--pms-primary, #2f6bff);
+  background: #f5f8ff;
+  cursor: progress;
+}
+
+.doc-drop-zone.is-uploading::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--pms-primary, #2f6bff) 45%,
+    transparent 100%
+  );
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: doc-drop-progress 1.1s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes doc-drop-progress {
+  from {
+    background-position: -60% 0;
+  }
+  to {
+    background-position: 160% 0;
+  }
 }
 
 .perm-hint {

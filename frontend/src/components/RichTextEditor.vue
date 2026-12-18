@@ -297,7 +297,23 @@ watch(
 
 const focus = () => nextTick(() => editorRef.value?.focus())
 
-defineExpose({ insertImage, focus, insertHtml })
+/** 把光标放到编辑区内容末尾（应用模板等整体替换内容后调用） */
+const focusEnd = () => {
+  nextTick(() => {
+    const editor = editorRef.value
+    if (!editor) return
+    editor.focus()
+    const selection = window.getSelection()
+    if (!selection) return
+    const range = document.createRange()
+    range.selectNodeContents(editor)
+    range.collapse(false)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+}
+
+defineExpose({ insertImage, focus, focusEnd, insertHtml })
 </script>
 
 <template>

@@ -184,19 +184,21 @@ def _add_log(
     field: str = "",
     old_value: object = "",
     new_value: object = "",
-) -> None:
+    content: object = "",
+) -> IssLog:
     """写一条操作历史（字段级留痕，便于详情页「历史记录」展示）。"""
-    session.add(
-        IssLog(
-            issue_id=issue_id,
-            action=action,
-            field=field,
-            old_value=str(old_value)[:500],
-            new_value=str(new_value)[:500],
-            operator_id=operator_id,
-            create_by=operator_id,
-        )
+    log = IssLog(
+        issue_id=issue_id,
+        action=action,
+        field=field,
+        old_value=str(old_value)[:500],
+        new_value=str(new_value)[:500],
+        content=str(content),
+        operator_id=operator_id,
+        create_by=operator_id,
     )
+    session.add(log)
+    return log
 
 
 def reject_log_parts(log: IssLog) -> tuple[str, str]:
@@ -853,6 +855,22 @@ async def can_delete_flags(
         int(issue.id): _reporter_can_withdraw(issue, context.user_id, blocked)
         for issue in issues
     }
+
+
+async def add_comment(
+    session: AsyncSession,
+    issue_id: int,
+    operator_id: int,
+    content: str,
+) -> IssLog:
+    """发表评论：只追加一条 COMMENT 历史记录，不修改问题描述、状态等字段。"""
+    issue = await get_issue(session, issue_id)
+    text = (content or "").strip()
+    if not text:
+        raise BizRuleError("评论内容不能为空")
+    log = _add_log(session, issue.id, operator_id, "COMMENT", content=text[:2000])
+    await session.flush()
+    return log
 
 
 async def delete_issue(
