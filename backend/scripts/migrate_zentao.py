@@ -19,7 +19,9 @@
 
 from __future__ import annotations
 
+import html as html_module
 import json
+import re
 import sys
 import time as time_module
 from collections import defaultdict
@@ -268,6 +270,198 @@ def map_bug_priority(raw: object) -> str:
     except (TypeError, ValueError):
         return "MEDIUM"
     return {1: "HIGH", 2: "HIGH", 3: "MEDIUM", 4: "LOW"}.get(value, "MEDIUM")
+
+
+#: 禅道关闭结论（action.extra / story closedReason）到 PMS 结论枚举的映射；
+#: 未列出的非空值按「不予处理」处理（禅道里细分的无效缺陷原因）。
+_ZEN_RESOLUTION: dict[str, str] = {
+    "fixed": "FIXED",
+    "done": "FIXED",
+    "duplicate": "DUPLICATE",
+    "notrepro": "CANNOT_REPRO",
+    "postponed": "DEFERRED",
+    "willnotfix": "REJECTED",
+    "bydesign": "REJECTED",
+    "external": "REJECTED",
+    "cancel": "REJECTED",
+}
+
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_BLOCK_END_RE = re.compile(r"</(?:p|div|li|tr|h[1-6])>", re.IGNORECASE)
+_ANY_TAG_RE = re.compile(r"<[^>]+>")
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+
+
+def map_bug_resolution(raw: object) -> str:
+    """禅道关闭结论映射为 PMS 枚举；空值返回空串。"""
+    value = str(raw or "").strip().lower()
+    if not value:
+        return ""
+    return _ZEN_RESOLUTION.get(value.split(":", 1)[0], "REJECTED")
+
+
+def clean_comment(value: object, limit: int = 10000) -> str:
+    """禅道 action.comment 富文本转纯文本：去标签、图片占位、保留换行、限长。
+
+    禅道评论里内嵌图片只留 `{id}.png` 占位（附件不迁移），统一替换为 `[图片]`。
+    """
+    raw = text(value)
+    if not raw:
+        return ""
+    raw = _IMG_TAG_RE.sub("[图片]", raw)
+    raw = _BR_TAG_RE.sub("\n", raw)
+    raw = _BLOCK_END_RE.sub("\n", raw)
+    raw = _ANY_TAG_RE.sub("", raw)
+    raw = html_module.unescape(raw).replace("\xa0", " ")
+    lines = [line.strip() for line in raw.splitlines()]
+    cleaned = _MULTI_NL_RE.sub("\n\n", "\n".join(lines)).strip()
+    if len(cleaned) > limit:
+        cleaned = cleaned[:limit].rstrip() + "\n…（内容过长已截断）"
+    return cleaned
+
+
+def build_issue_logs(
+    actions: list[dict[str, object]],
+    *,
+    issue_id: int,
+    issue_no: str,
+    fallback_operator: int,
+    fallback_time: datetime,
+    operator_ids: dict[str, int],
+    display_names: dict[str, str],
+) -> list[tuple[object, ...]]:
+    """把禅道 zt_action 历史转成 PMS 问题操作日志行（按时间正序、id 递增）。
+
+    PMS 状态只有 OPEN/CLOSED 两态：禅道 resolved / closed 统一映射为关闭，
+    activated 映射为重开并清除关闭结论；assigned 的 extra 是目标账号，用于还原负责人流转。
+    禅道 action 表没有字段级 old/new，edited 等只保留动作与备注正文。
+    """
+    records: list[dict[str, object]] = []
+    status = "OPEN"
+    resolution = ""
+    owner = ""
+
+    def add(
+        action: str,
+        field: str = "",
+        old_value: str = "",
+        new_value: str = "",
+        content: str = "",
+        at: datetime | None = None,
+        operator: int | None = None,
+    ) -> None:
+        records.append(
+            {
+                "action": action,
+                "field": field,
+                "old_value": str(old_value)[:500],
+                "new_value": str(new_value)[:500],
+                "content": content,
+                "operator_id": fallback_operator if operator is None else operator,
+                "create_time": at or fallback_time,
+            }
+        )
+
+    def attach_content(content: str, at: datetime, operator: int) -> None:
+        """备注正文优先挂在上一条日志上；上一条已有正文时单独记一条 COMMENT。"""
+        if not content:
+            return
+        if records and not records[-1]["content"]:
+            records[-1]["content"] = content
+            return
+        add("COMMENT", content=content, at=at, operator=operator)
+
+    opened_seen = False
+    for item in actions:
+        raw_action = str(item.get("action") or "").strip().lower()
+        actor = str(item.get("actor") or "").strip()
+        operator = int(operator_ids.get(actor, 0) or 0) or fallback_operator
+        at = dt(item.get("date")) or fallback_time
+        content = clean_comment(item.get("comment"))
+        extra = str(item.get("extra") or "").strip()
+
+        if raw_action == "opened":
+            opened_seen = True
+            add("CREATE", new_value=issue_no, content=content, at=at, operator=operator)
+        elif raw_action == "resolved":
+            mapped = map_bug_resolution(extra)
+            if status != "CLOSED":
+                add("STATUS", "status", status, "CLOSED", at=at, operator=operator)
+                status = "CLOSED"
+            if mapped and mapped != resolution:
+                add("STATUS", "resolution", resolution, mapped, at=at, operator=operator)
+                resolution = mapped
+            attach_content(content, at, operator)
+        elif raw_action == "closed":
+            if status != "CLOSED":
+                add("STATUS", "status", status, "CLOSED", at=at, operator=operator)
+                status = "CLOSED"
+            mapped = map_bug_resolution(extra)
+            if mapped and mapped != resolution:
+                add("STATUS", "resolution", resolution, mapped, at=at, operator=operator)
+                resolution = mapped
+            attach_content(content, at, operator)
+        elif raw_action == "activated":
+            if status != "OPEN":
+                add("STATUS", "status", status, "OPEN", at=at, operator=operator)
+                status = "OPEN"
+            if resolution:
+                add("STATUS", "resolution", resolution, "", at=at, operator=operator)
+                resolution = ""
+            attach_content(content, at, operator)
+        elif raw_action == "assigned":
+            new_name = display_names.get(extra) or extra
+            if new_name:
+                add("UPDATE", "ownerId", owner, new_name, at=at, operator=operator)
+                owner = new_name
+            attach_content(content, at, operator)
+        elif raw_action == "bugconfirmed":
+            add("UPDATE", "confirmed", at=at, operator=operator)
+            attach_content(content, at, operator)
+        elif raw_action == "commented" and content:
+            add("COMMENT", content=content, at=at, operator=operator)
+        elif raw_action in ("edited", "changed") and content:
+            add("UPDATE", content=content, at=at, operator=operator)
+        # 其余动作（关联计划/发布/评审/转换等）与问题流转无关，不迁
+
+    if not opened_seen:
+        records.insert(
+            0,
+            {
+                "action": "CREATE",
+                "field": "",
+                "old_value": "",
+                "new_value": issue_no,
+                "content": "",
+                "operator_id": fallback_operator,
+                "create_time": fallback_time,
+            },
+        )
+
+    rows: list[tuple[object, ...]] = []
+    for record in records:
+        stamp = record["create_time"]
+        operator = int(record["operator_id"])
+        rows.append(
+            (
+                next_id(),
+                issue_id,
+                record["action"],
+                record["field"],
+                record["old_value"],
+                record["new_value"],
+                record["content"],
+                operator,
+                operator,
+                stamp,
+                operator,
+                stamp,
+                0,
+                1,
+            )
+        )
+    return rows
 
 
 def main() -> None:
@@ -1081,7 +1275,65 @@ def main() -> None:
         flush=True,
     )
 
-    print("[10/10] 迁移 Bug（问题单）...", flush=True)
+    print("[10/10] 迁移 Bug / 生产问题及历史记录（zt_action）...", flush=True)
+
+    def load_actions(sql: str) -> dict[int, list[dict[str, object]]]:
+        """流式读取禅道 action，按对象 ID 分组（时间正序）。"""
+        grouped: dict[int, list[dict[str, object]]] = defaultdict(list)
+        act_stream = connect(
+            source_env,
+            host_key="MYSQL_HOST",
+            port_key="MYSQL_PORT",
+            user_key="MYSQL_USER",
+            password_key="MYSQL_PASSWORD",
+            db_key="MYSQL_DATABASE",
+            cursor=pymysql.cursors.SSDictCursor,
+        )
+        act_stream.autocommit(True)
+        try:
+            with act_stream.cursor(pymysql.cursors.SSDictCursor) as scur:
+                scur.execute(sql)
+                while True:
+                    chunk = scur.fetchmany(2000)
+                    if not chunk:
+                        break
+                    for r in chunk:
+                        grouped[int(r["objectID"])].append(
+                            {
+                                "actor": r["actor"],
+                                "action": r["action"],
+                                "date": r["date"],
+                                "comment": r["comment"],
+                                "extra": r["extra"],
+                            }
+                        )
+        finally:
+            act_stream.close()
+        return grouped
+
+    bug_actions = load_actions(
+        """SELECT a.objectID, a.actor, a.action, a.date, a.comment, a.extra
+           FROM zt_action a
+           JOIN zt_bug b ON b.id = a.objectID AND b.deleted='0'
+           WHERE a.objectType='bug'
+           ORDER BY a.objectID, a.date, a.id"""
+    )
+    prod_actions = load_actions(
+        """SELECT a.objectID, a.actor, a.action, a.date, a.comment, a.extra
+           FROM zt_action a
+           JOIN zt_story s ON s.id = a.objectID AND s.deleted='0' AND s.type='requirement'
+           WHERE a.objectType IN ('story','requirement')
+           ORDER BY a.objectID, a.date, a.id"""
+    )
+    display_name_by_account = {
+        str(u["account"]): text(u["realname"], 64) or str(u["account"])
+        for u in src_users
+    }
+    print(
+        f"  历史动作：Bug {sum(len(v) for v in bug_actions.values())} 条，"
+        f"生产问题 {sum(len(v) for v in prod_actions.values())} 条",
+        flush=True,
+    )
     issue_cols = [
         "id", "issue_no", "issue_type", "project_id", "product_id", "title", "description",
         "severity", "priority", "status", "resolution", "owner_id", "reporter_id",
@@ -1091,8 +1343,9 @@ def main() -> None:
         "update_time", "deleted", "tenant_id",
     ]
     log_cols = [
-        "id", "issue_id", "action", "field", "old_value", "new_value", "operator_id",
-        "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id",
+        "id", "issue_id", "action", "field", "old_value", "new_value", "content",
+        "operator_id", "create_by", "create_time", "update_by", "update_time",
+        "deleted", "tenant_id",
     ]
     issue_rows = []
     issue_log_rows = []
@@ -1122,9 +1375,11 @@ def main() -> None:
         description = header + (steps if steps else "<p>（无描述）</p>")
         close_at = date_val(b["closedDate"]) or date_val(b["resolvedDate"]) if closed else None
         found_at = dt(b["openedDate"]) or now
+        issue_id = next_id()
+        issue_no = f"BUG-ZT{old_id:05d}"
         issue_rows.append(
             (
-                next_id(), f"BUG-ZT{old_id:05d}", "BUG", project_new, product_new, title,
+                issue_id, issue_no, "BUG", project_new, product_new, title,
                 description, map_bug_severity(b["severity"]), map_bug_priority(b["pri"]),
                 "CLOSED" if closed else "OPEN", "FIXED" if closed else "",
                 owner_id, reporter_id, found_at, date_val(b["deadline"]), close_at,
@@ -1136,9 +1391,16 @@ def main() -> None:
                 updated_at, 0, 1,
             )
         )
-        issue_log_rows.append(
-            (next_id(), issue_rows[-1][0], "CREATE", "", "", f"BUG-ZT{old_id:05d}",
-             reporter_id, reporter_id, opened_at, reporter_id, opened_at, 0, 1)
+        issue_log_rows.extend(
+            build_issue_logs(
+                bug_actions.get(old_id, []),
+                issue_id=issue_id,
+                issue_no=issue_no,
+                fallback_operator=reporter_id,
+                fallback_time=opened_at,
+                operator_ids=user_id_by_account,
+                display_names=display_name_by_account,
+            )
         )
         if len(issue_rows) >= 1000:
             insert_many(target, "t_iss_issue", issue_cols, issue_rows)
@@ -1151,6 +1413,7 @@ def main() -> None:
         insert_many(target, "t_iss_issue_log", log_cols, issue_log_rows)
         target.commit()
 
+    del bug_actions
     # 生产问题：来自 zt_story.type='requirement'（非 zt_issue）
     prod_issue_rows = []
     prod_log_rows = []
@@ -1193,9 +1456,10 @@ def main() -> None:
             f"禅道生产问题ID:{old_id}；原状态:{src_status}；原关闭结论:{text(s['closedReason']) or '—'}"
         )[:500]
         issue_no = f"PRD-ZT{old_id:05d}"
+        issue_id = next_id()
         prod_issue_rows.append(
             (
-                next_id(), issue_no, "PROD", target_project, target_product, title,
+                issue_id, issue_no, "PROD", target_project, target_product, title,
                 description, "MEDIUM", map_bug_priority(s["pri"]),
                 "CLOSED" if closed else "OPEN", "FIXED" if closed else "",
                 owner_id, reporter_id, opened_at, expect_date,
@@ -1206,9 +1470,16 @@ def main() -> None:
                 closer_id or reporter_id, updated_at, 0, 1,
             )
         )
-        prod_log_rows.append(
-            (next_id(), prod_issue_rows[-1][0], "CREATE", "", "", issue_no,
-             reporter_id, reporter_id, opened_at, reporter_id, opened_at, 0, 1)
+        prod_log_rows.extend(
+            build_issue_logs(
+                prod_actions.get(old_id, []),
+                issue_id=issue_id,
+                issue_no=issue_no,
+                fallback_operator=reporter_id,
+                fallback_time=opened_at,
+                operator_ids=user_id_by_account,
+                display_names=display_name_by_account,
+            )
         )
     if prod_issue_rows:
         insert_many(target, "t_iss_issue", issue_cols, prod_issue_rows)

@@ -466,6 +466,7 @@ async def issue_detail(
             "field": log.field,
             "oldValue": log.old_value,
             "newValue": log.new_value,
+            "content": log.content or "",
             "operatorId": log.operator_id,
             "operatorName": log_names.get(int(log.operator_id), ""),
             "createTime": log.create_time,

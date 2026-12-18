@@ -659,7 +659,8 @@ async def _issue_activities(
         IssLog.deleted == 0,
         IssIssue.deleted == 0,
         or_(
-            IssLog.action.in_(["CREATE", "STATUS", "DELETE", "REJECT"]),
+            IssLog.action.in_(["CREATE", "DELETE", "REJECT"]),
+            and_(IssLog.action == "STATUS", IssLog.field == "status"),
             and_(IssLog.action == "UPDATE", IssLog.field == "ownerId"),
         ),
     ]

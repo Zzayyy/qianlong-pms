@@ -230,6 +230,7 @@ const valueText = (field: string, value: string) => {
 const logText = (log: IssueDetailData['logs'][number]) => {
   if (log.action === 'CREATE') return '创建了问题'
   if (log.action === 'DELETE') return '删除了问题'
+  if (log.action === 'COMMENT') return '添加了备注'
   if (log.action === 'REJECT') {
     // 新日志来源写在 oldValue，旧日志是「测试驳回：原因」整段
     const label = ISSUE_REJECT_SOURCE[String(log.oldValue || '').toUpperCase()]?.label
@@ -247,7 +248,9 @@ const logText = (log: IssueDetailData['logs'][number]) => {
   if (log.field === 'ownerId') {
     return `将负责人从「${log.oldValue || '未指派'}」指派给「${log.newValue || '未指派'}」`
   }
+  if (log.field === 'confirmed') return '确认了问题'
   if (log.field === 'description') return '修改了问题描述'
+  if (!log.field && log.action === 'UPDATE') return '修改了问题'
   return `将${label}从「${valueText(log.field, log.oldValue)}」改为「${valueText(log.field, log.newValue)}」`
 }
 
@@ -257,6 +260,7 @@ type HistoryLog = IssueDetailData['logs'][number]
 const logDotTone = (log: HistoryLog) => {
   if (log.action === 'DELETE') return 'is-danger'
   if (log.action === 'CREATE') return 'is-create'
+  if (log.action === 'COMMENT') return 'is-info'
   if (log.field === 'resolution') {
     // 结论为空 = 重开并清除结论
     if (!log.newValue) return 'is-reopen'
@@ -284,6 +288,15 @@ const historyViews = computed(() =>
     tag: logResolutionTag(log)
   }))
 )
+
+/** 历史备注正文较长时默认折叠，点「展开全部」查看 */
+const noteExpanded = ref<Record<string, boolean>>({})
+const LONG_NOTE_LEN = 180
+const isLongNote = (content: string) =>
+  content.length > LONG_NOTE_LEN || content.split('\n').length > 4
+const toggleNote = (id: string) => {
+  noteExpanded.value[id] = !noteExpanded.value[id]
+}
 
 const setStatus = async (status: string, resolution = '') => {
   if (!detail.value) return
@@ -613,6 +626,23 @@ onBeforeUnmount(revokeImageUrls)
                 <template v-else>{{ logText(item.log) }}</template>
                 <span v-if="index === 0" class="log-new">最新</span>
               </span>
+              <div
+                v-if="item.log.content"
+                class="log-note"
+                :class="{
+                  'is-clamped': isLongNote(item.log.content) && !noteExpanded[String(item.log.id)]
+                }"
+              >
+                <span class="log-note-text">{{ item.log.content }}</span>
+                <button
+                  v-if="isLongNote(item.log.content)"
+                  type="button"
+                  class="log-note-toggle"
+                  @click="toggleNote(String(item.log.id))"
+                >
+                  {{ noteExpanded[String(item.log.id)] ? '收起' : '展开全部' }}
+                </button>
+              </div>
             </li>
           </ol>
           <p v-else class="empty-line">暂无历史记录</p>
@@ -1090,6 +1120,46 @@ onBeforeUnmount(revokeImageUrls)
 .log-line b {
   color: var(--pms-text);
   font-weight: 600;
+}
+
+/* 历史备注正文：纯文本保留换行，长内容折叠 */
+.log-note {
+  margin-top: 5px;
+  padding: 6px 10px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 6px;
+  background: var(--pms-bg-soft);
+  color: var(--pms-text-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.log-note-text {
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.log-note.is-clamped .log-note-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.log-note-toggle {
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pms-primary);
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.log-note-toggle:hover {
+  color: var(--pms-primary-deep);
 }
 
 /* 驳回记录：来源 + 第几次 + 时间、操作人，原因单独一行 */

@@ -1574,6 +1574,8 @@ export interface IssueLogItem {
   field: string
   oldValue: string
   newValue: string
+  /** 备注正文（纯文本，保留换行；禅道历史迁移的评论/处理说明） */
+  content: string
   operatorId: string
   operatorName: string
   createTime: string

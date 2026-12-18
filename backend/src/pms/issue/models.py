@@ -63,9 +63,10 @@ class IssIssue(Base, CommonMixin):
 class IssLog(Base, CommonMixin):
     """问题操作历史 `t_iss_issue_log`。
 
-    `action`：CREATE 建单 / UPDATE 改字段 / STATUS 状态流转 / DELETE 删除；
-    `field` 为变更字段（title/ownerId/status…），`old_value`/`new_value` 存人可读文本。
-    """
+    `action`：CREATE 建单 / UPDATE 改字段 / STATUS 状态流转 / DELETE 删除 /
+    COMMENT 添加备注；
+    `field` 为变更字段（title/ownerId/status…），`old_value`/`new_value` 存人可读文本，
+    `content` 存备注正文（纯文本，禅道历史迁移的评论/处理说明）。"""
 
     __tablename__ = "t_iss_issue_log"
 
@@ -74,6 +75,7 @@ class IssLog(Base, CommonMixin):
     field: Mapped[str] = mapped_column(String(32), default="")
     old_value: Mapped[str] = mapped_column(String(500), default="")
     new_value: Mapped[str] = mapped_column(String(500), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
     operator_id: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
