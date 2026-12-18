@@ -17,6 +17,7 @@ import {
   changeCustomerStatus,
   changeOppStatus,
   convertOpp,
+  convertRequirement,
   createContact,
   createCustomer,
   createOpportunity,
@@ -627,6 +628,9 @@ const onOppSizeChange = () => {
 const oppDialog = ref(false)
 const oppEditingId = ref('')
 const oppForm = ref<any>({})
+/** 原始需求转商机：弹窗复用于新建商机，保存时走转商机接口。 */
+const oppFromReqId = ref('')
+const oppFromReq = ref<any>({})
 
 /** 产品线固定兜底项：产品档案里没有的（如纯驻场服务）统一选「其他」。 */
 const OTHER_PRODUCT_LINE = '其他'
@@ -671,6 +675,8 @@ const emptyOpp = () => ({
 
 const openOpp = async (row?: any) => {
   oppEditingId.value = row ? String(row.id) : ''
+  oppFromReqId.value = ''
+  oppFromReq.value = {}
   if (row) {
     const detail = await opportunityDetail(String(row.id))
     oppForm.value = {
@@ -732,6 +738,7 @@ const saveOpp = async () => {
     // 负责人不再手选：新增由后端取当前登录账号，编辑不传则保持原负责人
     remark: oppForm.value.remark
   }
+  const fromRequirement = Boolean(oppFromReqId.value)
   if (oppEditingId.value) {
     await updateOpportunity(oppEditingId.value, {
       ...payload,
@@ -739,12 +746,20 @@ const saveOpp = async () => {
       lostReason: oppForm.value.lostReason
     })
     ElMessage.success('商机已更新')
+  } else if (fromRequirement) {
+    const result = await convertRequirement(oppFromReqId.value, payload)
+    const code = result.oppCode ? ` ${result.oppCode}` : ''
+    ElMessage.success(`已生成商机${code}，需求状态已改为「已转商机」`)
   } else {
     await createOpportunity(payload)
     ElMessage.success('商机已创建')
   }
   oppDialog.value = false
-  await Promise.all([loadOpps(), loadSummary()])
+  oppFromReqId.value = ''
+  oppFromReq.value = {}
+  await Promise.all(
+    fromRequirement ? [loadOpps(), loadSummary(), loadRequirements()] : [loadOpps(), loadSummary()]
+  )
 }
 
 /** 商机弹窗内快捷建客户：只收名称，创建后刷新下拉并自动选中。 */
@@ -949,6 +964,31 @@ const editReqFromDetail = () => {
   if (!id) return
   reqDetailVisible.value = false
   openReq({ id })
+}
+
+const isReqConverted = (row: any) => Boolean(row?.oppId) || row?.status === 'CONVERTED'
+const canConvertReq = (row: any) =>
+  canReq.value && Boolean(row) && !isReqConverted(row) && row.status !== 'CLOSED'
+
+/** 原始需求转商机：复用商机弹窗预填需求信息，保存时调用转商机接口。 */
+const openConvertReq = (row: any) => {
+  if (!row?.id) return
+  oppEditingId.value = ''
+  oppFromReqId.value = String(row.id)
+  oppFromReq.value = { ...row }
+  const customerId = idText(row.customerId)
+  oppForm.value = {
+    ...emptyOpp(),
+    oppName: row.reqName || '',
+    customerId: customerId && customerId !== '0' ? customerId : null,
+    customerName: row.customerName || '',
+    expectAmount: toNumber(row.expectAmount) / 10000,
+    launchDate: row.expectLaunchDate || '',
+    source: row.source || '',
+    remark: row.requirement || ''
+  }
+  reqDetailVisible.value = false
+  oppDialog.value = true
 }
 
 const uploadOneReqFile = async (file: File, requirementId: string) => {
@@ -1225,6 +1265,7 @@ const onCustomerCommand = (command: string, row: any) => {
 const onReqCommand = (command: string, row: any) => {
   if (command === 'view') openReqDetail(row)
   else if (command === 'edit') openReq(row)
+  else if (command === 'convert') openConvertReq(row)
   else if (command === 'delete') removeReq(row)
 }
 
@@ -1710,7 +1751,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-table-column label="负责人" width="96" class-name="pms-mobile-hide">
           <template #default="{ row }">{{ row.ownerName || userName(row.ownerUserId) }}</template>
         </el-table-column>
-        <el-table-column label="操作" :width="isNarrow ? 92 : 150" fixed="right">
+        <el-table-column label="操作" :width="isNarrow ? 92 : 210" fixed="right">
           <template #default="{ row }">
             <div class="op-actions" @click.stop>
               <el-dropdown
@@ -1724,6 +1765,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   <el-dropdown-menu>
                     <el-dropdown-item command="view">查看详情</el-dropdown-item>
                     <el-dropdown-item command="edit" :disabled="!canReq">编辑需求</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canReq && row.status !== 'CLOSED'"
+                      command="convert"
+                      :disabled="!canConvertReq(row)"
+                    >
+                      {{ isReqConverted(row) ? '已转商机' : '转商机' }}
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="canReq" command="delete" divided>
                       删除需求
                     </el-dropdown-item>
@@ -1735,6 +1783,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   查看
                 </el-button>
                 <el-button link type="primary" size="small" :disabled="!canReq" @click="openReq(row)">编辑</el-button>
+                <el-button
+                  v-if="canReq && row.status !== 'CLOSED'"
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="!canConvertReq(row)"
+                  @click="openConvertReq(row)"
+                >
+                  {{ isReqConverted(row) ? '已转商机' : '转商机' }}
+                </el-button>
                 <el-button v-if="canReq" link type="danger" size="small" @click="removeReq(row)">
                   删除
                 </el-button>
@@ -2389,11 +2447,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     </el-dialog>
 
     <!-- 原始需求只读详情 -->
-    <el-drawer
-      v-model="reqDetailVisible"
-      :title="`原始需求 · ${reqDetail.reqName || '详情'}`"
-      size="min(560px, 94vw)"
-    >
+    <el-drawer v-model="reqDetailVisible" title="原始需求详情" size="min(560px, 94vw)">
       <div v-loading="reqDetailLoading" class="detail">
         <div class="detail-head">
           <div>
@@ -2434,18 +2488,18 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
         <section class="detail-section">
           <h4>期望时间</h4>
-          <div class="field-grid">
-            <div class="field">
-              <label>期望完成</label>
-              <span class="detail-value" :class="{ 'is-empty': !reqDetail.expectFinishDate }">
+          <div class="req-time-grid">
+            <div class="req-time-item">
+              <span>期望完成</span>
+              <b :class="{ 'is-empty': !reqDetail.expectFinishDate }">
                 {{ reqDetail.expectFinishDate || '未设置' }}
-              </span>
+              </b>
             </div>
-            <div class="field">
-              <label>期望上线</label>
-              <span class="detail-value" :class="{ 'is-empty': !reqDetail.expectLaunchDate }">
+            <div class="req-time-item">
+              <span>期望上线</span>
+              <b :class="{ 'is-empty': !reqDetail.expectLaunchDate }">
                 {{ reqDetail.expectLaunchDate || '未设置' }}
-              </span>
+              </b>
             </div>
           </div>
         </section>
@@ -2470,19 +2524,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               </el-button>
             </li>
           </ul>
-          <p v-else class="detail-text is-empty">暂无附件</p>
+          <p v-else class="detail-empty">暂无附件</p>
         </section>
       </div>
-      <template #footer>
-        <el-button @click="reqDetailVisible = false">关闭</el-button>
-        <el-button v-if="canReq" type="primary" @click="editReqFromDetail">编辑</el-button>
+      <template v-if="canReq" #footer>
+        <el-button @click="editReqFromDetail">编辑</el-button>
+        <el-button v-if="canConvertReq(reqDetail)" type="primary" @click="openConvertReq(reqDetail)">
+          转商机
+        </el-button>
       </template>
     </el-drawer>
 
     <!-- 商机编辑 -->
     <el-dialog
       v-model="oppDialog"
-      :title="oppEditingId ? '编辑商机' : '新增商机'"
+      :title="oppEditingId ? '编辑商机' : oppFromReqId ? '原始需求转商机' : '新增商机'"
       width="min(720px, 94vw)"
       :close-on-click-modal="false"
     >
@@ -2503,6 +2559,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <div class="dialog-id-sub">
             {{ oppForm.oppCode || '暂无编码' }}
             <span class="dot">·</span>{{ userName(oppForm.ownerUserId) }}
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="oppFromReqId" class="dialog-id">
+        <span class="dialog-avatar" aria-hidden="true">
+          {{ (oppFromReq.reqName || '需').slice(0, 1) }}
+        </span>
+        <div class="dialog-id-meta">
+          <div class="dialog-id-line">
+            <span class="dialog-id-name">{{ oppFromReq.reqName || '未命名需求' }}</span>
+            <el-tag size="small" type="info" effect="plain">来源需求</el-tag>
+          </div>
+          <div class="dialog-id-sub">
+            {{ oppFromReq.reqCode || '暂无编码' }} · 保存后生成商机，并把需求状态改为「已转商机」
           </div>
         </div>
       </div>
@@ -3448,19 +3519,47 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   cursor: pointer;
 }
 
-/* 只读详情里的字段值 / 长文本 */
-.detail-value {
+/* 原始需求只读详情：与日志详情保持一致的单层排布 */
+.req-time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.req-time-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #fafbfe;
+}
+
+.req-time-item span {
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.req-time-item b {
   font-size: 13px;
+  font-weight: 600;
   color: var(--pms-text);
   font-variant-numeric: tabular-nums;
 }
 
-.detail-value.is-empty {
+.req-time-item b.is-empty {
+  font-weight: 500;
   color: var(--pms-text-3);
 }
 
 .detail-text {
   margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #fafbfe;
   font-size: 13px;
   line-height: 1.7;
   color: var(--pms-text-2);
@@ -3470,6 +3569,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .detail-text.is-empty {
   color: var(--pms-text-3);
+}
+
+.detail-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--pms-text-3);
+}
+
+.detail-section .req-file-list {
+  margin-top: 0;
 }
 
 .detail-head {
@@ -3695,6 +3804,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
   .dialog-actions {
     justify-content: flex-end;
+  }
+
+  .req-time-grid {
+    grid-template-columns: 1fr;
   }
 
   .pager {

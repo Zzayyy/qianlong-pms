@@ -1105,6 +1105,49 @@ async def update_requirement(
     return ok({"id": item.id, "status": item.status})
 
 
+@router.post("/requirements/{requirement_id}/convert", summary="原始需求转商机")
+async def convert_requirement(
+    requirement_id: int,
+    body: OpportunityIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
+) -> object:
+    """原始需求转商机：生成商机并把需求状态改为「已转商机」。"""
+    requirement = await ensure_requirement_access(session, context, requirement_id)
+    await ensure_customer_access(session, context, body.customerId)
+    ensure_dept_assignable(context, body.ownerDeptId or 0)
+    opportunity = await service.convert_requirement(
+        session,
+        context,
+        requirement_id,
+        opp_name=body.oppName,
+        customer_id=body.customerId,
+        expect_amount=body.expectAmount,
+        expect_sign_date=body.expectSignDate,
+        stage=body.stage,
+        win_rate=body.winRate,
+        source=body.source,
+        competitor=body.competitor,
+        bid_date=body.bidDate,
+        launch_date=body.launchDate,
+        advantage=body.advantage,
+        product_line=body.productLine,
+        owner_user_id=body.ownerUserId,
+        owner_dept_id=body.ownerDeptId,
+        remark=body.remark,
+    )
+    await session.commit()
+    return ok(
+        {
+            "id": requirement.id,
+            "status": requirement.status,
+            "oppId": opportunity.id,
+            "oppCode": opportunity.opp_code,
+            "oppName": opportunity.opp_name,
+        }
+    )
+
+
 @router.delete("/requirements/{requirement_id}", summary="删除原始需求")
 async def delete_requirement(
     requirement_id: int,

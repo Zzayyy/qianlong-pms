@@ -1175,6 +1175,59 @@ async def update_requirement(
     return item
 
 
+async def convert_requirement(
+    session: AsyncSession,
+    context: AuthContext,
+    requirement_id: int,
+    *,
+    opp_name: str,
+    customer_id: int,
+    expect_amount: float = 0,
+    expect_sign_date: str | None = None,
+    stage: str = "LEAD",
+    win_rate: float = 0,
+    source: str = "",
+    competitor: str = "",
+    bid_date: str | None = None,
+    launch_date: str | None = None,
+    advantage: str = "",
+    product_line: str = "",
+    owner_user_id: int = 0,
+    owner_dept_id: int = 0,
+    remark: str = "",
+) -> CrmOpportunity:
+    """原始需求转商机：按传入信息新建商机，并回写需求的 `opp_id` 与状态。"""
+    item = await get_requirement(session, requirement_id)
+    if item.opp_id or item.status == RequirementStatus.CONVERTED.value:
+        raise ConflictError("该原始需求已转为商机")
+    if item.status == RequirementStatus.CLOSED.value:
+        raise ConflictError("已关闭的原始需求不能转商机")
+    opportunity = await create_opportunity(
+        session,
+        context,
+        opp_name=opp_name,
+        customer_id=customer_id,
+        expect_amount=expect_amount,
+        expect_sign_date=expect_sign_date,
+        stage=stage,
+        win_rate=win_rate,
+        source=source,
+        competitor=competitor,
+        bid_date=bid_date,
+        launch_date=launch_date,
+        advantage=advantage,
+        product_line=product_line,
+        owner_user_id=owner_user_id,
+        owner_dept_id=owner_dept_id,
+        remark=remark,
+    )
+    item.opp_id = opportunity.id
+    item.status = RequirementStatus.CONVERTED.value
+    item.update_by = context.user_id
+    await session.flush()
+    return opportunity
+
+
 async def delete_requirement(
     session: AsyncSession, context: AuthContext, requirement_id: int
 ) -> CrmRequirement:
