@@ -1197,6 +1197,57 @@ async def refresh_project_health(session: AsyncSession, project_id: int) -> str:
     return metric.health
 
 
+async def refresh_active_projects_health(session: AsyncSession) -> int:
+    """批量重算并回写活跃项目的进度与健康度（项目列表读取前调用）。
+
+    列表原先直接读库里的 `health` 缓存，只有打开详情 / 风险变更 / 每日聚合才回写，
+    会出现「列表全是健康、点进去变风险」。这里在列表查询前统一校准：
+    先按阶段计划时间批量算进度（与详情 `recalc_progress` 同口径，避免库里进度
+    还是迁移旧值导致 SPI 误判），再批量算指标并回写健康度，返回变更项目数。
+    """
+    project_ids = set(
+        (
+            await session.execute(
+                select(PrjProject.id).where(
+                    PrjProject.deleted == 0,
+                    PrjProject.status.in_(_HEALTH_ACTIVE),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not project_ids:
+        return 0
+    progress_map = await project_service.preview_progress_map(session, project_ids)
+    active_projects = list(
+        (
+            await session.execute(select(PrjProject).where(PrjProject.id.in_(project_ids)))
+        )
+        .scalars()
+        .all()
+    )
+    changed = 0
+    for project in active_projects:
+        old_progress = float(project.progress or 0)
+        progress = round(float(progress_map.get(int(project.id), old_progress)), 2)
+        if abs(old_progress - progress) > 0.005:
+            project.progress = progress
+            changed += 1
+    if changed:
+        await session.flush()
+    metrics = await _metrics_of(session, None, active_only=True)
+    by_id = {int(project.id): project for project in active_projects}
+    for metric in metrics:
+        project = by_id.get(metric.project_id)
+        if project is not None and str(project.health) != metric.health:
+            project.health = metric.health
+            changed += 1
+    if changed:
+        await session.flush()
+    return changed
+
+
 async def project_dashboard(session: AsyncSession, project_id: int) -> dict[str, object]:
     """项目看板：指标 + 阶段进度 + 里程碑 + 风险 Top。"""
     project = await project_service.get_project(session, project_id)
@@ -1782,7 +1833,10 @@ async def aggregate_daily(session: AsyncSession, stat_date: str | None = None) -
 
 
 async def _metrics_of(
-    session: AsyncSession, dept_ids: list[int] | None
+    session: AsyncSession,
+    dept_ids: list[int] | None,
+    *,
+    active_only: bool = False,
 ) -> list[ProjectMetric]:
     """按部门（或全部）批量计算项目指标集合。
 
@@ -1792,6 +1846,8 @@ async def _metrics_of(
     stmt = select(PrjProject).where(
         PrjProject.deleted == 0, PrjProject.status != "DRAFT"
     )
+    if active_only:
+        stmt = stmt.where(PrjProject.status.in_(_HEALTH_ACTIVE))
     if dept_ids:
         stmt = stmt.where(PrjProject.dept_id.in_(dept_ids))
     result = await session.execute(stmt.order_by(PrjProject.id.desc()))

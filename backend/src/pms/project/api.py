@@ -475,6 +475,11 @@ async def list_projects(
     current_user = context.user_id
     effective_pm = pmId or (current_user if scope == "pm" else 0)
     member_id = current_user if scope == "member" else 0
+    # 健康度/进度存的是库里的缓存值：先批量校准活跃项目，避免列表显示旧值
+    from pms.report import service as report_service
+
+    if await report_service.refresh_active_projects_health(session):
+        await session.commit()
     # 可见性下推到 SQL：先分页再逐条过滤会把后面的可见项目挤掉、总数也跟着缩水
     visibility = await project_visibility_filter(session, context)
     total = await service.count_projects(
