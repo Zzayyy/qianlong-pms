@@ -823,6 +823,21 @@ const openIssueDetail = (row: any) => {
   router.push(row.issueType === 'PROD' ? `/prod-issues/${row.id}` : `/bugs/${row.id}`)
 }
 
+/** 项目已结束（已关闭 / 已终止）：不能直接挂 Bug；生产问题仍需同时关联产品。 */
+const projectIssueClosed = computed(() =>
+  ['CLOSED', 'TERMINATED'].includes(String(detail.value?.status || '').toUpperCase())
+)
+
+/** 从项目详情直接登记问题：复用新建页，预填当前项目（IssueEditor 支持 projectId 参数）。 */
+const createIssueInProject = (kind: 'BUG' | 'PROD') => {
+  const projectId = String(detail.value?.id || '')
+  if (!projectId) return
+  router.push({
+    name: kind === 'PROD' ? 'prod-issue-create' : 'bug-create',
+    query: { projectId }
+  })
+}
+
 /* ------------------------------ 风险与问题 ------------------------------ */
 const risks = ref<any[]>([])
 /** 台账只有「风险」一种类型（已发生的问题走项目「Bug / 生产问题」页签），这里只留状态筛选 */
@@ -4435,6 +4450,36 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :label="`Bug / 生产问题（${issueStats.bugTotal + issueStats.prodTotal}）`"
             name="issues"
           >
+            <div v-if="store.has('issue:view')" class="issue-pane-ops">
+              <el-tooltip
+                v-if="projectIssueClosed"
+                content="项目已结束，Bug 需挂未结束的项目"
+                placement="top"
+              >
+                <span>
+                  <el-button size="small" type="primary" :icon="Plus" disabled>
+                    提交 Bug
+                  </el-button>
+                </span>
+              </el-tooltip>
+              <el-button
+                v-else
+                size="small"
+                type="primary"
+                :icon="Plus"
+                @click="createIssueInProject('BUG')"
+              >
+                提交 Bug
+              </el-button>
+              <el-button
+                size="small"
+                type="warning"
+                :icon="Plus"
+                @click="createIssueInProject('PROD')"
+              >
+                提交生产问题
+              </el-button>
+            </div>
             <div v-loading="issueLoading" class="issue-summary">
               <div class="issue-kpi">
                 <span>Bug</span>
@@ -6762,6 +6807,23 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 /* ---------------- 项目问题页签 ---------------- */
+.issue-pane-ops {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.issue-pane-ops :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.issue-pane-ops :deep(.el-tooltip__trigger) {
+  display: inline-flex;
+}
+
 .issue-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

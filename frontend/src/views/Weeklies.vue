@@ -1334,14 +1334,14 @@ onMounted(async () => {
   text-align: left;
 }
 
-/* 项目名：次级链接（深色、hover 变主色），和蓝色标题区分开 */
+/* 项目名：蓝色链接（与其他页面一致），hover 只加深颜色、不显示下划线 */
 .project-link {
   display: block;
   max-width: 100%;
   overflow: hidden;
   font-weight: 500;
   line-height: 1.5;
-  color: var(--pms-text);
+  color: var(--pms-primary-deep);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -1349,8 +1349,7 @@ onMounted(async () => {
 }
 
 .project-link:hover {
-  color: var(--pms-primary-deep);
-  text-decoration: underline;
+  color: var(--pms-primary-strong);
 }
 
 .project-link:focus-visible {

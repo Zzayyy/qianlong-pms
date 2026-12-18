@@ -11,8 +11,9 @@
 - 项目成员：zt_team 中 project/execution 成员，角色归一化
 - 任务：zt_task 未删除且所属项目迁移成功（跳过 50 条孤立任务）
 - 工时：zt_effort 有效记录（1990 年后、hours>0、任务有效），taskestimate 不迁
-- 问题：zt_bug 未删除，active -> OPEN，resolved/closed -> CLOSED(FIXED)
-- 不迁：zt_story、zt_issue（空）、附件、历史 action/history、测试/构建/发布
+- 问题：zt_bug 未删除，active -> OPEN，resolved/closed -> CLOSED(FIXED)，并迁移 zt_action 历史
+- 原始需求：ql_sale_story（未删除）+ ql_sale_story_ext 正文，状态映射到 OPEN/EVALUATING/CONVERTED/CLOSED
+- 不迁：zt_story（仅 type='requirement' 作为生产问题迁移）、zt_issue（空）、附件、测试/构建/发布
 
 运行前自动校验 sql/qloffice.sql 备份存在；仅连接只读禅道账号执行 SELECT。
 """
@@ -272,6 +273,126 @@ def map_bug_priority(raw: object) -> str:
     return {1: "HIGH", 2: "HIGH", 3: "MEDIUM", 4: "LOW"}.get(value, "MEDIUM")
 
 
+#: 禅道销售需求状态 -> PMS 原始需求状态。
+#: 流程：created -> submit -> sale_sure -> cost -> cost_passed -> costend
+#:       -> developend -> testend -> storyend；进入开发/测试视为已转项目。
+_ZEN_REQUIREMENT_STATUS: dict[str, str] = {
+    "created": "OPEN",
+    "submit": "EVALUATING",
+    "sale_sure": "EVALUATING",
+    "cost": "EVALUATING",
+    "cost_passed": "EVALUATING",
+    "costend": "EVALUATING",
+    "developend": "CONVERTED",
+    "testend": "CONVERTED",
+    "storyend": "CLOSED",
+    "closed": "CLOSED",
+    "cancel": "CLOSED",
+    "done": "CLOSED",
+}
+
+REQUIREMENT_COLS = [
+    "id", "req_code", "req_name", "customer_id", "owner_user_id", "owner_dept_id",
+    "source", "priority", "expect_finish_date", "expect_launch_date", "expect_amount",
+    "requirement", "status", "opp_id", "create_by", "create_time", "update_by",
+    "update_time", "deleted", "tenant_id",
+]
+
+
+def map_requirement_status(raw: object) -> str:
+    """禅道销售需求状态映射为 PMS 原始需求状态；未识别状态按评估中处理。"""
+    value = str(raw or "").strip().lower()
+    return _ZEN_REQUIREMENT_STATUS.get(value, "EVALUATING")
+
+
+def build_requirement_rows(
+    stories: list[dict[str, object]],
+    ext_by_id: dict[int, str],
+    *,
+    user_id_by_account: dict[str, int],
+    user_dept_map: dict[int, int],
+    module_names: dict[int, str],
+    now: datetime,
+) -> list[tuple[object, ...]]:
+    """把禅道 `ql_sale_story` 转成 PMS `t_crm_requirement` 行。
+
+    禅道没有客户主数据、商机数据和优先级；客户/来源文本保留在 `source` 与说明里，
+    合同信息、产品线、原状态等无法一对一映射的字段合并写入 `requirement` 正文。
+    """
+    rows: list[tuple[object, ...]] = []
+    for story in stories:
+        old_id = int(story["id"] or 0)
+        if not old_id:
+            continue
+        req_code = f"REQ-ZT{old_id:05d}"
+        account = str(story["createdBy"] or "").strip()
+        owner_id = int(user_id_by_account.get(account, 0) or 0)
+        owner_dept = int(user_dept_map.get(owner_id, 0) or 0)
+        created = dt(story["createdDate"]) or now
+        updated = (
+            dt(story["updatedDate"])
+            or dt(story["lastEditDate"])
+            or created
+        )
+        source = text(story["source"], 32) or "禅道原始需求"
+        product_line = module_names.get(int(story["productLineId"] or 0), "")
+        header = [
+            f"来源：禅道销售需求 #{old_id}（编号 {text(story['seriNo'])}）",
+            f"原状态：{text(story['status'])}；类型：{text(story['storyType'])}"
+            f"；产品线：{product_line or '—'}",
+            f"客户/来源：{text(story['source']) or '—'}",
+        ]
+        contract_name = text(story["contract_name"])
+        contract_no = text(story["contract_no"])
+        amount = round(money(story["contract_money"]), 2)
+        sign_date = date_val(story.get("contract_signdate"))
+        if contract_name or contract_no or amount or sign_date:
+            header.append(
+                f"合同：{contract_name or '—'} / {contract_no or '—'}；金额：{amount:g}"
+                f"；签订：{sign_date.isoformat() if sign_date else '—'}"
+            )
+        for label, key in (
+            ("预计交付", "expecteDeliverTime"),
+            ("计划结束", "planEndTime"),
+            ("评审完成", "checkTime"),
+            ("需求结束", "storyEndTime"),
+            ("开发完成", "developEndTime"),
+            ("测试完成", "testEndTime"),
+            ("交付", "deliverTime"),
+            ("结束", "endTime"),
+        ):
+            value = date_val(story.get(key))
+            if value:
+                header.append(f"{label}：{value.isoformat()}")
+        body = clean_comment(ext_by_id.get(old_id, ""))
+        requirement = "\n".join(header + ([body] if body else []))
+        rows.append(
+            (
+                next_id(),
+                req_code,
+                text(story["title"], 200) or req_code,
+                0,
+                owner_id,
+                owner_dept,
+                source,
+                "MIDDLE",
+                date_val(story["planEndTime"]) or date_val(story["expecteDeliverTime"]),
+                date_val(story["expecteDeliverTime"]),
+                amount,
+                requirement,
+                map_requirement_status(story["status"]),
+                None,
+                owner_id,
+                created,
+                owner_id,
+                updated,
+                0,
+                1,
+            )
+        )
+    return rows
+
+
 #: 禅道关闭结论（action.extra / story closedReason）到 PMS 结论枚举的映射；
 #: 未列出的非空值按「不予处理」处理（禅道里细分的无效缺陷原因）。
 _ZEN_RESOLUTION: dict[str, str] = {
@@ -497,7 +618,7 @@ def main() -> None:
                 cur.execute(sql)
             return cur.fetchall()
 
-    print("[1/10] 读取源库基础数据 ...", flush=True)
+    print("[1/11] 读取源库基础数据 ...", flush=True)
     src_depts = sq("SELECT id, name, parent, grade, manager, ql_group FROM zt_dept ORDER BY grade, id")
     src_users = sq(
         """SELECT id, account, realname, dept, email, mobile, type, deleted, password
@@ -575,6 +696,18 @@ def main() -> None:
     ):
         prod_project_fallback.setdefault(int(r["story"]), int(r["project"] or 0))
 
+    # 原始需求：禅道自定义销售需求表 + 正文扩展表；产品线名称来自 zt_module
+    src_sale_stories = sq(
+        """SELECT id, seriNo, productLineId, title, source, storyType, status,
+                  checkTime, planEndTime, expecteDeliverTime, storyEndTime,
+                  developEndTime, testEndTime, deliverTime, endTime,
+                  contract_no, contract_name, contract_signdate, contract_money,
+                  createdBy, createdDate, lastEditDate, updatedDate, deleted
+           FROM ql_sale_story WHERE deleted='0' ORDER BY id"""
+    )
+    src_sale_story_ext = sq("SELECT id, content FROM ql_sale_story_ext")
+    src_modules = sq("SELECT id, name FROM zt_module")
+
     # 引用到的账号（含已删除/缺失），保证任务、Bug、工时尽量保留归属
     ref_parts = []
     for table, column in [
@@ -608,6 +741,8 @@ def main() -> None:
            WHERE type='requirement' AND create_user IS NOT NULL AND create_user<>''""",
         """SELECT assignedTo AS account FROM ql_dev_rnd_issue_summary
            WHERE type='requirement' AND assignedTo IS NOT NULL AND assignedTo<>''""",
+        """SELECT createdBy AS account FROM ql_sale_story
+           WHERE deleted='0' AND createdBy IS NOT NULL AND createdBy<>''""",
     ]
     ref_accounts = {
         r["account"]
@@ -623,7 +758,7 @@ def main() -> None:
     print(
         f"  部门 {len(src_depts)}，产品 {len(src_products)}，项目/执行 {len(src_projects)}，"
         f"任务 {len(src_tasks)}，Bug {len(src_bugs)}，生产问题 {len(src_prod_stories)}，"
-        f"待导入账号 {len(accounts_to_import)}"
+        f"原始需求 {len(src_sale_stories)}，待导入账号 {len(accounts_to_import)}"
         f"（正常 {len(active_accounts)}，已删除/缺失 {len(accounts_to_import) - len(active_accounts)}）",
         flush=True,
     )
@@ -633,7 +768,7 @@ def main() -> None:
     if len(root_projects) != 1066:
         raise SystemExit(f"源项目数量异常：{len(root_projects)}")
 
-    print("[2/10] 清理目标库（保留现有用户/角色/权限/配置/字典/部门）...", flush=True)
+    print("[2/11] 清理目标库（保留现有用户/角色/权限/配置/字典/部门）...", flush=True)
     with target.cursor() as cur:
         cur.execute("SET FOREIGN_KEY_CHECKS=0")
         # 清理上次可能未完成的导入主数据（只删带 ZENTAO 标记的账号）
@@ -705,7 +840,7 @@ def main() -> None:
         role_by_code["STAFF"] = staff_role_id
         target.commit()
 
-    print("[3/10] 迁移部门 ...", flush=True)
+    print("[3/11] 迁移部门 ...", flush=True)
     dept_map: dict[int, int] = {}
     split_targets: dict[int, dict[str, int]] = {}
     dept_level: dict[int, int] = {}
@@ -769,7 +904,7 @@ def main() -> None:
     )
     target.commit()
 
-    print("[4/10] 迁移用户与角色 ...", flush=True)
+    print("[4/11] 迁移用户与角色 ...", flush=True)
     ops_accounts = {
         str(r["account"])
         for r in sq("SELECT DISTINCT account FROM zt_team WHERE role LIKE '%运维%'")
@@ -924,7 +1059,7 @@ def main() -> None:
                 )
     target.commit()
 
-    print("[5/10] 迁移产品 ...", flush=True)
+    print("[5/11] 迁移产品 ...", flush=True)
     product_map: dict[int, int] = {}
     product_rows = []
     used_codes: set[str] = set()
@@ -953,7 +1088,7 @@ def main() -> None:
     )
     target.commit()
 
-    print("[6/10] 迁移项目与阶段 ...", flush=True)
+    print("[6/11] 迁移项目与阶段 ...", flush=True)
     project_map: dict[int, int] = {}
     project_rows: list[tuple] = []
     project_team_candidates: dict[int, list[tuple[str, str]]] = defaultdict(list)
@@ -1064,7 +1199,7 @@ def main() -> None:
     )
     target.commit()
 
-    print("[7/10] 迁移项目成员 ...", flush=True)
+    print("[7/11] 迁移项目成员 ...", flush=True)
     member_roles: dict[tuple[int, int], set[str]] = defaultdict(set)
     member_join: dict[tuple[int, int], date | None] = {}
     project_pm_by_old = {
@@ -1121,7 +1256,7 @@ def main() -> None:
     )
     target.commit()
 
-    print("[8/10] 迁移任务 ...", flush=True)
+    print("[8/11] 迁移任务 ...", flush=True)
     task_map: dict[int, int] = {}
     valid_tasks = [t for t in src_tasks if int(t["project"] or 0) in project_map]
     task_project_by_old = {
@@ -1165,7 +1300,7 @@ def main() -> None:
     )
     target.commit()
 
-    print("[9/10] 迁移工时日志（zt_effort）...", flush=True)
+    print("[9/11] 迁移工时日志（zt_effort）...", flush=True)
     src_stream_cfg = dict(source_env)
     stream = connect(
         src_stream_cfg,
@@ -1275,7 +1410,7 @@ def main() -> None:
         flush=True,
     )
 
-    print("[10/10] 迁移 Bug / 生产问题及历史记录（zt_action）...", flush=True)
+    print("[10/11] 迁移 Bug / 生产问题及历史记录（zt_action）...", flush=True)
 
     def load_actions(sql: str) -> dict[int, list[dict[str, object]]]:
         """流式读取禅道 action，按对象 ID 分组（时间正序）。"""
@@ -1487,6 +1622,25 @@ def main() -> None:
     target.commit()
     print(f"  生产问题写入 {len(prod_issue_rows)} 条", flush=True)
 
+    print("[11/11] 迁移原始需求（ql_sale_story）...", flush=True)
+    ext_by_id = {int(r["id"]): text(r["content"]) for r in src_sale_story_ext if r.get("id")}
+    module_names = {
+        int(r["id"]): text(r["name"])
+        for r in src_modules
+        if r.get("id") and r.get("name")
+    }
+    requirement_rows = build_requirement_rows(
+        src_sale_stories,
+        ext_by_id,
+        user_id_by_account=user_id_by_account,
+        user_dept_map=user_dept_map,
+        module_names=module_names,
+        now=now,
+    )
+    insert_many(target, "t_crm_requirement", REQUIREMENT_COLS, requirement_rows)
+    target.commit()
+    print(f"  原始需求写入 {len(requirement_rows)} 条", flush=True)
+
     target.commit()
     print("迁移完成，开始校验 ...", flush=True)
     split_codes_sql = "'" + "','".join(SPLIT_DEPT_CODES) + "'"
@@ -1507,6 +1661,7 @@ def main() -> None:
         "prod_issues": "SELECT COUNT(*) c FROM t_iss_issue WHERE issue_type='PROD'",
         "statuses": "SELECT COUNT(*) c FROM t_iss_issue WHERE status='CLOSED'",
         "issue_logs": "SELECT COUNT(*) c FROM t_iss_issue_log",
+        "requirements": "SELECT COUNT(*) c FROM t_crm_requirement",
     }
     for name, sql in checks.items():
         print(f"  {name}: {tq(sql)[0]['c']}")
