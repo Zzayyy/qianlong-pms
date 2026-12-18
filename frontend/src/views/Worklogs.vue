@@ -15,6 +15,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight,
+  ArrowUpDown,
   Bell,
   BellRing,
   CalendarClock,
@@ -1114,6 +1115,25 @@ const railRecentDate = (row: RailRow) => {
   return hit ? String(hit.logDate || '') : ''
 }
 
+/** 左栏排序方式：默认「最近填写优先」，可一键切回原分类顺序（本地记忆选择）。 */
+const RAIL_SORT_KEY = 'pms:worklog:rail-sort'
+const readRailSort = (): 'recent' | 'default' => {
+  try {
+    return localStorage.getItem(RAIL_SORT_KEY) === 'default' ? 'default' : 'recent'
+  } catch {
+    return 'recent'
+  }
+}
+const railSortMode = ref<'recent' | 'default'>(readRailSort())
+const toggleRailSort = () => {
+  railSortMode.value = railSortMode.value === 'recent' ? 'default' : 'recent'
+  try {
+    localStorage.setItem(RAIL_SORT_KEY, railSortMode.value)
+  } catch {
+    /* 本地存储不可用时仅本次会话生效 */
+  }
+}
+
 /**
  * 左栏排序：会议固定顶部；其余对象中，
  * 1）最近填写过且当前日期还没写的置顶（最近填的靠前）；
@@ -1122,6 +1142,7 @@ const railRecentDate = (row: RailRow) => {
  */
 const orderedRailRows = computed<RailRow[]>(() => {
   const base = railRows.value
+  if (railSortMode.value === 'default') return base
   const head = base.filter((row) => row.kind === 'MEETING')
   const rest = base.filter((row) => row.kind !== 'MEETING')
   const ranked = rest.map((row, index) => {
@@ -1141,6 +1162,13 @@ const orderedRailRows = computed<RailRow[]>(() => {
   })
   return [...head, ...ranked.map((item) => item.row)]
 })
+
+/** 是否因「最近填写过且当前日期未写」被置顶，用于行内「最近」标记。 */
+const isRailRecentRow = (row: RailRow) =>
+  railSortMode.value === 'recent' &&
+  row.kind !== 'MEETING' &&
+  Boolean(railRecentDate(row)) &&
+  targetsOfRow(row).length === 0
 
 /** 当日已填清单：类型 + 对象名 + 工时，点条目打开日志详情。 */
 const dayRows = computed(() =>
@@ -2355,9 +2383,25 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <aside class="pms-card project-rail">
         <div class="rail-head">
           <h3>我的工作</h3>
-          <span class="rail-count" title="只列出进行中的项目与未关闭的 Bug / 生产问题">
-            {{ orderedRailRows.length }} 条<template v-if="writtenCount"> · 已写 {{ writtenCount }}</template>
-          </span>
+          <div class="rail-head-ops">
+            <button
+              type="button"
+              class="rail-sort"
+              :class="{ 'is-recent': railSortMode === 'recent' }"
+              :title="
+                railSortMode === 'recent'
+                  ? '当前按最近填写优先排序，点击切回默认顺序'
+                  : '当前为默认顺序（项目 → Bug → 生产问题），点击切换最近填写优先'
+              "
+              @click="toggleRailSort"
+            >
+              <ArrowUpDown :size="12" :stroke-width="1.9" />
+              {{ railSortMode === 'recent' ? '最近优先' : '默认排序' }}
+            </button>
+            <span class="rail-count" title="只列出进行中的项目与未关闭的 Bug / 生产问题">
+              {{ orderedRailRows.length }} 条<template v-if="writtenCount"> · 已写 {{ writtenCount }}</template>
+            </span>
+          </div>
         </div>
         <el-input
           v-model="railKeyword"
@@ -2386,6 +2430,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <span class="rail-item-name">{{ row.title }}</span>
               <span class="rail-item-sub">
                 <span class="rail-item-code">{{ row.sub }}</span>
+                <em
+                  v-if="isRailRecentRow(row)"
+                  class="rail-recent"
+                  title="最近填写过，当前日期还未写，已置顶"
+                >
+                  最近
+                </em>
                 <em
                   v-if="writtenText(row)"
                   class="rail-written"
@@ -3632,7 +3683,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .rail-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -3661,6 +3712,46 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 13px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+.rail-head-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* 排序切换：当前模式高亮，点一下在「最近优先 / 默认排序」间切换 */
+.rail-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: var(--pms-surface);
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.rail-sort:hover {
+  border-color: var(--pms-brand-line);
+  color: var(--pms-text);
+}
+
+.rail-sort.is-recent {
+  border-color: var(--pms-brand-line);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-weight: 500;
 }
 
 /* 左栏搜索框：和标题一起放大，默认尺寸（32px / 14px）而不是 small */
@@ -3829,6 +3920,20 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 10.5px;
   font-weight: 500;
   color: var(--pms-ok);
+  white-space: nowrap;
+}
+
+/* 因「最近填写过且当日未写」被置顶：标明排序原因，避免看起来像乱序 */
+.rail-recent {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 16px;
   white-space: nowrap;
 }
 
