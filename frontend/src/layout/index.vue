@@ -35,6 +35,7 @@ import {
   SlidersHorizontal,
   Snowflake,
   Sparkles,
+  TreePine,
   UserRound,
   Users,
   Waves,
@@ -81,12 +82,12 @@ const router = useRouter()
 const store = useUserStore()
 
 /* ---------------- 顶栏氛围特效 ---------------- */
-const FX_THEMES = ['stars', 'snow', 'rain', 'aurora', 'ambient', 'off'] as const
+const FX_THEMES = ['stars', 'snow', 'rain', 'aurora', 'ambient', 'christmas', 'off'] as const
 type FxTheme = (typeof FX_THEMES)[number]
 /** 每日随机：按日期固定当天主题，同一天刷新不变，换天才重新抽 */
 const FX_DAILY = 'daily'
 type FxMode = FxTheme | typeof FX_DAILY
-const FX_DAILY_POOL: FxTheme[] = ['stars', 'snow', 'rain', 'aurora', 'ambient']
+const FX_DAILY_POOL: FxTheme[] = ['stars', 'snow', 'rain', 'aurora', 'ambient', 'christmas']
 const FX_THEME_KEY = 'pms:header-fx'
 const FX_DAILY_KEY = 'pms:header-fx-daily'
 
@@ -888,6 +889,10 @@ const markAllNotices = async () => {
                 <el-dropdown-item command="ambient" :class="{ 'is-active': fxMode === 'ambient' }">
                   <Shapes :size="15" :stroke-width="1.75" class="dd-icon" />
                   <span>氛围</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="christmas" :class="{ 'is-active': fxMode === 'christmas' }">
+                  <TreePine :size="15" :stroke-width="1.75" class="dd-icon" />
+                  <span>圣诞</span>
                 </el-dropdown-item>
                 <el-dropdown-item command="daily" :class="{ 'is-active': fxMode === 'daily' }">
                   <Dices :size="15" :stroke-width="1.75" class="dd-icon" />

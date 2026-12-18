@@ -1,12 +1,12 @@
 <script setup lang="ts">
 /**
- * 顶栏氛围层：星尘 / 雪花 / 细雨，纯 CSS 动画 + transform/opacity。
+ * 顶栏氛围层：星尘 / 雪花 / 细雨 / 极光 / 氛围 / 圣诞，纯 CSS 动画 + transform/opacity。
  * 刻意不用定时器或逐帧计算：粒子只在挂载时随机生成一次，之后交给合成层跑，
  * 组件卸载时 DOM 一起销毁，动画随之停止，无额外资源需要手动清理。
  */
 import { computed, ref, watch } from 'vue'
 
-type AtmosphereTheme = 'stars' | 'snow' | 'rain' | 'aurora' | 'ambient' | 'off'
+type AtmosphereTheme = 'stars' | 'snow' | 'rain' | 'aurora' | 'ambient' | 'christmas' | 'off'
 
 const props = withDefaults(
   defineProps<{
@@ -218,10 +218,77 @@ const createSparkles = (count: number): Sparkle[] =>
 
 const STAR_COUNT = 18
 const SPARKLE_COUNT = 4
+/** 圣诞主题的雪花数量：比纯雪花主题少一些，避免把小屋场景盖住 */
+const XMAS_FLAKE_COUNT = 14
+/** 暖色星尘：复用星尘的随机漂移数据，只换暖色渲染 */
+const XMAS_DUST_COUNT = 16
+/** 飘落彩带：复用雪花的下落/摆动/自转数据，只换形状与配色 */
+const XMAS_CONFETTI_COUNT = 9
 const flakes = ref(createFlakes(props.snowCount))
+const xmasFlakes = ref(createFlakes(XMAS_FLAKE_COUNT))
+const xmasDust = ref(createStars(XMAS_DUST_COUNT))
+const xmasConfetti = ref(createFlakes(XMAS_CONFETTI_COUNT))
 const drops = ref(createDrops(props.rainCount))
 const stars = ref(createStars(STAR_COUNT))
 const sparkles = ref(createSparkles(SPARKLE_COUNT))
+
+/* ——— 圣诞挂饰：从顶栏上沿垂下的细线 + 挂件，缓慢左右摆 ——— */
+type OrnamentKind = 'bell' | 'ball' | 'gift' | 'sock' | 'candy'
+
+interface Ornament {
+  id: number
+  kind: OrnamentKind
+  side: 'left' | 'right'
+  /** 与顶栏中线的距离（px）：中间 340px 留给小屋场景，两侧才挂东西 */
+  offset: number
+  /** 窄屏放不下时隐藏 */
+  far: boolean
+  /** 细线长度（px） */
+  drop: number
+  size: number
+  swayDuration: number
+  swayDelay: number
+}
+
+const ORNAMENT_KINDS: OrnamentKind[] = ['bell', 'ball', 'gift', 'sock', 'candy']
+
+/* 以中线为基准向两侧排开：左侧多挂几串，右侧避开顶栏操作按钮；细线长短错落，避免齐刷刷一排 */
+const ORNAMENT_SPOTS: Array<{ side: 'left' | 'right'; offset: number; far: boolean }> = [
+  { side: 'left', offset: 240, far: false },
+  { side: 'left', offset: 320, far: false },
+  { side: 'left', offset: 400, far: false },
+  { side: 'left', offset: 480, far: true },
+  { side: 'left', offset: 560, far: true },
+  { side: 'right', offset: 380, far: false },
+  { side: 'right', offset: 450, far: false },
+  { side: 'right', offset: 520, far: true }
+]
+
+const createOrnaments = (): Ornament[] =>
+  ORNAMENT_SPOTS.map((spot, index) => {
+    const swayDuration = round(rand(3.2, 5.4))
+    return {
+      id: index,
+      kind: ORNAMENT_KINDS[index % ORNAMENT_KINDS.length],
+      side: spot.side,
+      offset: round(spot.offset + rand(-18, 18)),
+      far: spot.far,
+      drop: round(rand(5, 15)),
+      size: round(rand(11, 15)),
+      swayDuration,
+      swayDelay: round(-rand(0, swayDuration))
+    }
+  })
+
+const ornaments = ref(createOrnaments())
+
+const ornamentStyle = (ornament: Ornament) => ({
+  '--off': `${ornament.offset}px`,
+  '--drop': `${ornament.drop}px`,
+  '--size': `${ornament.size}px`,
+  '--sway-dur': `${ornament.swayDuration}s`,
+  '--sway-delay': `${ornament.swayDelay}s`
+})
 
 /* 氛围形粒子：圆环、实心星、空心星混排，尺寸偏大、透明度偏低，单独成主题 */
 function shuffle<T>(items: T[]): T[] {
@@ -337,11 +404,17 @@ const rollMeteor = () => {
   meteor.value = { ...randomMeteor(), delay }
 }
 
-/* 每次切进雪花/细雨/星尘/氛围都重新掷一次点，观感不重样 */
+/* 每次切进雪花/细雨/星尘/氛围/圣诞都重新掷一次点，观感不重样 */
 watch(
   () => props.theme,
   (theme) => {
     if (theme === 'snow') flakes.value = createFlakes(props.snowCount)
+    else if (theme === 'christmas') {
+      xmasFlakes.value = createFlakes(XMAS_FLAKE_COUNT)
+      xmasDust.value = createStars(XMAS_DUST_COUNT)
+      xmasConfetti.value = createFlakes(XMAS_CONFETTI_COUNT)
+      ornaments.value = createOrnaments()
+    }
     else if (theme === 'rain') drops.value = createDrops(props.rainCount)
     else if (theme === 'ambient') shapes.value = createShapes(15)
     else if (theme === 'stars') {
@@ -461,6 +534,221 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
           <i class="atm-aurora-band b2"></i>
         </div>
 
+        <div v-else-if="current === 'christmas'" key="christmas" class="atm-layer">
+          <i class="atm-aurora-band atm-xmas-band b1"></i>
+          <i class="atm-aurora-band atm-xmas-band b2"></i>
+
+          <!-- 顶部圣诞飘带：两条柔和波浪丝带横贯顶栏，缓慢左右游走 -->
+          <svg
+            class="atm-xmas-ribbon"
+            viewBox="0 0 400 18"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="xmas-ribbon" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#a9d2f6" stop-opacity="0" />
+                <stop offset="0.22" stop-color="#a9d2f6" stop-opacity=".9" />
+                <stop offset="0.5" stop-color="#ffd591" stop-opacity=".95" />
+                <stop offset="0.78" stop-color="#9adcc6" stop-opacity=".9" />
+                <stop offset="1" stop-color="#9adcc6" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0 6C40 -2 80 14 120 6S200 -2 240 6 320 14 360 6 400 2 400 2"
+              fill="none"
+              stroke="url(#xmas-ribbon)"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+            <path
+              d="M0 12C50 17 90 4 140 12S220 18 270 12 350 5 400 12"
+              fill="none"
+              stroke="url(#xmas-ribbon)"
+              stroke-width="1"
+              stroke-linecap="round"
+              opacity=".6"
+            />
+          </svg>
+
+          <!-- 暖色星尘：复用星尘的随机漂移数据，换成暖金小光点 -->
+          <i
+            v-for="dust in xmasDust"
+            :key="`dust-${dust.id}`"
+            class="atm-xmas-dust"
+            :style="starStyle(dust)"
+          ></i>
+
+          <!-- 挂饰：铃铛（小叮当）/ 圣诞球 / 礼物盒 / 圣诞袜 / 拐杖糖 -->
+          <span
+            v-for="ornament in ornaments"
+            :key="`orn-${ornament.id}`"
+            class="atm-xmas-orn"
+            :class="[`is-${ornament.kind}`, `is-${ornament.side}`, { 'is-far': ornament.far }]"
+            :style="ornamentStyle(ornament)"
+          >
+            <i class="atm-xmas-orn-line"></i>
+            <i class="atm-xmas-orn-body"></i>
+          </span>
+
+          <!-- 冬日场景：小屋 + 雪人堆 + 圣诞树 + 五角星 + 暖光，全部内联 SVG -->
+          <svg
+            class="atm-xmas-scene"
+            viewBox="0 0 340 56"
+            preserveAspectRatio="xMidYMax meet"
+            aria-hidden="true"
+          >
+            <defs>
+              <path
+                id="xmas-star"
+                d="M0-1 .235-.324.951-.309.38.124.588.809 0 .4-.588.809-.38.124-.951-.309-.235-.324Z"
+              />
+              <linearGradient id="xmas-ground" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity=".96" />
+                <stop offset="1" stop-color="#dceefb" stop-opacity=".9" />
+              </linearGradient>
+              <radialGradient id="xmas-warm">
+                <stop offset="0" stop-color="#ffd59a" stop-opacity=".7" />
+                <stop offset="1" stop-color="#ffd59a" stop-opacity="0" />
+              </radialGradient>
+              <!-- 炊烟：中心亮、边缘带冰蓝灰并淡出，才能在浅色顶栏上看出体积 -->
+              <radialGradient id="xmas-smoke">
+                <stop offset="0" stop-color="#ffffff" stop-opacity=".96" />
+                <stop offset="0.5" stop-color="#d3e4f7" stop-opacity=".9" />
+                <stop offset="1" stop-color="#b9d2ee" stop-opacity="0" />
+              </radialGradient>
+              <!-- 左右渐隐：雪地两端溶进顶栏，不再出现硬边 -->
+              <linearGradient id="xmas-edge-fade" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#000" />
+                <stop offset="0.17" stop-color="#fff" />
+                <stop offset="0.83" stop-color="#fff" />
+                <stop offset="1" stop-color="#000" />
+              </linearGradient>
+              <mask id="xmas-edge">
+                <rect x="-60" y="0" width="460" height="56" fill="url(#xmas-edge-fade)" />
+              </mask>
+            </defs>
+
+            <g mask="url(#xmas-edge)">
+
+            <!-- 暖光：小屋窗口与圣诞树顶各一团 -->
+            <circle class="atm-xmas-glow" cx="158" cy="36" r="30" fill="url(#xmas-warm)" />
+            <circle class="atm-xmas-glow is-late" cx="80" cy="18" r="20" fill="url(#xmas-warm)" />
+
+            <!-- 五角星 -->
+            <use class="atm-xmas-star s1" href="#xmas-star" transform="translate(22 13) scale(3.2)" />
+            <use class="atm-xmas-star s2" href="#xmas-star" transform="translate(52 24) scale(2)" />
+            <use class="atm-xmas-star s3" href="#xmas-star" transform="translate(116 10) scale(2.4)" />
+            <use class="atm-xmas-star s4" href="#xmas-star" transform="translate(206 12) scale(2.8)" />
+            <use class="atm-xmas-star s5" href="#xmas-star" transform="translate(244 22) scale(1.9)" />
+            <use class="atm-xmas-star s6" href="#xmas-star" transform="translate(296 11) scale(2.4)" />
+
+            <!-- 雪地：向两侧多铺一段，再由遮罩渐隐收尾 -->
+            <path
+              d="M-60 56V48C-20 45 40 42 110 44S196 41 250 45 360 43 400 46V56Z"
+              fill="url(#xmas-ground)"
+            />
+
+            <!-- 圣诞树（薄荷绿三层 + 暖光灯串 + 树顶五角星） -->
+            <g class="atm-xmas-tree">
+              <rect x="78" y="46" width="4" height="7" rx="1" fill="#d9c7ae" />
+              <path d="M80 22 94 48H66Z" fill="#cfeee2" stroke="#b3e0cf" stroke-width=".8" stroke-linejoin="round" />
+              <path d="M80 14 90 34H70Z" fill="#daf3ea" stroke="#b3e0cf" stroke-width=".8" stroke-linejoin="round" />
+              <path d="M80 7 87 22H73Z" fill="#e4f7f0" stroke="#b3e0cf" stroke-width=".8" stroke-linejoin="round" />
+              <circle class="atm-xmas-bulb" cx="76" cy="40" r="1.3" />
+              <circle class="atm-xmas-bulb is-late" cx="84" cy="36" r="1.3" />
+              <circle class="atm-xmas-bulb" cx="79" cy="28" r="1.3" />
+              <circle class="atm-xmas-bulb is-late" cx="83" cy="18" r="1.2" />
+              <use class="atm-xmas-star is-top" href="#xmas-star" transform="translate(80 5) scale(3.6)" />
+            </g>
+
+            <!-- 小屋：烟囱炊烟 + 积雪屋顶 + 暖白墙 + 十字暖光窗 + 拱门花环 -->
+            <g class="atm-xmas-cabin">
+              <!-- 烟囱先画，底部压在屋顶积雪下面 -->
+              <rect x="168.4" y="12" width="7.2" height="18" rx=".8" fill="#fff6e8" stroke="#d6e6f7" stroke-width=".8" />
+              <rect x="167.2" y="10.8" width="9.6" height="2.6" rx=".9" fill="#fffaf0" stroke="#d6e6f7" stroke-width=".7" />
+              <path d="M167 10.9c0-1.7 1.8-2.6 4.5-2.6s4.5.9 4.5 2.6Z" fill="#ffffff" stroke="#cfe3f7" stroke-width=".7" stroke-linejoin="round" />
+
+              <!-- 炊烟：三缕淡蓝白烟依次上升、变大、淡出 -->
+              <circle class="atm-xmas-smoke" cx="172" cy="6.6" r="2.8" />
+              <circle class="atm-xmas-smoke is-2" cx="174" cy="5.8" r="2.2" />
+              <circle class="atm-xmas-smoke is-3" cx="170.2" cy="5.2" r="1.9" />
+
+              <!-- 山墙与墙体 -->
+              <path d="M139 34 158 18.5 177 34Z" fill="#fffaf0" />
+              <rect x="140" y="33" width="36" height="18" rx="1.2" fill="#fffaf0" stroke="#d6e6f7" stroke-width=".8" />
+
+              <!-- 屋顶积雪：先描一圈淡蓝边，再压一层厚白，才有积雪的厚度 -->
+              <path d="M135.5 33.4 158 15 180.5 33.4" fill="none" stroke="#cfe3f7" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M135.5 33.4 158 15 180.5 33.4" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+
+              <!-- 阁楼圆窗 + 两扇十字窗：暖光玻璃，缓慢明暗 -->
+              <circle class="atm-xmas-window" cx="158" cy="27.2" r="2.3" />
+              <g class="atm-xmas-window">
+                <rect x="144.6" y="36.6" width="9" height="8.4" rx="1.2" />
+                <path d="M149.1 36.6v8.4M144.6 40.8h9" fill="none" stroke="#fff8e8" stroke-width=".7" />
+              </g>
+              <g class="atm-xmas-window is-late">
+                <rect x="162.4" y="36.6" width="9" height="8.4" rx="1.2" />
+                <path d="M166.9 36.6v8.4M162.4 40.8h9" fill="none" stroke="#fff8e8" stroke-width=".7" />
+              </g>
+              <!-- 窗台积雪 -->
+              <path d="M143.8 45.5h10.6M161.6 45.5h10.6" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" />
+
+              <!-- 拱门 + 花环 + 门把 -->
+              <path d="M154.6 51V41.4a3.4 3.4 0 0 1 6.8 0V51Z" fill="#d5f1e6" stroke="#b3e0cf" stroke-width=".8" />
+              <circle cx="158" cy="41.6" r="1.7" fill="none" stroke="#8fd3bd" stroke-width="1.1" />
+              <circle cx="158" cy="39.9" r=".6" fill="#f5b26b" />
+              <circle cx="159.9" cy="45.6" r=".55" fill="#f5c877" />
+
+              <!-- 门口的暖光洒在雪地上 -->
+              <ellipse cx="158" cy="51.6" rx="15" ry="2.2" fill="url(#xmas-warm)" opacity=".6" />
+            </g>
+
+            <!-- 雪人堆 -->
+            <g class="atm-xmas-snowmen">
+              <circle cx="206" cy="47" r="6" fill="#ffffff" stroke="#d3e5f8" stroke-width=".9" />
+              <circle cx="206" cy="38.5" r="4.2" fill="#ffffff" stroke="#d3e5f8" stroke-width=".9" />
+              <path d="M203 35.5h6l-1-3.6h-4Z" fill="#cfeee2" />
+              <path d="M206 38.5l3.4.9-3.4.9Z" fill="#f5b26b" />
+
+              <circle cx="221" cy="49" r="4.4" fill="#ffffff" stroke="#d3e5f8" stroke-width=".9" />
+              <circle cx="221" cy="42.8" r="3" fill="#ffffff" stroke="#d3e5f8" stroke-width=".9" />
+              <path d="M218.6 40.4h4.8l-.8-2.6h-3.2Z" fill="#dceefb" />
+              <path d="M221 42.8l2.4.7-2.4.6Z" fill="#f5b26b" />
+
+              <circle cx="233" cy="50.5" r="3.2" fill="#ffffff" stroke="#d3e5f8" stroke-width=".9" />
+              <circle cx="233" cy="46" r="2.2" fill="#ffffff" stroke="#d3e5f8" stroke-width=".9" />
+              <path d="M233 46l1.8.5-1.8.5Z" fill="#f5b26b" />
+            </g>
+
+            <!-- 远景小松树 -->
+            <path d="M296 30 303 46H289Z" fill="#e2f6ef" stroke="#c6e9dc" stroke-width=".8" stroke-linejoin="round" />
+            <path d="M296 23 301 35H291Z" fill="#e9f8f3" stroke="#c6e9dc" stroke-width=".8" stroke-linejoin="round" />
+            </g>
+          </svg>
+
+          <span
+            v-for="flake in xmasFlakes"
+            :key="`xmas-${flake.id}`"
+            class="atm-snow"
+            :style="flakeStyle(flake)"
+          >
+            <i class="atm-snow-flake"></i>
+          </span>
+
+          <!-- 飘落彩带：复用雪花的下落数据，换成小丝带片 -->
+          <span
+            v-for="piece in xmasConfetti"
+            :key="`confetti-${piece.id}`"
+            class="atm-snow atm-xmas-confetti"
+            :class="`is-c${piece.id % 4}`"
+            :style="flakeStyle(piece)"
+          >
+            <i class="atm-xmas-confetti-piece"></i>
+          </span>
+        </div>
+
         <div v-else-if="current === 'ambient'" key="ambient" class="atm-layer">
           <i
             v-for="shape in shapes"
@@ -530,6 +818,19 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
   /* 空心爱心 / 十字光点 */
   --heart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z' fill='none' stroke='%235d84c9' stroke-opacity='.95' stroke-width='1.5' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
   --cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.9 2h2.2v8.9H22v2.2h-8.9V22h-2.2v-8.9H2v-2.2h8.9z' fill='%235d84c9' fill-opacity='.92'/%3E%3C/svg%3E");
+  /* 圣诞挂饰：铃铛（小叮当）/ 圣诞球 / 礼物盒 / 圣诞袜 / 拐杖糖 */
+  --orn-bell: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.4c-3.5 0-5.6 2.6-5.6 6.1 0 3.2-1 4.7-2.3 5.8h15.8c-1.3-1.1-2.3-2.6-2.3-5.8 0-3.5-2.1-6.1-5.6-6.1z' fill='%23ffd98f' stroke='%23eeb866' stroke-width='.9' stroke-linejoin='round'/%3E%3Ccircle cx='12' cy='18' r='1.9' fill='%23f3b85a'/%3E%3Cpath d='M12 3.4V1.8' stroke='%23eeb866' stroke-width='1' stroke-linecap='round'/%3E%3Cpath d='M8.8 6.4c.8-1.2 1.8-1.9 3-2.1' fill='none' stroke='%23fff8e6' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E");
+  --orn-ball: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='14' r='7.4' fill='%23cfe6fb' stroke='%23a4cbee' stroke-width='.9'/%3E%3Cpath d='M5 12.4h14M5.4 16.6h13.2' stroke='%23ffffff' stroke-width='1.1' stroke-linecap='round' opacity='.85'/%3E%3Crect x='10' y='4.2' width='4' height='2.8' rx='.8' fill='%23ffd98f' stroke='%23eeb866' stroke-width='.6'/%3E%3Cpath d='M8.6 10.4c.9-1.5 2.2-2.4 3.8-2.8' fill='none' stroke='%23ffffff' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E");
+  --orn-gift: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4.6' y='10.4' width='14.8' height='10.2' rx='1.4' fill='%23d5f1e6' stroke='%23a6dac7' stroke-width='.9'/%3E%3Crect x='3.6' y='7.2' width='16.8' height='4' rx='1.2' fill='%23e8f8f1' stroke='%23a6dac7' stroke-width='.9'/%3E%3Crect x='10.6' y='7.2' width='2.8' height='13.4' fill='%23ffd591'/%3E%3Cpath d='M12 7.2c-1.5-3-5-3.3-4.5-.8.4 1.7 2.7 1.3 4.5.8zm0 0c1.5-3 5-3.3 4.5-.8-.4 1.7-2.7 1.3-4.5.8z' fill='%23ffd591' stroke='%23eeb866' stroke-width='.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --orn-sock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.2 4h6.8v9c0 1 .5 1.7 1.4 2.1l2.4 1.1c2.1 1 2.6 3.7.3 4.7-1.7.8-4.5.8-6.5.1-3-.9-4.9-3.2-4.9-6.3z' fill='%23fffaf0' stroke='%23d3e5f8' stroke-width='.9' stroke-linejoin='round'/%3E%3Crect x='7.2' y='2.8' width='8.8' height='3.6' rx='1.3' fill='%23cfeee2' stroke='%23a6dac7' stroke-width='.8'/%3E%3Cpath d='M8.2 12.8h6.8' stroke='%23ffd591' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  --orn-candy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.2 21V8.6a3.9 3.9 0 0 1 7.8 0v1.6' fill='none' stroke='%23e3effb' stroke-width='3.4' stroke-linecap='round'/%3E%3Cpath d='M9.2 21V8.6a3.9 3.9 0 0 1 7.8 0v1.6' fill='none' stroke='%238fbfee' stroke-width='3.4' stroke-dasharray='2 3.4'/%3E%3C/svg%3E");
+  /* 飘落彩带片：冰蓝 / 薄荷 / 暖金 / 暖白四种配色 */
+  --confetti-1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12c3.5-5 7 5 10.5 0s4.5-3 7.5 0' fill='none' stroke='%239cc6ee' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --confetti-2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12c3.5-5 7 5 10.5 0s4.5-3 7.5 0' fill='none' stroke='%238fd9c1' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --confetti-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12c3.5-5 7 5 10.5 0s4.5-3 7.5 0' fill='none' stroke='%23f5c877' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --confetti-4: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12c3.5-5 7 5 10.5 0s4.5-3 7.5 0' fill='none' stroke='%23ffdca8' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  /* 圣诞主题雪花：同一套六角雪花造型，外圈换成淡冰蓝、芯线换成暖白 */
+  --flake-xmas: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3Cg id='a'%3E%3Cpath d='M12 3.2V12'/%3E%3Cpath d='M12 6.9l-1.7-1.7M12 6.9l1.7-1.7'/%3E%3C/g%3E%3C/defs%3E%3Cg fill='none' stroke-linecap='round' stroke='%237fb2e5' stroke-opacity='.6' stroke-width='4'%3E%3Cuse href='%23a'/%3E%3Cuse href='%23a' transform='rotate(60 12 12)'/%3E%3Cuse href='%23a' transform='rotate(120 12 12)'/%3E%3Cuse href='%23a' transform='rotate(180 12 12)'/%3E%3Cuse href='%23a' transform='rotate(240 12 12)'/%3E%3Cuse href='%23a' transform='rotate(300 12 12)'/%3E%3C/g%3E%3Cg fill='none' stroke-linecap='round' stroke='%23fffaf0' stroke-width='1.5'%3E%3Cuse href='%23a'/%3E%3Cuse href='%23a' transform='rotate(60 12 12)'/%3E%3Cuse href='%23a' transform='rotate(120 12 12)'/%3E%3Cuse href='%23a' transform='rotate(180 12 12)'/%3E%3Cuse href='%23a' transform='rotate(240 12 12)'/%3E%3Cuse href='%23a' transform='rotate(300 12 12)'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 /* 粒子层单独做右侧渐隐遮罩，底边的流光不受影响 */
@@ -665,6 +966,315 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
   100% {
     transform: translate3d(7%, 0, 0);
     opacity: 0.75;
+  }
+}
+
+/* ——— 圣诞：沿用极光的两条光带与漂移动画，只把色系换成淡冰蓝 / 暖白 / 极浅薄荷绿 ——— */
+.is-christmas .atm-field {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 80%, transparent 95%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 80%, transparent 95%);
+}
+
+.atm-xmas-band.b1 {
+  background-image: linear-gradient(
+    100deg,
+    transparent 4%,
+    rgba(170, 214, 252, 0.3) 24%,
+    rgba(255, 245, 228, 0.42) 48%,
+    rgba(176, 236, 216, 0.26) 68%,
+    transparent 96%
+  );
+}
+
+.atm-xmas-band.b2 {
+  background-image: linear-gradient(
+    80deg,
+    transparent 3%,
+    rgba(184, 240, 222, 0.24) 28%,
+    rgba(255, 248, 236, 0.36) 52%,
+    rgba(182, 220, 252, 0.22) 72%,
+    transparent 97%
+  );
+  animation-duration: 18s;
+  animation-delay: -12s;
+  animation-direction: alternate-reverse;
+}
+
+/* 场景整体坐在顶栏底部居中偏左，避开右侧操作区；宽度固定，窄屏按比例缩 */
+.atm-xmas-scene {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 340px;
+  height: 56px;
+  max-width: 100%;
+  transform: translateX(-56%);
+  overflow: visible;
+}
+
+/* 暖光呼吸：窗口与树顶两团光错开节奏 */
+.atm-xmas-glow {
+  opacity: 0.75;
+  animation: atm-xmas-glow 5.2s ease-in-out infinite alternate;
+}
+
+.atm-xmas-glow.is-late {
+  animation-delay: -2.6s;
+}
+
+@keyframes atm-xmas-glow {
+  from {
+    opacity: 0.5;
+  }
+
+  to {
+    opacity: 0.9;
+  }
+}
+
+/* 五角星：暖白填充 + 极淡金边，各自错峰闪烁（只动 opacity，位置交给 SVG 的 transform） */
+.atm-xmas-star {
+  fill: #fff3d6;
+  stroke: #f3c27a;
+  stroke-width: 0.12;
+  animation: atm-xmas-star 3.6s ease-in-out infinite alternate;
+}
+
+.atm-xmas-star.is-top {
+  fill: #ffe3a6;
+  stroke: #f0b85f;
+  animation-duration: 2.8s;
+}
+
+.atm-xmas-star.s2,
+.atm-xmas-star.s5 {
+  animation-delay: -1.1s;
+}
+
+.atm-xmas-star.s3,
+.atm-xmas-star.s6 {
+  animation-delay: -2.2s;
+}
+
+.atm-xmas-star.s4 {
+  animation-delay: -2.9s;
+}
+
+@keyframes atm-xmas-star {
+  from {
+    opacity: 0.5;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 树上的暖色小灯串 */
+.atm-xmas-bulb {
+  fill: #ffd08a;
+  animation: atm-xmas-bulb 2.4s ease-in-out infinite alternate;
+}
+
+.atm-xmas-bulb.is-late {
+  fill: #ffe9c2;
+  animation-delay: -1.2s;
+}
+
+@keyframes atm-xmas-bulb {
+  from {
+    opacity: 0.45;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 小屋窗口：暖光玻璃，缓慢明暗 */
+.atm-xmas-window {
+  fill: #ffd89a;
+  stroke: #f0c48a;
+  stroke-width: 0.7;
+  animation: atm-xmas-glow 4.4s ease-in-out infinite alternate;
+}
+
+.atm-xmas-window.is-late {
+  animation-delay: -2.2s;
+}
+
+/* 炊烟：三缕淡蓝白烟依次上升、变大、淡出，略微被风吹向左侧 */
+.atm-xmas-smoke {
+  fill: url(#xmas-smoke);
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: atm-xmas-smoke 5.6s ease-out infinite;
+}
+
+.atm-xmas-smoke.is-2 {
+  animation-delay: -1.9s;
+}
+
+.atm-xmas-smoke.is-3 {
+  animation-delay: -3.7s;
+}
+
+@keyframes atm-xmas-smoke {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0) scale(0.55);
+  }
+
+  22% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(-5px, -9px, 0) scale(1.7);
+  }
+}
+
+/* 圣诞主题的雪花：沿用同一套下落/摆动动画，只换配色（淡冰蓝描边 + 暖白芯） */
+.is-christmas .atm-snow-flake {
+  background-image: var(--flake-xmas);
+}
+
+/* ——— 圣诞飘带：两条波浪丝带横贯顶栏上沿，缓慢左右游走 ——— */
+.atm-xmas-ribbon {
+  position: absolute;
+  top: 0;
+  left: -6%;
+  width: 112%;
+  height: 18px;
+  opacity: 0.72;
+  animation: atm-xmas-ribbon 17s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes atm-xmas-ribbon {
+  from {
+    transform: translate3d(-2%, 0, 0);
+  }
+
+  to {
+    transform: translate3d(2%, 0, 0);
+  }
+}
+
+/* ——— 暖色星尘：沿用星尘的闪烁/漂移动画，光点换成暖金 ——— */
+.atm-xmas-dust {
+  position: absolute;
+  top: var(--top, 0);
+  left: var(--left, 0);
+  width: var(--size, 2px);
+  height: var(--size, 2px);
+  border-radius: 50%;
+  background: rgba(255, 214, 150, 0.95);
+  box-shadow: 0 0 6px 1px rgba(255, 196, 120, 0.5);
+  opacity: 0.5;
+  animation:
+    atm-dot-twinkle var(--tw, 4s) ease-in-out infinite,
+    atm-dot-drift var(--dr, 26s) ease-in-out infinite;
+  animation-delay: var(--tw-delay, 0s), var(--dr-delay, 0s);
+  will-change: transform, opacity;
+}
+
+/* ——— 圣诞挂饰：细线从顶栏上沿垂下，整体绕顶端缓慢摆动 ——— */
+.atm-xmas-orn {
+  position: absolute;
+  top: 0;
+  width: var(--size, 13px);
+  transform-origin: 50% 0;
+  animation: atm-xmas-swing var(--sway-dur, 4s) ease-in-out infinite alternate;
+  animation-delay: var(--sway-delay, 0s);
+  will-change: transform;
+}
+
+/* 以中线为基准向两侧排开，中间留给小屋场景 */
+.atm-xmas-orn.is-left {
+  right: calc(50% + var(--off, 300px));
+}
+
+.atm-xmas-orn.is-right {
+  left: calc(50% + var(--off, 400px));
+}
+
+.atm-xmas-orn-line {
+  display: block;
+  width: 1px;
+  height: var(--drop, 10px);
+  margin: 0 auto;
+  background: linear-gradient(180deg, rgba(168, 200, 236, 0.12), rgba(168, 200, 236, 0.72));
+}
+
+.atm-xmas-orn-body {
+  display: block;
+  width: var(--size, 13px);
+  height: var(--size, 13px);
+  background: center / contain no-repeat;
+}
+
+.atm-xmas-orn.is-bell .atm-xmas-orn-body {
+  background-image: var(--orn-bell);
+}
+
+.atm-xmas-orn.is-ball .atm-xmas-orn-body {
+  background-image: var(--orn-ball);
+}
+
+.atm-xmas-orn.is-gift .atm-xmas-orn-body {
+  background-image: var(--orn-gift);
+}
+
+.atm-xmas-orn.is-sock .atm-xmas-orn-body {
+  background-image: var(--orn-sock);
+}
+
+.atm-xmas-orn.is-candy .atm-xmas-orn-body {
+  background-image: var(--orn-candy);
+}
+
+@keyframes atm-xmas-swing {
+  from {
+    transform: rotate(-5deg);
+  }
+
+  to {
+    transform: rotate(5deg);
+  }
+}
+
+/* ——— 飘落彩带：沿用雪花的下落/摆动/自转，形状换成小丝带片，四种配色轮换 ——— */
+.atm-xmas-confetti-piece {
+  display: block;
+  width: 74%;
+  height: 74%;
+  margin: 13%;
+  background: var(--confetti-1) center / contain no-repeat;
+  animation:
+    atm-snow-sway var(--sway-dur, 4.5s) ease-in-out infinite alternate,
+    atm-snow-spin var(--spin-dur, 12s) linear infinite;
+  animation-delay: var(--sway-delay, 0s), var(--spin-delay, 0s);
+}
+
+.atm-xmas-confetti.is-c1 .atm-xmas-confetti-piece {
+  background-image: var(--confetti-2);
+}
+
+.atm-xmas-confetti.is-c2 .atm-xmas-confetti-piece {
+  background-image: var(--confetti-3);
+}
+
+.atm-xmas-confetti.is-c3 .atm-xmas-confetti-piece {
+  background-image: var(--confetti-4);
+}
+
+/* 窄屏：离中线最远的两串挂饰放不下，直接隐藏 */
+@media (max-width: 1180px) {
+  .atm-xmas-orn.is-far {
+    display: none;
   }
 }
 
@@ -1099,6 +1709,22 @@ const current = computed(() => (props.theme === 'off' ? '' : props.theme))
   .atm-sparkle,
   .atm-shape {
     animation: none;
+  }
+
+  .atm-xmas-glow,
+  .atm-xmas-star,
+  .atm-xmas-bulb,
+  .atm-xmas-window,
+  .atm-xmas-dust,
+  .atm-xmas-orn,
+  .atm-xmas-ribbon {
+    animation: none;
+  }
+
+  /* 炊烟在静态下保留淡淡一缕 */
+  .atm-xmas-smoke {
+    animation: none;
+    opacity: 0.8;
   }
 
   .atm-dot {
