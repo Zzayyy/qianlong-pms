@@ -63,6 +63,22 @@ interface PersonIssueBlock {
   resolvedItems: PersonIssue[]
 }
 
+interface PersonWorklog {
+  id: number | string
+  logDate: string
+  logType: string
+  content: string
+  totalHours: number
+  status: string
+  projectNames: string[]
+}
+
+interface PersonWorklogBlock {
+  total: number
+  items: PersonWorklog[]
+  effectiveOnly: boolean
+}
+
 interface PersonProfile {
   user: PersonUser
   range: { dateFrom: string; dateTo: string; days: number; workdays: number }
@@ -95,6 +111,7 @@ interface PersonProfile {
     onTimeRate: number
     confirmedRatio: number
   }
+  worklogs?: PersonWorklogBlock | null
   trend: {
     month: string
     bugNew: number
@@ -156,6 +173,37 @@ const issueStatusMeta = (status: string) =>
   ISSUE_STATUS_META[status] || { label: status || '-', type: 'info' as const }
 const severityMeta = (severity: string) =>
   SEVERITY_META[severity] || { label: severity || '-', type: 'info' as const }
+
+const WORKLOG_STATUS_META: Record<string, { label: string; tone: string }> = {
+  DRAFT: { label: '草稿', tone: 'is-draft' },
+  SUBMITTED: { label: '已提交', tone: 'is-submitted' },
+  PENDING_APPROVE: { label: '补填待审批', tone: 'is-pending' },
+  CONFIRMED: { label: '已生效', tone: 'is-confirmed' },
+  REJECTED: { label: '已驳回', tone: 'is-rejected' }
+}
+const worklogStatusMeta = (status: string) =>
+  WORKLOG_STATUS_META[String(status || 'DRAFT').toUpperCase()] || {
+    label: status || '-',
+    tone: 'is-draft'
+  }
+
+const WORKLOG_TYPE_LABELS: Record<string, string> = {
+  PROJECT: '项目',
+  PERSONAL: '个人',
+  STUDY: '学习',
+  OUTING: '外出',
+  MEETING: '部门会议',
+  MEETING_COMPANY: '公司会议',
+  MEETING_DEPT: '部门会议',
+  MEETING_EXTERNAL: '对外会议',
+  MEETING_PROJECT: '项目会议'
+}
+const logProjectText = (item: PersonWorklog) => {
+  const names = item.projectNames || []
+  if (names.length) return names.join('、')
+  const type = String(item.logType || 'PROJECT').toUpperCase()
+  return type === 'PROJECT' ? '非项目' : WORKLOG_TYPE_LABELS[type] || type
+}
 
 const num = (value: unknown, digits = 0) => {
   const parsed = Number(value)
@@ -302,6 +350,23 @@ const openAllIssues = (section: IssueSection) => {
       personId: props.userId,
       personName: data.value?.user.realName || '',
       personMode: resolved ? 'resolved' : 'owner'
+    }
+  })
+}
+
+/** 点击日志行：跳到工作日志页并直接打开该条详情（复用 worklogId 查询参数）。 */
+const openWorklog = (item: PersonWorklog) => {
+  router.push({ path: '/worklogs', query: { worklogId: String(item.id) } })
+}
+
+/** 「查看全部」：带当前人员跳到工作日志页，不限制日期（看该成员全部日志）。 */
+const openAllWorklogs = () => {
+  const user = data.value?.user
+  router.push({
+    path: '/worklogs',
+    query: {
+      userId: props.userId,
+      userName: user?.realName || user?.username || ''
     }
   })
 }
@@ -816,6 +881,68 @@ const projectOption = computed(() => {
           </section>
         </div>
 
+        <section v-if="data.worklogs" class="profile-block block-logs">
+          <header class="block-head">
+            <h4>
+              工作日志
+              <span class="card-note">
+                共 {{ data.worklogs.total }} 条 ·
+                {{
+                  data.worklogs.effectiveOnly
+                    ? '仅展示可见的已生效日志'
+                    : '含草稿与驳回日志'
+                }}
+                <template v-if="data.worklogs.total > data.worklogs.items.length">
+                  · 先显示最近 {{ data.worklogs.items.length }} 条
+                </template>
+              </span>
+            </h4>
+            <div class="block-tools">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                title="带当前人员跳到工作日志页查看全部日志"
+                @click="openAllWorklogs"
+              >
+                查看全部
+              </el-button>
+            </div>
+          </header>
+          <div v-if="data.worklogs.items.length" class="log-list">
+            <div class="log-row log-head">
+              <span>日期</span>
+              <span class="log-project">项目 / 类型</span>
+              <span>工作内容</span>
+              <span class="log-right">工时</span>
+              <span>状态</span>
+            </div>
+            <div
+              v-for="item in data.worklogs.items"
+              :key="item.id"
+              class="log-row is-clickable"
+              role="button"
+              tabindex="0"
+              title="点击查看日志详情"
+              @click="openWorklog(item)"
+              @keyup.enter="openWorklog(item)"
+            >
+              <span class="log-date">{{ item.logDate }}</span>
+              <span class="log-project" :title="logProjectText(item)">
+                {{ logProjectText(item) }}
+              </span>
+              <span class="log-content" :title="item.content">{{ item.content || '—' }}</span>
+              <span class="log-hours">{{ num(item.totalHours, 1) }}h</span>
+              <span class="log-state">
+                <span class="log-badge" :class="worklogStatusMeta(item.status).tone">
+                  <i aria-hidden="true"></i>{{ worklogStatusMeta(item.status).label }}
+                </span>
+              </span>
+            </div>
+          </div>
+          <el-empty v-else description="区间内没有可见的工作日志" :image-size="46" />
+        </section>
+
         <p class="profile-note">
           提示：工时仅统计已确认日志；负责 / 未关闭为当前快照；解决按关闭时负责人归集
           （历史取关闭操作人），重开清除；趋势未完成按期末近似；填写率不含请假。
@@ -1197,6 +1324,155 @@ const projectOption = computed(() => {
   padding: 0;
 }
 
+/* ---------------- 通栏：工作日志（三栏下方，避免挤压三张卡片） ---------------- */
+.block-logs {
+  height: auto;
+  max-height: none;
+  margin-top: 12px;
+  padding-bottom: 10px;
+}
+
+.block-logs :deep(.el-empty) {
+  padding: 10px 0;
+}
+
+.log-list {
+  margin-top: 8px;
+  max-height: 356px;
+  overflow-y: auto;
+}
+
+.log-row {
+  display: grid;
+  grid-template-columns: 88px minmax(96px, 180px) minmax(0, 1fr) 58px 96px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-bottom: 1px dashed var(--pms-line);
+  font-size: 12.5px;
+  color: var(--pms-text-2);
+}
+
+.log-row:last-child {
+  border-bottom: 0;
+}
+
+.log-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 0;
+  padding-bottom: 6px;
+  background: #fbfcff;
+  font-size: 11px;
+  color: var(--pms-text-3);
+}
+
+.log-row.is-clickable {
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background-color 0.16s ease;
+}
+
+.log-row.is-clickable:hover {
+  background: #eef4ff;
+}
+
+.log-row.is-clickable:focus-visible {
+  outline: 2px solid var(--el-color-primary-light-5);
+  outline-offset: -2px;
+}
+
+.log-date {
+  white-space: nowrap;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-project {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--pms-text);
+}
+
+.log-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-right,
+.log-hours {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-hours {
+  font-weight: 500;
+  color: var(--pms-text);
+  white-space: nowrap;
+}
+
+.log-state {
+  display: flex;
+  align-items: center;
+}
+
+.log-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.log-badge i {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.log-badge.is-draft {
+  border-color: #e4e9f1;
+  background: #f3f5f9;
+  color: #5b6b80;
+}
+
+.log-badge.is-submitted {
+  border-color: var(--pms-warn-line);
+  background: var(--pms-warn-weak);
+  color: var(--pms-warn);
+}
+
+.log-badge.is-pending {
+  border-color: var(--pms-purple-line);
+  background: var(--pms-purple-weak);
+  color: var(--pms-purple-text);
+}
+
+.log-badge.is-confirmed {
+  border-color: var(--pms-teal-line);
+  background: var(--pms-ok-weak);
+  color: var(--pms-ok);
+}
+
+.log-badge.is-rejected {
+  border-color: var(--pms-danger-line);
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
 /* 蓝底标签统一加深描边：在职 / 进行中 / 负责 等 */
 :deep(.el-tag.el-tag--primary) {
   border-color: var(--pms-primary);
@@ -1236,11 +1512,27 @@ const projectOption = computed(() => {
     min-height: 300px;
     max-height: 420px;
   }
+
+  .profile-block.block-logs {
+    height: auto;
+    min-height: 0;
+    max-height: none;
+  }
 }
 
 @media (max-width: 768px) {
   .pd-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .log-row {
+    grid-template-columns: 82px minmax(0, 1fr) 50px 88px;
+    gap: 8px;
+  }
+
+  .log-head .log-project,
+  .log-row .log-project {
+    display: none;
   }
 }
 </style>

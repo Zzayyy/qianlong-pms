@@ -1430,6 +1430,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           v-model="customerFilter.keyword"
           class="f-keyword"
           placeholder="名称 / 编码 / 联系人 / 手机"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="searchCustomers"
           @clear="searchCustomers"
@@ -1485,6 +1486,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           v-model="oppFilter.keyword"
           class="f-keyword"
           placeholder="商机名称 / 编号"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="searchOpps"
           @clear="searchOpps"
@@ -1538,6 +1540,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           v-model="reqFilter.keyword"
           class="f-keyword"
           placeholder="需求名称 / 编号"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="searchRequirements"
           @clear="searchRequirements"

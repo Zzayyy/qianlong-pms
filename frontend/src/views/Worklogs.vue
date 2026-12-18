@@ -674,7 +674,7 @@ const rows = ref<WorklogRow[]>([])
 const total = ref(0)
 const listLoading = ref(false)
 const exporting = ref(false)
-const page = reactive({ pageNum: 1, pageSize: 10 })
+const page = reactive({ pageNum: 1, pageSize: 20 })
 
 /** 本周（周一至今天）。 */
 const thisWeekRange = () => {
@@ -698,6 +698,16 @@ const filters = reactive({
   keyword: ''
 })
 
+/** 画像「查看全部」带入的提交人筛选（仅团队日志生效）。 */
+const authorId = ref('')
+const authorName = ref('')
+
+const clearAuthorFilter = () => {
+  authorId.value = ''
+  authorName.value = ''
+  searchLogs()
+}
+
 /** 日期快捷筛选：今日 / 本周（默认） / 本月，手动改日期即视为自定义。 */
 type DatePreset = 'day' | 'week' | 'month'
 const datePreset = ref<DatePreset | ''>('week')
@@ -708,8 +718,14 @@ const listDates = (): (string | undefined)[] => {
   return [range[0], range[1]]
 }
 
-/** 快捷日期：写入区间后立即查询。 */
+/** 快捷日期：写入区间后立即查询；再次点击当前快捷项则取消日期筛选（看全部日期）。 */
 const applyPreset = (preset: DatePreset) => {
+  if (datePreset.value === preset) {
+    datePreset.value = ''
+    filters.dateRange = []
+    searchLogs()
+    return
+  }
   datePreset.value = preset
   if (preset === 'day') {
     const today = localToday()
@@ -732,7 +748,9 @@ const onRangePicked = () => {
 const MEETING_LOG_TYPES = 'MEETING,MEETING_COMPANY,MEETING_DEPT,MEETING_EXTERNAL,MEETING_PROJECT'
 const EFFECTIVE_STATUS = 'SUBMITTED,PENDING_APPROVE,CONFIRMED'
 
+let logsSeq = 0
 const loadLogs = async () => {
+  const seq = ++logsSeq
   listLoading.value = true
   try {
     const [dateFrom, dateTo] = listDates()
@@ -754,16 +772,21 @@ const loadLogs = async () => {
     if (tab.value === 'team') {
       // 团队日志只看已生效的日志，草稿仍仅作者可见
       params.status = EFFECTIVE_STATUS
-      params.excludeUserId = currentUserId.value || undefined
+      if (authorId.value) {
+        params.userId = authorId.value
+      } else {
+        params.excludeUserId = currentUserId.value || undefined
+      }
     }
     const data = await listWorklogs(params)
+    if (seq !== logsSeq) return
     rows.value = (data.list || []) as unknown as WorklogRow[]
     total.value = Number(data.total || 0)
     markLoaded()
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
   } finally {
-    listLoading.value = false
+    if (seq === logsSeq) listLoading.value = false
   }
 }
 
@@ -781,10 +804,16 @@ const emptyText = computed(() => {
 
 const resetFilters = () => {
   const isMeeting = tab.value === 'meeting'
-  datePreset.value = isMeeting ? 'month' : 'week'
-  filters.dateRange = isMeeting ? monthRange() : thisWeekRange()
   filters.projectId = ''
   filters.keyword = ''
+  if (tab.value === 'team' && authorId.value) {
+    // 画像带入的提交人筛选：重置只清日期/项目/关键词，保留提交人，日期回到不限
+    datePreset.value = ''
+    filters.dateRange = []
+  } else {
+    datePreset.value = isMeeting ? 'month' : 'week'
+    filters.dateRange = isMeeting ? monthRange() : thisWeekRange()
+  }
   searchLogs()
 }
 
@@ -807,8 +836,9 @@ const applyMeetingRange = () => {
   filters.projectId = ''
 }
 
-const switchTab = (key: TabKey) => {
-  if (tab.value === key) return
+/** 仅切换页签及对应筛选状态，不触发列表加载（由调用方决定何时加载）。 */
+const prepareTab = (key: TabKey): boolean => {
+  if (tab.value === key) return false
   if (tab.value === 'meeting' && filtersBeforeMeeting) {
     datePreset.value = filtersBeforeMeeting.preset
     filters.dateRange = filtersBeforeMeeting.range
@@ -817,6 +847,11 @@ const switchTab = (key: TabKey) => {
   }
   tab.value = key
   if (key === 'meeting') applyMeetingRange()
+  return true
+}
+
+const switchTab = (key: TabKey) => {
+  if (!prepareTab(key)) return
   page.pageNum = 1
   loadLogs()
 }
@@ -848,15 +883,25 @@ const authorLabel = (row: any) =>
 const rowProjectList = (row: any) => (row.projects?.length ? row.projects : [])
 const rowProjectText = (row: any) => {
   const list = rowProjectList(row)
-  if (!list.length) return row.projectName || '非项目'
-  return list.map((item: any) => item.projectName || '未知项目').join('、')
+  const base = !list.length
+    ? row.projectName || '非项目'
+    : list.map((item: any) => item.projectName || '未知项目').join('、')
+  // 关联 Bug / 生产问题的日志带上问题编号，避免列表里只看到项目名找不到对应问题
+  if (row.issueId && row.issueNo) return `${base} · ${row.issueNo}`
+  return base
 }
 const rowProjectTitle = (row: any) => {
   const list = rowProjectList(row)
-  if (!list.length) return row.projectName || ''
-  return list
-    .map((item: any) => `${item.projectName || '未知项目'} ${Number(item.hours || 0)}h`)
-    .join('，')
+  const base = !list.length
+    ? row.projectName || ''
+    : list
+        .map((item: any) => `${item.projectName || '未知项目'} ${Number(item.hours || 0)}h`)
+        .join('，')
+  if (row.issueId) {
+    const issue = [row.issueNo, row.issueTitle].filter(Boolean).join(' ')
+    if (issue) return base ? `${base} · ${issue}` : issue
+  }
+  return base
 }
 
 /* ------------------------------ 选项与项目列表 ------------------------------ */
@@ -1025,7 +1070,11 @@ const targetsOfRow = (row: RailRow): WorklogDayTarget[] => {
   }
   const projectId = String(row.project?.id || '')
   return dayTargets.value.filter(
-    (item) => String(item.projectId || '0') !== '0' && String(item.projectId) === projectId
+    (item) =>
+      // 项目和问题是两个对象：关联问题的日志只算到问题行，不再让项目行重复显示「已写」
+      String(item.issueId || '0') === '0' &&
+      String(item.projectId || '0') !== '0' &&
+      String(item.projectId) === projectId
   )
 }
 
@@ -1039,6 +1088,59 @@ const writtenText = (row: RailRow) => {
 }
 
 const writtenCount = computed(() => dayTargets.value.length)
+
+/** 某对象最近一次填写的日期（按本人最近日志匹配对象，会议不参与排序）。 */
+const railRecentDate = (row: RailRow) => {
+  if (row.kind === 'MEETING') return ''
+  const logs = sortedMyLogs.value
+  if (row.issue) {
+    const issueId = String(row.issue.id)
+    const hit = logs.find(
+      (log) => String(log.issueId || '0') !== '0' && String(log.issueId) === issueId
+    )
+    return hit ? String(hit.logDate || '') : ''
+  }
+  const projectId = String(row.project?.id || '')
+  if (!projectId) return ''
+  const hit = logs.find((log) => {
+    if (String(log.issueId || '0') !== '0') return false
+    if (String(log.logType || 'PROJECT').toUpperCase() !== 'PROJECT') return false
+    const ids = [
+      String(log.projectId || ''),
+      ...((log.projects || []) as any[]).map((entry) => String(entry.projectId || ''))
+    ]
+    return ids.includes(projectId)
+  })
+  return hit ? String(hit.logDate || '') : ''
+}
+
+/**
+ * 左栏排序：会议固定顶部；其余对象中，
+ * 1）最近填写过且当前日期还没写的置顶（最近填的靠前）；
+ * 2）当前日期已写的紧随其后；
+ * 3）其余保持原分类顺序，项目多时常用对象不用翻。
+ */
+const orderedRailRows = computed<RailRow[]>(() => {
+  const base = railRows.value
+  const head = base.filter((row) => row.kind === 'MEETING')
+  const rest = base.filter((row) => row.kind !== 'MEETING')
+  const ranked = rest.map((row, index) => {
+    const recent = railRecentDate(row)
+    const written = targetsOfRow(row).length > 0
+    return {
+      row,
+      index,
+      recent,
+      rank: !written && recent ? 0 : written ? 1 : 2
+    }
+  })
+  ranked.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank
+    if (a.recent !== b.recent) return String(b.recent).localeCompare(String(a.recent))
+    return a.index - b.index
+  })
+  return [...head, ...ranked.map((item) => item.row)]
+})
 
 /** 当日已填清单：类型 + 对象名 + 工时，点条目打开日志详情。 */
 const dayRows = computed(() =>
@@ -1363,6 +1465,282 @@ const dayStrip = computed(() => {
   }
 })
 
+/** 补填窗口日期条：前 N 天（不含今天）的已填 / 未填状态，点击即可切换补填日期。 */
+const backfillDays = computed(() => {
+  const maxDays = Math.max(Number(options.value.backfillMaxDays ?? 5), 0)
+  const today = localToday()
+  const [year, month, day] = today.split('-').map(Number)
+  const base = new Date(year, (month || 1) - 1, day || 1)
+  const byDate = new Map(heatmapDays.value.map((item) => [item.date, item]))
+  const weekNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+  const items: {
+    date: string
+    label: string
+    weekday: string
+    filled: boolean
+    hours: number
+  }[] = []
+  for (let offset = 1; offset <= maxDays; offset += 1) {
+    const current = shiftDate(base, -offset)
+    const date = isoOf(current)
+    const point = byDate.get(date)
+    const count = Number(point?.count || 0)
+    items.push({
+      date,
+      label: offset === 1 ? '昨天' : date.slice(5),
+      weekday: weekNames[current.getDay()],
+      filled: count > 0,
+      hours: Math.round(Number(point?.hours || 0) * 10) / 10
+    })
+  }
+  return items
+})
+
+/** 前 N 天里还有未填的日期才显示补填条；全部已填时隐藏（今天是否已填不影响判断）。 */
+const hasMissingBackfill = computed(() => backfillDays.value.some((day) => !day.filled))
+
+const pickBackfillDate = (date: string) => {
+  if (!date) return
+  if (form.logDate === date) {
+    // 再次点击已选中的补填日期：取消选择，回到今天
+    const today = localToday()
+    if (form.logDate !== today) {
+      form.logDate = today
+      loadDaySummary()
+    }
+    return
+  }
+  if (!canBackfill(date)) {
+    ElMessage.warning(
+      `该日期已超出 ${options.value.backfillMaxDays} 天补填窗口，请联系项目经理处理`
+    )
+    return
+  }
+  form.logDate = date
+  loadDaySummary()
+}
+
+const backfillDayTitle = (day: {
+  date: string
+  weekday: string
+  filled: boolean
+  hours: number
+}) => {
+  const base = `${day.date} ${day.weekday} · ${day.filled ? `已填 ${day.hours}h` : '未填'}`
+  return form.logDate === day.date ? `${base} · 再次点击取消，回到今天` : base
+}
+
+/* ------------------------------ 写日志辅助：承接上次 / 复制上次 / 常用短语 / 工时快捷 ------------------------------ */
+const HOUR_PRESETS = [0.5, 1, 2, 4, 8]
+
+const currentHours = computed(() =>
+  isProjectType(form.logType)
+    ? Number(form.items[0]?.hours || 0)
+    : Number(form.totalHours || 0)
+)
+
+/** 编辑已有日志时，当日汇总里已包含这条的工时，算「剩余」要扣掉避免重复计算。 */
+const editingSavedHours = computed(() => {
+  if (formMode.value !== 'edit' || !form.id) return 0
+  const saved = dayTargets.value.find((item) => String(item.worklogId) === String(form.id))
+  return Number(saved?.hours || 0)
+})
+
+/** 按今日预警工时算还能填多少（已填合计含其他日志，不含当前未保存的输入）。 */
+const remainingHours = computed(() => {
+  const warn = Number(dayStrip.value.warn || options.value.warnHours || 8)
+  const used = Math.max(Number(dayStrip.value.hours || 0) - editingSavedHours.value, 0)
+  const remain = Math.round((warn - used) * 10) / 10
+  return remain > 0 ? remain : 0
+})
+
+const setHoursQuick = (hours: number) => {
+  const max = Number(options.value.maxHours || 24)
+  const value = Math.min(Math.max(Number(hours) || 0, 0), max)
+  if (isProjectType(form.logType)) {
+    if (!form.items.length) return
+    form.items[0].hours = value
+  } else {
+    form.totalHours = value
+  }
+}
+
+const onHoursPresetChange = (value: string | number | boolean | undefined) => {
+  if (value === undefined) return
+  setHoursQuick(Number(value))
+}
+
+/** 最近本人日志：仅用于「带入上次计划」「复制上次内容」的本地匹配，不新增后端接口。 */
+const myRecentLogs = ref<any[]>([])
+
+const loadMyRecentLogs = async () => {
+  if (!canCreate.value) return
+  try {
+    const data = await listWorklogs({ scope: 'mine', pageNum: 1, pageSize: 50 })
+    myRecentLogs.value = (data.list || []) as unknown as any[]
+  } catch {
+    myRecentLogs.value = []
+  }
+}
+
+/** 按日期、ID 倒序，保证「上次」取到的是最近一条（后端已倒序，这里兜底）。 */
+const sortedMyLogs = computed(() =>
+  [...myRecentLogs.value].sort((a, b) => {
+    const dateCmp = String(b.logDate || '').localeCompare(String(a.logDate || ''))
+    if (dateCmp !== 0) return dateCmp
+    return String(b.id || '').localeCompare(String(a.id || ''))
+  })
+)
+
+/** 当前日期（含当天此前）且排除正在编辑的这条。 */
+const candidateLogs = computed(() => {
+  const curDate = String(form.logDate || '')
+  return sortedMyLogs.value.filter(
+    (row) =>
+      String(row.id) !== String(form.id || '') &&
+      String(row.logDate || '') <= curDate
+  )
+})
+
+/** 上一次（严格早于当前日期）有内容的「明日计划」，按最近一天汇总去重。 */
+const lastPlan = computed(() => {
+  const curDate = String(form.logDate || '')
+  const rows = candidateLogs.value.filter(
+    (row) => String(row.logDate || '') < curDate && String(row.plan || '').trim()
+  )
+  if (!rows.length) return null
+  const latestDate = String(rows[0].logDate || '')
+  const texts: string[] = []
+  rows
+    .filter((row) => String(row.logDate || '') === latestDate)
+    .forEach((row) => {
+      const text = String(row.plan || '').trim()
+      if (text && !texts.includes(text)) texts.push(text)
+    })
+  return texts.length ? { date: latestDate, text: texts.join('\n') } : null
+})
+
+/** 同对象（项目 / 问题 / 会议类型）最近一条有填写内容的日志。 */
+const lastObjectLog = computed(() => {
+  if (!pickedCount.value) return null
+  const rows = candidateLogs.value.filter((row) => String(row.content || '').trim())
+  if (!rows.length) return null
+  if (!isProjectType(form.logType)) {
+    const type = String(form.logType || '').toUpperCase()
+    return rows.find((row) => String(row.logType || '').toUpperCase() === type) || null
+  }
+  const item = form.items[0]
+  if (!item) return null
+  if (item.issueId) {
+    return (
+      rows.find(
+        (row) =>
+          String(row.issueId || '0') !== '0' && String(row.issueId) === String(item.issueId)
+      ) || null
+    )
+  }
+  const projectId = String(item.projectId || '')
+  if (!projectId) return null
+  return (
+    rows.find((row) => {
+      if (String(row.issueId || '0') !== '0') return false
+      if (String(row.logType || 'PROJECT').toUpperCase() !== 'PROJECT') return false
+      const ids = [
+        String(row.projectId || ''),
+        ...((row.projects || []) as any[]).map((entry) => String(entry.projectId || ''))
+      ]
+      return ids.includes(projectId)
+    }) || null
+  )
+})
+
+const appendFieldText = (field: 'content' | 'plan', text: string) => {
+  const incoming = String(text || '').trim()
+  if (!incoming) return
+  const current = String(form[field] || '').trim()
+  form[field] = current ? `${current}\n${incoming}` : incoming
+}
+
+const applyLastPlan = () => {
+  if (!lastPlan.value) return
+  appendFieldText('content', lastPlan.value.text)
+  ElMessage.success(`已带入 ${lastPlan.value.date} 的明日计划`)
+}
+
+const applyLastObjectContent = () => {
+  const row = lastObjectLog.value
+  if (!row) return
+  appendFieldText('content', String(row.content || ''))
+  ElMessage.success(`已复制 ${row.logDate} 的填写内容`)
+}
+
+const fillPlanNone = () => {
+  const current = String(form.plan || '').trim()
+  if (!current) {
+    form.plan = '暂无'
+    return
+  }
+  if (!current.includes('暂无')) form.plan = `${current}\n暂无`
+}
+
+/** 个人常用短语：按账号缓存在本地，先在本地管理（新增 / 删除 / 点击插入）。 */
+const PHRASE_STORAGE_PREFIX = 'pms:worklog:phrases:'
+const DEFAULT_PHRASES = ['需求评审', '联调', '问题排查', '上线支持']
+const phraseDraft = ref('')
+const phrases = ref<string[]>([])
+
+const phraseStorageKey = () => `${PHRASE_STORAGE_PREFIX}${currentUserId.value || 'guest'}`
+
+const loadPhrases = () => {
+  try {
+    const raw = localStorage.getItem(phraseStorageKey())
+    if (raw === null) {
+      phrases.value = [...DEFAULT_PHRASES]
+      return
+    }
+    const parsed = JSON.parse(raw)
+    phrases.value = Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      : []
+  } catch {
+    phrases.value = [...DEFAULT_PHRASES]
+  }
+}
+
+const savePhrases = () => {
+  try {
+    localStorage.setItem(phraseStorageKey(), JSON.stringify(phrases.value))
+  } catch {
+    /* 本地存储不可用时仅本次会话生效 */
+  }
+}
+
+const addPhrase = () => {
+  const text = phraseDraft.value.trim()
+  if (!text) return
+  if (phrases.value.includes(text)) {
+    ElMessage.info('该短语已存在')
+    phraseDraft.value = ''
+    return
+  }
+  if (phrases.value.length >= 20) {
+    ElMessage.warning('最多保存 20 条常用短语')
+    return
+  }
+  phrases.value.unshift(text)
+  phraseDraft.value = ''
+  savePhrases()
+}
+
+const removePhrase = (index: number) => {
+  phrases.value.splice(index, 1)
+  savePhrases()
+}
+
+const insertPhrase = (field: 'content' | 'plan', text: string) => {
+  appendFieldText(field, text)
+}
+
 const validateForm = () => {
   if (!form.logDate) {
     ElMessage.warning('请选择日期')
@@ -1382,7 +1760,7 @@ const validateForm = () => {
     return false
   }
   if (!form.content.trim()) {
-    ElMessage.warning('请填写工作内容')
+    ElMessage.warning(isMeetingType(form.logType) ? '请填写会议内容' : '请填写工作内容')
     return false
   }
   if (!isMeetingType(form.logType) && !form.plan.trim()) {
@@ -1540,8 +1918,34 @@ const readTabQuery = (): TabKey | '' => {
   return TAB_KEYS.includes(value as TabKey) ? (value as TabKey) : ''
 }
 
+const readQueryText = (key: string) => {
+  const raw = route.query[key]
+  return String((Array.isArray(raw) ? raw[0] : raw) || '')
+}
+
+/** 画像「查看全部」：本人落「我的日志」，他人落「团队日志」并带提交人筛选与日期范围。 */
+const applyPersonQuery = async (): Promise<boolean> => {
+  const targetUserId = readQueryText('userId')
+  if (!targetUserId) return false
+  const isSelf = targetUserId === currentUserId.value
+  const targetTab: TabKey = isSelf ? 'mine' : 'team'
+  prepareTab(targetTab)
+  authorId.value = isSelf ? '' : targetUserId
+  authorName.value = isSelf ? '' : readQueryText('userName')
+  const dateFrom = readQueryText('dateFrom')
+  const dateTo = readQueryText('dateTo')
+  // 画像「查看全部」不带日期：清空日期筛选，展示该成员全部日志；显式带区间时才按区间过滤
+  filters.dateRange = dateFrom && dateTo ? [dateFrom, dateTo] : []
+  datePreset.value = ''
+  page.pageNum = 1
+  await loadLogs()
+  await router.replace({ path: route.path, query: {} })
+  return true
+}
+
 /** 处理站内通知/待办跳转：指定页签、日志详情或催办抽屉。 */
 const handleNoticeQuery = async () => {
+  if (await applyPersonQuery()) return
   const tabQuery = readTabQuery()
   if (tabQuery) {
     switchTab(tabQuery)
@@ -1572,7 +1976,16 @@ const handleNoticeQuery = async () => {
 }
 
 watch(
-  () => [route.query.worklogId, route.query.reminders, route.query.tab, route.query.create],
+  () => [
+    route.query.worklogId,
+    route.query.reminders,
+    route.query.tab,
+    route.query.create,
+    route.query.userId,
+    route.query.userName,
+    route.query.dateFrom,
+    route.query.dateTo
+  ],
   () => handleNoticeQuery()
 )
 
@@ -1698,6 +2111,7 @@ const removeComment = async (comment: WorklogComment) => {
 const refreshAll = async () => {
   await Promise.all([
     loadLogs(),
+    loadMyRecentLogs(),
     loadSummary(),
     loadReminderBadge(),
     loadDaySummary(),
@@ -1733,7 +2147,8 @@ const exportLogs = async () => {
       keyword: filters.keyword.trim() || undefined,
       dateFrom,
       dateTo,
-      excludeUserId: tab.value === 'team' ? currentUserId.value || undefined : undefined
+      excludeUserId:
+        tab.value === 'team' && !authorId.value ? currentUserId.value || undefined : undefined
     }
     if (tab.value === 'meeting') {
       params.status = EFFECTIVE_STATUS
@@ -1743,6 +2158,7 @@ const exportLogs = async () => {
     }
     if (tab.value === 'team') {
       params.status = EFFECTIVE_STATUS
+      if (authorId.value) params.userId = authorId.value
     }
     await exportWorklogs(params)
     ElMessage.success('导出已开始')
@@ -1838,6 +2254,7 @@ const runDetailAction = async (action: string, payload: Record<string, unknown> 
 onMounted(() => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
+  loadPhrases()
   const initialTab = readTabQuery()
   if (initialTab) {
     // 直接带 ?tab=meeting 进入时也按本月展示
@@ -1847,6 +2264,7 @@ onMounted(() => {
   Promise.all([
     loadOptions(),
     loadLogs(),
+    loadMyRecentLogs(),
     loadSummary(),
     loadReminderBadge(),
     loadDaySummary(),
@@ -1938,7 +2356,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="rail-head">
           <h3>我的工作</h3>
           <span class="rail-count" title="只列出进行中的项目与未关闭的 Bug / 生产问题">
-            {{ railRows.length }} 条<template v-if="writtenCount"> · 已写 {{ writtenCount }}</template>
+            {{ orderedRailRows.length }} 条<template v-if="writtenCount"> · 已写 {{ writtenCount }}</template>
           </span>
         </div>
         <el-input
@@ -1950,7 +2368,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         />
         <div v-loading="railLoading" class="rail-list">
           <div
-            v-for="row in railRows"
+            v-for="row in orderedRailRows"
             :key="row.key"
             class="rail-item"
             :class="{ 'is-active': isRowPicked(row) }"
@@ -1981,7 +2399,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               {{ RAIL_KIND_LABEL[row.kind] }}
             </span>
           </div>
-          <div v-if="!railRows.length" class="rail-empty">
+          <div v-if="!orderedRailRows.length" class="rail-empty">
             {{ railKeyword ? '没有匹配的对象' : '暂无可填报的项目或问题' }}
           </div>
         </div>
@@ -2019,23 +2437,53 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </div>
             <!-- 日期 + 工时 + 会议类型 + 风险：对象已在左栏「我的工作」选定，这里不再重复选 -->
             <div v-if="form.items.length || !isProjectType(form.logType)" class="field meta-hours">
-              <label>工时 <em>*</em></label>
-              <el-input-number
-                v-if="form.items.length"
-                v-model="form.items[0].hours"
-                :step="Number(options.step || 0.5)"
-                :min="0"
-                :max="Number(options.maxHours || 24)"
-                controls-position="right"
-              />
-              <el-input-number
-                v-else
-                v-model="form.totalHours"
-                :step="Number(options.step || 0.5)"
-                :min="0"
-                :max="Number(options.maxHours || 24)"
-                controls-position="right"
-              />
+              <div class="field-label">
+                <label>工时 <em>*</em></label>
+                <span v-if="remainingHours > 0" class="field-ops field-ops--links">
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    :title="`今日已填 ${dayStrip.hours}h，按 ${dayStrip.warn}h 预警线补齐剩余工时`"
+                    @click="setHoursQuick(remainingHours)"
+                  >
+                    补满剩余 {{ remainingHours }}h
+                  </el-button>
+                </span>
+              </div>
+              <div class="hours-control">
+                <el-input-number
+                  v-if="form.items.length"
+                  v-model="form.items[0].hours"
+                  :step="Number(options.step || 0.5)"
+                  :min="0"
+                  :max="Number(options.maxHours || 24)"
+                  controls-position="right"
+                />
+                <el-input-number
+                  v-else
+                  v-model="form.totalHours"
+                  :step="Number(options.step || 0.5)"
+                  :min="0"
+                  :max="Number(options.maxHours || 24)"
+                  controls-position="right"
+                />
+                <el-radio-group
+                  :model-value="currentHours"
+                  size="small"
+                  class="hours-quick"
+                  aria-label="工时快捷选项"
+                  @change="onHoursPresetChange"
+                >
+                  <el-radio-button
+                    v-for="hours in HOUR_PRESETS"
+                    :key="hours"
+                    :value="hours"
+                  >
+                    {{ hours }}h
+                  </el-radio-button>
+                </el-radio-group>
+              </div>
             </div>
             <div v-if="isMeetingType(form.logType)" class="field meta-meeting">
               <label>会议类型 <em>*</em></label>
@@ -2052,20 +2500,202 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
         </div>
 
+        <!-- 补填窗口：前 N 天有未填日期时才出现，标出已填 / 未填，点一下直接切换补填日期 -->
+        <div v-if="formMode === 'create' && hasMissingBackfill" class="fill-days">
+          <span class="fill-days-label">补填日期</span>
+          <div class="fill-days-list">
+            <button
+              v-for="day in backfillDays"
+              :key="day.date"
+              type="button"
+              class="fill-day"
+              :class="{
+                'is-active': form.logDate === day.date,
+                'is-filled': day.filled
+              }"
+              :title="backfillDayTitle(day)"
+              @click="pickBackfillDate(day.date)"
+            >
+              <span class="fill-day-name">{{ day.label }}</span>
+              <span class="fill-day-state">
+                <i aria-hidden="true"></i>
+                {{ day.filled ? '已填' : '未填' }}
+              </span>
+            </button>
+          </div>
+        </div>
+
         <div class="form-grid">
           <div class="field" :class="isMeetingType(form.logType) ? 'span-full' : 'span-3'">
-            <label>工作内容 <em>*</em></label>
+            <div class="field-label">
+              <label>{{ isMeetingType(form.logType) ? '会议内容' : '工作内容' }} <em>*</em></label>
+              <span class="field-ops field-ops--links">
+                <el-button
+                  v-if="!isMeetingType(form.logType)"
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="!lastPlan"
+                  :title="lastPlan ? `带入 ${lastPlan.date} 的明日计划` : '暂无历史明日计划可带入'"
+                  @click="applyLastPlan"
+                >
+                  带入上次计划
+                </el-button>
+                <el-button
+                  v-if="pickedCount"
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="!lastObjectLog"
+                  :title="
+                    lastObjectLog ? `复制 ${lastObjectLog.logDate} 的填写内容` : '暂无该对象的历史日志'
+                  "
+                  @click="applyLastObjectContent"
+                >
+                  复制上次内容
+                </el-button>
+                <el-popover placement="bottom-end" :width="272" trigger="click">
+                  <template #reference>
+                    <el-button link type="primary" size="small" title="插入个人常用短语">
+                      常用短语
+                    </el-button>
+                  </template>
+                  <div class="phrase-panel">
+                    <div class="phrase-head">
+                      <span>常用短语</span>
+                      <span>点击插入到{{ isMeetingType(form.logType) ? '会议内容' : '工作内容' }}</span>
+                    </div>
+                    <div v-if="phrases.length" class="phrase-list">
+                      <span
+                        v-for="(phrase, index) in phrases"
+                        :key="`${phrase}-${index}`"
+                        class="phrase-tag"
+                      >
+                        <button
+                          type="button"
+                          class="phrase-insert"
+                          :title="phrase"
+                          @click="insertPhrase('content', phrase)"
+                        >
+                          {{ phrase }}
+                        </button>
+                        <button
+                          type="button"
+                          class="phrase-remove"
+                          aria-label="删除短语"
+                          title="删除这条短语"
+                          @click="removePhrase(index)"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                    <p v-else class="phrase-empty">还没有常用短语，在下方添加一条</p>
+                    <div class="phrase-add">
+                      <el-input
+                        v-model="phraseDraft"
+                        size="small"
+                        maxlength="60"
+                        placeholder="新增常用短语，回车保存"
+                        @keyup.enter="addPhrase"
+                      />
+                      <el-button
+                        size="small"
+                        type="primary"
+                        :disabled="!phraseDraft.trim()"
+                        @click="addPhrase"
+                      >
+                        添加
+                      </el-button>
+                    </div>
+                  </div>
+                </el-popover>
+              </span>
+            </div>
             <el-input
               v-model="form.content"
               type="textarea"
               :rows="12"
               maxlength="1000"
               show-word-limit
-              placeholder="今天完成了什么？写清产出与结果"
+              :placeholder="
+                isMeetingType(form.logType)
+                  ? '会议讨论了什么？写清要点与结论'
+                  : '今天完成了什么？写清产出与结果'
+              "
             />
           </div>
           <div v-if="!isMeetingType(form.logType)" class="field span-3">
-            <label>明日计划 <em>*</em></label>
+            <div class="field-label">
+              <label>明日计划 <em>*</em></label>
+              <span class="field-ops field-ops--links">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  title="没有计划时一键填入「暂无」"
+                  @click="fillPlanNone"
+                >
+                  填「暂无」
+                </el-button>
+                <el-popover placement="bottom-end" :width="272" trigger="click">
+                  <template #reference>
+                    <el-button link type="primary" size="small" title="插入个人常用短语">
+                      常用短语
+                    </el-button>
+                  </template>
+                  <div class="phrase-panel">
+                    <div class="phrase-head">
+                      <span>常用短语</span>
+                      <span>点击插入到明日计划</span>
+                    </div>
+                    <div v-if="phrases.length" class="phrase-list">
+                      <span
+                        v-for="(phrase, index) in phrases"
+                        :key="`${phrase}-${index}`"
+                        class="phrase-tag"
+                      >
+                        <button
+                          type="button"
+                          class="phrase-insert"
+                          :title="phrase"
+                          @click="insertPhrase('plan', phrase)"
+                        >
+                          {{ phrase }}
+                        </button>
+                        <button
+                          type="button"
+                          class="phrase-remove"
+                          aria-label="删除短语"
+                          title="删除这条短语"
+                          @click="removePhrase(index)"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                    <p v-else class="phrase-empty">还没有常用短语，在下方添加一条</p>
+                    <div class="phrase-add">
+                      <el-input
+                        v-model="phraseDraft"
+                        size="small"
+                        maxlength="60"
+                        placeholder="新增常用短语，回车保存"
+                        @keyup.enter="addPhrase"
+                      />
+                      <el-button
+                        size="small"
+                        type="primary"
+                        :disabled="!phraseDraft.trim()"
+                        @click="addPhrase"
+                      >
+                        添加
+                      </el-button>
+                    </div>
+                  </div>
+                </el-popover>
+              </span>
+            </div>
             <el-input
               v-model="form.plan"
               type="textarea"
@@ -2225,10 +2855,26 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
 
       <div class="filter-row">
+        <div v-if="tab === 'team' && authorId" class="author-filter">
+          <span class="author-filter-label">提交人</span>
+          <b class="author-filter-name" :title="authorName || authorId">
+            {{ authorName || authorId }}
+          </b>
+          <button
+            type="button"
+            class="author-filter-clear"
+            aria-label="清除提交人筛选"
+            title="取消按提交人筛选"
+            @click="clearAuthorFilter"
+          >
+            <X :size="14" :stroke-width="2" />
+          </button>
+        </div>
         <div class="date-presets" role="group" aria-label="日期快捷筛选">
           <button
             type="button"
             :class="{ 'is-active': datePreset === 'day' }"
+            :title="datePreset === 'day' ? '再次点击取消日期筛选' : '只看今天'"
             @click="applyPreset('day')"
           >
             今日
@@ -2236,6 +2882,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <button
             type="button"
             :class="{ 'is-active': datePreset === 'week' }"
+            :title="datePreset === 'week' ? '再次点击取消日期筛选' : '只看本周'"
             @click="applyPreset('week')"
           >
             本周
@@ -2243,6 +2890,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <button
             type="button"
             :class="{ 'is-active': datePreset === 'month' }"
+            :title="datePreset === 'month' ? '再次点击取消日期筛选' : '只看本月'"
             @click="applyPreset('month')"
           >
             本月
@@ -3233,6 +3881,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   min-width: 0;
 }
 
+/* 标签行统一固定高度，保证日期/工时/会议类型/风险下方控件顶边严格对齐 */
+.log-meta .field > label,
+.log-meta .field-label {
+  height: 20px;
+  line-height: 20px;
+}
+
 /* 控件统一 34px 高：日期、工时、关联对象、开关的顶边与底边都在同一条线上 */
 .log-meta :deep(.el-input__wrapper),
 .log-meta :deep(.el-select__wrapper) {
@@ -3261,14 +3916,128 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   flex: none;
 }
 
-.log-meta .meta-meeting :deep(.el-radio-button__inner) {
-  padding: 8px 12px;
+/* 会议类型与工时快捷统一为同款分段单选：与 34px 输入框等高，缩短切选中动画避免点选迟滞 */
+.log-meta .meta-meeting :deep(.el-radio-button__inner),
+.log-meta .hours-quick :deep(.el-radio-button__inner) {
+  padding: 11px 12px;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
-/* 会议等非项目日志没有明细，工时在顶部单独填 */
+/* 会议等非项目日志没有明细，工时在顶部单独填；快捷值与会议类型统一为同款分段单选 */
 .log-meta .meta-hours {
+  flex: 0 1 auto;
+  min-width: 130px;
+  max-width: 100%;
+}
+
+.hours-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.log-meta .meta-hours .hours-control :deep(.el-input-number) {
   flex: none;
-  width: 130px;
+  width: 120px;
+}
+
+/* 补填日期条：近 N 天快捷切换，已填 / 未填 / 今天一眼可见 */
+.fill-days {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 14px;
+  min-width: 0;
+}
+
+.fill-days-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--pms-text-3);
+  white-space: nowrap;
+}
+
+.fill-days-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fill-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--pms-line);
+  border-radius: 999px;
+  background: var(--pms-surface);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--pms-text-2);
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.fill-day:hover {
+  border-color: var(--pms-brand-line);
+  background: #f8faff;
+}
+
+.fill-day-name {
+  font-weight: 500;
+  color: var(--pms-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fill-day-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--pms-text-3);
+  white-space: nowrap;
+}
+
+.fill-day-state i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c4ccd8;
+}
+
+.fill-day.is-filled .fill-day-state {
+  color: var(--pms-ok);
+}
+
+.fill-day.is-filled .fill-day-state i {
+  background: var(--pms-teal);
+}
+
+.fill-day.is-active {
+  border-color: var(--pms-primary);
+  background: var(--pms-primary-weak);
+  box-shadow: 0 0 0 2px rgba(53, 109, 243, 0.1);
+}
+
+.fill-day.is-active .fill-day-name {
+  font-weight: 600;
+  color: var(--pms-primary-deep);
 }
 
 /* 本周工时分布（移到底部）：左侧统计与项目工时，右侧热力图 */
@@ -3862,6 +4631,56 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   margin-bottom: 14px;
 }
 
+/* 画像「查看全部」带入的提交人筛选：参考问题列表的指定人员筛选条 */
+.author-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: var(--pms-radius-sm);
+  background: var(--pms-primary-weak);
+  font-size: 13px;
+  color: var(--pms-primary-deep);
+}
+
+.author-filter-label {
+  color: var(--pms-primary-deep);
+  opacity: 0.72;
+}
+
+.author-filter-name {
+  max-width: 180px;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--pms-primary-deep);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author-filter-clear {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pms-primary-deep);
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.author-filter-clear:hover {
+  background: rgba(53, 109, 243, 0.14);
+  color: var(--pms-primary-strong);
+}
+
 /* 日期快捷：独立胶囊，不用页签那套方框，避免和「我的日志 / 团队日志」撞脸 */
 .date-presets {
   display: inline-flex;
@@ -4197,6 +5016,117 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 填写区字段标题右侧的文字入口：与标签基线对齐、不撑高标题行 */
+.field-ops--links {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 4px;
+}
+
+.field-ops--links :deep(.el-button) {
+  height: auto;
+  margin-left: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 常用短语浮层：列表可滚动，底部新增 */
+.phrase-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.phrase-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.phrase-head span:last-child {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--pms-text-3);
+}
+
+.phrase-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 156px;
+  overflow-y: auto;
+}
+
+.phrase-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  overflow: hidden;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: #f8faff;
+}
+
+.phrase-insert {
+  max-width: 170px;
+  height: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--pms-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.phrase-insert:hover {
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.phrase-remove {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--pms-line);
+  background: transparent;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--pms-text-3);
+  cursor: pointer;
+}
+
+.phrase-remove:hover {
+  background: var(--pms-danger-weak);
+  color: var(--pms-danger);
+}
+
+.phrase-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.phrase-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phrase-add :deep(.el-input) {
+  flex: 1;
 }
 
 .field-tip {

@@ -35,6 +35,10 @@ from pms.worklog.rules import WorklogStatus, workdays_between
 _MAX_RANGE_DAYS = 366
 #: 列表类数据在画像里只给最近 N 条，完整列表走原列表页。
 _RECENT_LIMIT = 20
+#: 画像内日志摘要展示条数（完整列表跳工作日志页按人筛选）。
+_WORKLOG_PREVIEW_LIMIT = 20
+#: 他人日志仅返回已生效状态（与团队日志口径一致）；本人可看草稿/驳回。
+_EFFECTIVE_WORKLOG_STATUSES = "SUBMITTED,PENDING_APPROVE,CONFIRMED"
 
 
 def _as_date(value: object) -> date | None:
@@ -415,6 +419,72 @@ async def _log_quality(
         if submitted_days
         else 0.0,
     }
+
+
+async def _worklog_block(
+    session: AsyncSession,
+    context: AuthContext,
+    user_id: int,
+    start: date,
+    end: date,
+) -> dict[str, object] | None:
+    """画像内的日志下钻：按日志可见性过滤后返回条数与最近 N 条。
+
+    - 无 `worklog:view` 权限时不返回该块；
+    - 本人可看区间内全部状态日志；查看他人仅取已生效状态，再逐条走 `can_view`，
+      遵守个人日志、会议日志与项目组角色隔离等既有规则。
+    """
+    if not context.has_permission("worklog:view"):
+        return None
+    is_self = int(user_id) == int(context.user_id)
+    candidates = await worklog_service.list_worklogs(
+        session,
+        user_ids=[user_id],
+        date_from=start.isoformat(),
+        date_to=end.isoformat(),
+        status="" if is_self else _EFFECTIVE_WORKLOG_STATUSES,
+        limit=0,
+    )
+    if is_self:
+        visible = candidates
+    else:
+        visible = [
+            row for row in candidates if await worklog_service.can_view(session, context, row)
+        ]
+    total = len(visible)
+    rows = visible[:_WORKLOG_PREVIEW_LIMIT]
+    item_map = await worklog_service.worklog_item_projects(session, [int(row.id) for row in rows])
+    project_ids: set[int] = set()
+    for row in rows:
+        if row.project_id:
+            project_ids.add(int(row.project_id))
+        for entry in item_map.get(int(row.id), []):
+            if entry["projectId"]:
+                project_ids.add(int(entry["projectId"]))
+    names = await worklog_service.project_names(session, project_ids)
+    items: list[dict[str, object]] = []
+    for row in rows:
+        row_project_ids: list[int] = []
+        if row.project_id:
+            row_project_ids.append(int(row.project_id))
+        for entry in item_map.get(int(row.id), []):
+            project_id = int(entry["projectId"])
+            if project_id and project_id not in row_project_ids:
+                row_project_ids.append(project_id)
+        items.append(
+            {
+                "id": int(row.id),
+                "logDate": _date_text(row.log_date),
+                "logType": row.log_type,
+                "content": row.content or "",
+                "totalHours": float(row.total_hours or 0),
+                "status": row.status,
+                "projectNames": [
+                    names[project_id] for project_id in row_project_ids if names.get(project_id)
+                ],
+            }
+        )
+    return {"total": total, "items": items, "effectiveOnly": not is_self}
 
 
 def _month_start_offset(day: date, months_back: int) -> date:
@@ -1011,6 +1081,7 @@ async def profile(
 
     tasks = await _task_block(session, user_id, today)
     quality = await _log_quality(session, user_id, start, end)
+    worklogs = await _worklog_block(session, context, user_id, start, end)
 
     confirmed_projects = sum(1 for item in projects if item["status"] == ProjectStatus.IN_PROGRESS)
     return {
@@ -1047,6 +1118,7 @@ async def profile(
         "prodIssues": prod_block,
         "tasks": tasks,
         "logQuality": quality,
+        "worklogs": worklogs,
         "trend": _trend(issues, resolved_issues, trend_start, end),
         "trendRange": {
             "dateFrom": trend_start.isoformat(),

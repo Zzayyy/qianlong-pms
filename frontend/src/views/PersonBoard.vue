@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
-import { CircleCheck, Search, ShieldAlert, Timer, Users } from 'lucide-vue-next'
+import { CircleCheck, Search, ShieldAlert, SlidersHorizontal, Timer, Users } from 'lucide-vue-next'
 import { personDepts, personMembers, personRoles } from '@/api'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
@@ -154,6 +154,26 @@ const rangeText = computed(() =>
   range.value.dateFrom ? `${range.value.dateFrom} ~ ${range.value.dateTo}` : ''
 )
 
+/** 当前所选部门是否存在下级部门（「全部可见部门」本身已是完整范围）。 */
+const deptHasChildren = computed(() => {
+  if (!deptId.value || deptId.value === ALL_DEPT) return false
+  return flatDepts.value.some((item) => String(item.parentId) === deptId.value)
+})
+
+const includeSubDisabled = computed(() => deptId.value === ALL_DEPT || !deptHasChildren.value)
+const includeSubTitle = computed(() =>
+  deptId.value === ALL_DEPT
+    ? '已展示全部可见部门'
+    : deptHasChildren.value
+      ? ''
+      : '所选部门没有下级部门'
+)
+
+/** 「更多筛选」里已开启的次级条件数量（用于按钮高亮与角标）。 */
+const moreFilterCount = computed(
+  () => (includeSub.value && !includeSubDisabled.value ? 1 : 0) + (includeDisabled.value ? 1 : 0)
+)
+
 const kpis = computed<KpiItem[]>(() => [
   {
     key: 'members',
@@ -244,12 +264,9 @@ const onFilterChange = () => {
   load()
 }
 
-/** 选中总公司（根节点）时默认勾上「含下级部门」，避免总公司无直属人员时列表空白。 */
+/** 切换部门：选中有下级的部门时默认带上整棵子树，叶子部门不启用该选项。 */
 const onDeptChange = () => {
-  const current = flatDepts.value.find((item) => String(item.id) === deptId.value)
-  if (current && (!current.parentId || String(current.parentId) === '0')) {
-    includeSub.value = true
-  }
+  includeSub.value = deptHasChildren.value
   onFilterChange()
 }
 
@@ -310,23 +327,44 @@ onMounted(async () => {
             :label="item.roleName"
           />
         </el-select>
-        <el-checkbox
-          v-model="includeSub"
-          size="small"
-          :disabled="deptId === ALL_DEPT"
-          @change="onFilterChange"
-        >
-          含下级部门
-        </el-checkbox>
-        <el-checkbox v-model="includeDisabled" size="small" @change="onFilterChange">
-          包含停用
-        </el-checkbox>
         <el-select v-model="days" class="days-select" @change="onFilterChange">
           <el-option :value="30" label="近 30 天" />
           <el-option :value="90" label="近 90 天" />
           <el-option :value="180" label="近 180 天" />
           <el-option :value="365" label="近一年" />
         </el-select>
+        <el-popover placement="bottom-end" trigger="click" :width="196">
+          <template #reference>
+            <button
+              type="button"
+              class="more-filter-btn"
+              :class="{ 'is-active': moreFilterCount > 0 }"
+            >
+              <SlidersHorizontal :size="14" />
+              <span>更多筛选</span>
+              <span v-if="moreFilterCount" class="more-filter-count">{{ moreFilterCount }}</span>
+            </button>
+          </template>
+          <div class="more-filter-panel">
+            <div class="more-filter-title">筛选范围</div>
+            <el-checkbox
+              v-model="includeSub"
+              class="more-filter-check"
+              :disabled="includeSubDisabled"
+              :title="includeSubDisabled ? includeSubTitle : ''"
+              @change="onFilterChange"
+            >
+              含下级部门
+            </el-checkbox>
+            <el-checkbox
+              v-model="includeDisabled"
+              class="more-filter-check"
+              @change="onFilterChange"
+            >
+              包含停用
+            </el-checkbox>
+          </div>
+        </el-popover>
       </div>
     </div>
 
@@ -596,6 +634,74 @@ onMounted(async () => {
 
 .days-select {
   width: 120px;
+}
+
+/* 更多筛选：外观与旁边的输入/下拉控件保持一致，次级勾选项收进浮层 */
+.more-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--pms-radius-sm);
+  background: #f8faff;
+  box-shadow: 0 0 0 1px #d5e0f0 inset;
+  font-size: 13px;
+  color: var(--pms-text-2);
+  cursor: pointer;
+  transition:
+    box-shadow 0.18s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.more-filter-btn:hover {
+  box-shadow: 0 0 0 1px #b9cdf3 inset;
+  color: var(--pms-text);
+}
+
+.more-filter-btn.is-active {
+  background: var(--pms-primary-weak);
+  box-shadow: 0 0 0 1px var(--pms-brand-line) inset;
+  color: var(--pms-primary-deep);
+}
+
+.more-filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--pms-primary);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.more-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.more-filter-title {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.more-filter-check {
+  height: 28px;
+  margin-right: 0;
+}
+
+.more-filter-check :deep(.el-checkbox__label) {
+  font-size: 13px;
+  color: var(--pms-text-2);
 }
 
 .sort-select {
@@ -940,6 +1046,11 @@ onMounted(async () => {
   .sort-select,
   .table-search {
     width: 100%;
+  }
+
+  .more-filter-btn {
+    width: 100%;
+    justify-content: center;
   }
 }
 </style>

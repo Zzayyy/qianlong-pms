@@ -430,22 +430,26 @@ async def list_worklogs(
     )
     users = await service.user_names(session, {row.user_id for row in visible})
     tasks = await service.task_names(session, {row.task_id for row in visible})
-    return paged(
-        [
+    issues = await service.issue_meta(
+        session, {int(row.issue_id or 0) for row in visible if row.issue_id}
+    )
+    items = []
+    for row in visible:
+        issue = issues.get(int(row.issue_id or 0), {})
+        items.append(
             _out(
                 row,
                 names.get(row.project_id, ""),
                 user_name=users.get(row.user_id, ("", ""))[0],
                 real_name=users.get(row.user_id, ("", ""))[1],
                 task_name=tasks.get(row.task_id, ""),
+                issue_no=str(issue.get("issueNo", "")),
+                issue_title=str(issue.get("issueTitle", "")),
+                issue_type=str(issue.get("issueType", "")),
                 projects=_row_projects(row.id, item_map, names),
             )
-            for row in visible
-        ],
-        total,
-        pagination.page_num,
-        pagination.page_size,
-    )
+        )
+    return paged(items, total, pagination.page_num, pagination.page_size)
 
 
 #: 团队日志只回已生效状态：草稿、补填待审批中的草稿态与驳回明细不外泄
