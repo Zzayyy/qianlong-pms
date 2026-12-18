@@ -1414,6 +1414,7 @@ onBeforeUnmount(() => {
               <el-input
                 v-model="logFilters.keyword"
                 placeholder="搜索收件人 / 主题"
+                :prefix-icon="Search"
                 clearable
                 style="width: 220px"
                 @keyup.enter="searchLogs"
@@ -1484,6 +1485,7 @@ onBeforeUnmount(() => {
               <el-input
                 v-model="templateKeyword"
                 placeholder="搜索事件 / 主题 / 触发说明"
+                :prefix-icon="Search"
                 clearable
                 style="width: 240px"
               />
@@ -1629,7 +1631,7 @@ onBeforeUnmount(() => {
       <el-tabs v-model="recipientTab" class="recipient-tabs">
         <el-tab-pane label="按人员" name="user">
           <div class="rec-filter">
-            <el-input v-model="userKeyword" placeholder="搜索姓名或账号" clearable style="width: 220px" />
+            <el-input v-model="userKeyword" placeholder="搜索姓名或账号" :prefix-icon="Search" clearable style="width: 220px" />
             <el-select v-model="userDeptFilter" placeholder="全部部门" clearable style="width: 200px">
               <el-option
                 v-for="dept in deptView"
@@ -1775,7 +1777,7 @@ onBeforeUnmount(() => {
     <el-dialog v-model="templatePickVisible" title="选择模板" width="min(880px, 94vw)">
       <div class="tpl-pick">
         <div class="tpl-pick-list">
-          <el-input v-model="templatePickKeyword" placeholder="搜索模板名称 / 主题" clearable size="small" />
+          <el-input v-model="templatePickKeyword" placeholder="搜索模板名称 / 主题" :prefix-icon="Search" clearable size="small" />
           <div class="tpl-pick-items">
             <button
               v-for="item in pickerTemplates"

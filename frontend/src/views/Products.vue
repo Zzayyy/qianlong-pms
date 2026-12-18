@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from 'lucide-vue-next'
+import { Plus, Search } from 'lucide-vue-next'
 import {
   createProduct,
   deleteProduct,
@@ -249,6 +249,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             v-model="keyword"
             class="filter-keyword"
             placeholder="按产品名称 / 编码 / 版本搜索"
+            :prefix-icon="Search"
             clearable
             @keyup.enter="onSearch"
             @clear="onSearch"

@@ -9,6 +9,7 @@ import {
   Gauge,
   NotebookPen,
   RefreshCw,
+  Search,
   ShieldAlert,
   Timer,
   TriangleAlert
@@ -896,6 +897,7 @@ onMounted(async () => {
           class="table-search"
           size="small"
           placeholder="搜索项目名称"
+          :prefix-icon="Search"
           clearable
         />
       </div>
@@ -1005,6 +1007,7 @@ onMounted(async () => {
           class="table-search"
           size="small"
           placeholder="搜索问题编号 / 标题"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="searchRejects"
           @clear="searchRejects"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
-import { CircleCheck, ShieldAlert, Timer, Users } from 'lucide-vue-next'
+import { CircleCheck, Search, ShieldAlert, Timer, Users } from 'lucide-vue-next'
 import { personDepts, personMembers, personRoles } from '@/api'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
@@ -361,6 +361,7 @@ onMounted(async () => {
             v-model="keyword"
             class="table-search"
             placeholder="搜索姓名 / 账号"
+            :prefix-icon="Search"
             clearable
             @keyup.enter="onFilterChange"
             @clear="onFilterChange"

@@ -320,7 +320,23 @@ async def dept_tree(
     只靠前端查用户表会把别的部门负责人显示成雪花 ID。
     """
     depts: list[SysDept] = await service.list_dept_tree(session)
-    counts = await service.count_users_by_dept(session)
+    direct_counts = await service.count_users_by_dept(session)
+    children_by_parent: dict[int, list[int]] = {}
+    for dept in depts:
+        children_by_parent.setdefault(int(dept.parent_id or 0), []).append(int(dept.id))
+    subtree_counts: dict[int, int] = {}
+
+    def count_with_children(dept_id: int) -> int:
+        """部门人数含全部下级部门（在职口径），树上层级一眼能看到整块规模。"""
+        cached = subtree_counts.get(dept_id)
+        if cached is not None:
+            return cached
+        total = direct_counts.get(dept_id, 0)
+        for child_id in children_by_parent.get(dept_id, []):
+            total += count_with_children(child_id)
+        subtree_counts[dept_id] = total
+        return total
+
     leader_ids = {dept.leader_id for dept in depts if dept.leader_id}
     leader_names: dict[int, str] = {}
     if leader_ids:
@@ -343,7 +359,7 @@ async def dept_tree(
                 "level": dept.level,
                 "sort": dept.sort,
                 "status": dept.status,
-                "userCount": counts.get(dept.id, 0),
+                "userCount": count_with_children(int(dept.id)),
             }
             for dept in depts
         ]

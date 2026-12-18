@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { CheckCheck } from 'lucide-vue-next'
+import { CheckCheck, Search } from 'lucide-vue-next'
 import {
   deleteNotice,
   listNotices,
@@ -133,6 +133,7 @@ onMounted(load)
           v-model="filters.keyword"
           class="search-input"
           placeholder="搜索标题 / 内容"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="search"
         />

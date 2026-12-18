@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, RefreshCw, X } from 'lucide-vue-next'
+import { Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import {
   changeIssueStatus,
   deleteIssue,
@@ -623,6 +623,7 @@ onUnmounted(() => {
             v-model="keyword"
             class="filter-keyword"
             placeholder="搜索编号 / 标题 / 描述"
+            :prefix-icon="Search"
             clearable
             @keyup.enter="onSearch"
             @clear="onSearch"
@@ -1226,20 +1227,6 @@ onUnmounted(() => {
 :deep(.el-pagination) {
   margin-top: 12px;
   justify-content: flex-end;
-}
-
-/* 省略号按钮悬停时保持三点，不切换成双箭头，避免误以为是「下一页」 */
-:deep(.el-pager .btn-quicknext:hover svg),
-:deep(.el-pager .btn-quickprev:hover svg) {
-  display: none;
-}
-
-:deep(.el-pager .btn-quicknext:hover::after),
-:deep(.el-pager .btn-quickprev:hover::after) {
-  content: '•••';
-  font-size: 11px;
-  letter-spacing: 1px;
-  line-height: 1;
 }
 
 @media (max-width: 768px) {

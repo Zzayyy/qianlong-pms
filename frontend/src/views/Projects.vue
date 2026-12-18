@@ -12,6 +12,7 @@ import {
   CloudUpload,
   Plus,
   RefreshCw,
+  Search,
   Timer,
   X,
   Zap
@@ -3237,6 +3238,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           v-model="keyword"
           class="f-keyword"
           placeholder="搜索项目名称 / 编号"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="search"
           @clear="search"
@@ -3955,9 +3957,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 size="small"
                 clearable
                 placeholder="搜索内容 / 问题 / 计划"
+                :prefix-icon="Search"
                 @keyup.enter="searchTeamLogs"
                 @clear="searchTeamLogs"
               />
+              <el-button size="small" type="primary" @click="searchTeamLogs">查询</el-button>
               <el-button
                 circle
                 size="small"
@@ -4537,9 +4541,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 size="small"
                 clearable
                 placeholder="搜索内容 / 问题 / 计划"
+                :prefix-icon="Search"
                 @keyup.enter="searchProjectLogs"
                 @clear="searchProjectLogs"
               />
+              <el-button size="small" type="primary" @click="searchProjectLogs">查询</el-button>
               <el-button
                 circle
                 size="small"
@@ -4690,6 +4696,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   size="small"
                   clearable
                   placeholder="搜索标题 / 描述 / 责任人"
+                  :prefix-icon="Search"
                 />
                 <el-select
                   v-model="riskLevel"
@@ -4857,6 +4864,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   class="doc-search"
                   size="small"
                   placeholder="搜索文件名 / 上传人"
+                  :prefix-icon="Search"
                   clearable
                 />
                 <span class="list-total">

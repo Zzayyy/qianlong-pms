@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from 'lucide-vue-next'
+import { Plus, Search } from 'lucide-vue-next'
 import {
   assignUserRoles,
   batchDeleteUsers,
@@ -419,6 +419,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             v-model="keyword"
             class="filter-keyword"
             placeholder="按姓名或账号搜索"
+            :prefix-icon="Search"
             clearable
             @keyup.enter="onSearch"
             @clear="onSearch"

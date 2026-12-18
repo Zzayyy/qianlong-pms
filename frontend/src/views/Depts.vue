@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from 'lucide-vue-next'
+import { Plus, Search } from 'lucide-vue-next'
 import { createDept, deleteDept, deptTree, updateDept, userOptions } from '@/api'
 import { useUserStore } from '@/stores/user'
 
@@ -54,9 +54,15 @@ const visibleTree = computed(() => {
 })
 
 const deptCount = computed(() => flat.value.length)
-const userTotal = computed(() =>
-  flat.value.reduce((sum, dept) => sum + Number(dept.userCount || 0), 0)
-)
+/** 各行人数已含下级部门，顶部总数只累加根节点，避免重复计数 */
+const userTotal = computed(() => {
+  const ids = new Set(flat.value.map((dept) => String(dept.id)))
+  return flat.value
+    .filter(
+      (dept) => !ids.has(String(dept.parentId)) || String(dept.parentId) === String(dept.id)
+    )
+    .reduce((sum, dept) => sum + Number(dept.userCount || 0), 0)
+})
 
 const load = async () => {
   loading.value = true
@@ -226,6 +232,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             v-model="keyword"
             class="dept-search"
             placeholder="按部门名称或编码搜索"
+            :prefix-icon="Search"
             clearable
           />
           <span class="dept-stats">共 {{ deptCount }} 个部门 · {{ userTotal }} 名人员</span>

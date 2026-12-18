@@ -2266,6 +2266,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           placeholder="全部项目"
           clearable
           filterable
+          @change="searchLogs"
         >
           <el-option
             v-for="item in options.projects"
@@ -2278,8 +2279,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           v-model="filters.keyword"
           class="f-keyword"
           placeholder="搜索工作内容 / 问题 / 编号"
+          :prefix-icon="Search"
           clearable
           @keyup.enter="searchLogs"
+          @clear="searchLogs"
         />
         <div class="filter-actions">
           <el-button type="primary" :loading="listLoading" @click="searchLogs">查询</el-button>

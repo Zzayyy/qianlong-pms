@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search } from 'lucide-vue-next'
 import { listConfigs, resetConfigs, updateConfigs, type ConfigItem } from '@/api'
 import { useUserStore } from '@/stores/user'
 
@@ -194,6 +195,7 @@ onMounted(load)
             v-model="keyword"
             class="config-search"
             placeholder="搜索参数名、分组或含义，如 工时、health."
+            :prefix-icon="Search"
             clearable
           />
           <span class="config-stats">

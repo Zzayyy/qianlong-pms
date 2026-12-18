@@ -10,7 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ClipboardList, RefreshCw, Send, Users, FileText, CircleCheck, Timer, FileX, Percent } from 'lucide-vue-next'
+import { ClipboardList, RefreshCw, Search, Send, Users, FileText, CircleCheck, Timer, FileX, Percent } from 'lucide-vue-next'
 import {
   personalWeeklySummary,
   remindPersonalWeeklies,
@@ -580,6 +580,7 @@ onMounted(async () => {
           :model-value="personalKeyword"
           clearable
           placeholder="搜索姓名 / 部门"
+          :prefix-icon="Search"
           class="f-keyword"
           @change="onPersonalKeywordChange"
         />

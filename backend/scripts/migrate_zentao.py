@@ -3,7 +3,8 @@
 迁移范围：
 - 部门（在 PMS 现有根节点「总公司」下追加禅道部门树；上海/成都-客服部按岗位拆分为测试/运维/交付三个部门）
 - 用户：保留 PMS 现有账号；新增禅道正常用户（启用）及历史引用账号（禁用）；
-  按禅道用户组映射 PMS 角色，未匹配到角色的归入 STAFF
+  按禅道用户组映射 PMS 角色，未匹配到角色的归入 STAFF；
+  「集团管理」部门人员（含董事长 zhujm）统一补授公司领导(EXEC) 角色
 - 产品：全部 zt_product（含已删除，状态置为 INACTIVE）
 - 项目：zt_project type='project'（含历史关闭），program 跳过
 - 阶段：zt_project type in ('sprint','stage')
@@ -470,6 +471,12 @@ def main() -> None:
     )
     user_id_by_account = {str(r["username"]): int(r["id"]) for r in existing_users}
     user_dept_map = {int(r["id"]): int(r["dept_id"] or root_dept_id) for r in existing_users}
+    existing_user_roles = {
+        (int(r["user_id"]), int(r["role_id"]))
+        for r in tq(
+            "SELECT user_id, role_id FROM t_sys_user_role WHERE deleted=0"
+        )
+    }
 
     # 追加 STAFF 普通员工角色（客服/任务/业务等无对应岗位时兜底）
     staff_role_id = role_by_code.get("STAFF")
@@ -596,6 +603,12 @@ def main() -> None:
             return split_targets[dept_old][split_category(account)]
         return dept_map.get(dept_old, root_dept_id)
 
+    dept_name_by_old_id = {int(d["id"]): text(d["name"]) for d in src_depts}
+
+    def is_group_mgmt(account: str, dept_old: int) -> bool:
+        """集团管理部门人员按公司领导口径处理；董事长账号无论部门归属都授予。"""
+        return dept_name_by_old_id.get(dept_old) == "集团管理" or account == "zhujm"
+
     default_hash = hash_password(DEFAULT_PASSWORD)
     new_user_rows = []
     user_info_by_account = {}
@@ -613,10 +626,13 @@ def main() -> None:
             dept_old = 0
             email = ""
             mobile = ""
+        group_mgmt = is_group_mgmt(account, dept_old)
         if account in user_id_by_account:
             target_id = user_id_by_account[account]
             user_dept_map.setdefault(target_id, user_target_dept(account, dept_old))
-            user_info_by_account[account] = {"id": target_id, "active": is_active, "created": False}
+            user_info_by_account[account] = {
+                "id": target_id, "active": is_active, "created": False, "group_mgmt": group_mgmt,
+            }
             continue
         target_id = next_id()
         dept_id = user_target_dept(account, dept_old)
@@ -629,7 +645,9 @@ def main() -> None:
         )
         user_id_by_account[account] = target_id
         user_dept_map[target_id] = dept_id
-        user_info_by_account[account] = {"id": target_id, "active": is_active, "created": True}
+        user_info_by_account[account] = {
+            "id": target_id, "active": is_active, "created": True, "group_mgmt": group_mgmt,
+        }
     insert_many(
         target, "t_sys_user",
         ["id", "username", "password_hash", "real_name", "mobile", "email", "dept_id",
@@ -650,9 +668,19 @@ def main() -> None:
     role_links = []
     for account in sorted(active_accounts):
         info = user_info_by_account.get(account)
-        if not info or not info["created"]:
-            continue  # 保留 PMS 既有账号的角色，不覆盖 admin 等
+        if not info:
+            continue
         uid = int(info["id"])
+        needs_exec = bool(info.get("group_mgmt")) or account == "zhujm"
+        if not info["created"]:
+            # 保留 PMS 既有账号的角色，仅按集团管理/董事长口径补公司领导角色
+            if needs_exec:
+                exec_role_id = role_by_code.get("EXEC")
+                if exec_role_id is not None and (uid, exec_role_id) not in existing_user_roles:
+                    role_links.append(
+                        (next_id(), uid, exec_role_id, 0, now, 0, now, 0, 1)
+                    )
+            continue
         groups = groups_by_account.get(account, [])
         codes: set[str] = set()
         for g in groups:
@@ -674,6 +702,8 @@ def main() -> None:
             codes.add("OPS")
         if account in product_heads:
             codes.add("PRODUCT_DIRECTOR")
+        if needs_exec:
+            codes.add("EXEC")
         if not codes:
             codes.add("STAFF")
         for code in sorted(codes):

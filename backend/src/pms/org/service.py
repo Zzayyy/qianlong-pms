@@ -321,10 +321,10 @@ async def list_user_role_names(
 
 
 async def count_users_by_dept(session: AsyncSession) -> dict[int, int]:
-    """按部门统计在职人数（用于组织树展示）。"""
+    """按部门统计在职（启用）人数（用于组织树展示）。"""
     result = await session.execute(
         select(SysUser.dept_id, func.count(SysUser.id))
-        .where(SysUser.deleted == 0)
+        .where(SysUser.deleted == 0, SysUser.status == "ENABLED")
         .group_by(SysUser.dept_id)
     )
     return {int(dept_id): int(count) for dept_id, count in result.all()}
