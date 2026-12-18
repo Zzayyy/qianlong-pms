@@ -557,6 +557,7 @@ async def member_list(
     *,
     dept_ids: str = "",
     include_sub: bool = False,
+    include_disabled: bool = False,
     date_from: str = "",
     date_to: str = "",
     keyword: str = "",
@@ -570,6 +571,8 @@ async def member_list(
 
     先按部门取人，再用 4 条聚合查询补指标，最后在内存排序分页，避免按人 N+1。
     数据量按「单次可见部门内员工数」控制，通常数百人以内。
+    默认只取启用账号；`include_disabled=True` 时把停用账号一并带上（行内带
+    `status` 字段，汇总里的日志填写率仍只按启用账号计算，避免被历史账号拉低）。
     """
     start, end = _resolve_range(date_from, date_to)
     dept_id_list = await _resolve_dept_ids(session, context, dept_ids, include_sub)
@@ -579,9 +582,10 @@ async def member_list(
 
     stmt = select(SysUser).where(
         SysUser.deleted == 0,
-        SysUser.status == "ENABLED",
         SysUser.dept_id.in_(dept_id_list or [0]),
     )
+    if not include_disabled:
+        stmt = stmt.where(SysUser.status == "ENABLED")
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -832,6 +836,7 @@ async def member_list(
                 "deptId": int(user.dept_id or 0),
                 "deptName": dept_names.get(int(user.dept_id or 0), ""),
                 "postName": post_names.get(int(user.post_id or 0), ""),
+                "status": user.status,
                 "roles": role_map.get(uid, []),
                 "projectCount": project_map.get(uid, 0),
                 "taskTotal": task_total,
@@ -879,9 +884,15 @@ async def member_list(
         + int(cast(int, row["prodResolvedInRange"]))
         for row in rows
     )
+    # 停用账号不考核填写率：汇总均值只按启用账号算，行内仍展示各自实际填写率
+    enabled_rows = [row for row in rows if str(row.get("status") or "") != "DISABLED"]
     avg_fill = (
-        round(sum(float(cast(float, row["fillRate"])) for row in rows) / total, 1)
-        if total
+        round(
+            sum(float(cast(float, row["fillRate"])) for row in enabled_rows)
+            / len(enabled_rows),
+            1,
+        )
+        if enabled_rows
         else 0.0
     )
     offset = (page - 1) * size

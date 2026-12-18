@@ -31,6 +31,7 @@ interface PersonRow {
   username: string
   deptId: number
   deptName: string
+  status?: string
   roles?: { id: string; roleName: string }[]
   projectCount: number
   bugOwned: number
@@ -72,6 +73,7 @@ const roleOptions = ref<RoleOption[]>([])
 const deptId = ref('')
 const roleId = ref('')
 const includeSub = ref(false)
+const includeDisabled = ref(false)
 const days = ref(30)
 const sortKey = ref('hours:desc')
 const keyword = ref('')
@@ -210,6 +212,7 @@ async function load() {
     const data = await personMembers({
       deptIds: selectedDeptIds().join(','),
       includeSub: includeSub.value || undefined,
+      includeDisabled: includeDisabled.value || undefined,
       dateFrom: isoDate(start),
       dateTo: isoDate(end),
       keyword: keyword.value.trim() || undefined,
@@ -315,6 +318,9 @@ onMounted(async () => {
         >
           含下级部门
         </el-checkbox>
+        <el-checkbox v-model="includeDisabled" size="small" @change="onFilterChange">
+          包含停用
+        </el-checkbox>
         <el-select v-model="days" class="days-select" @change="onFilterChange">
           <el-option :value="30" label="近 30 天" />
           <el-option :value="90" label="近 90 天" />
@@ -381,7 +387,10 @@ onMounted(async () => {
         </template>
         <el-table-column label="成员" min-width="150">
           <template #default="{ row }">
-            <div class="member-name">{{ row.realName || row.username }}</div>
+            <div class="member-name">
+              {{ row.realName || row.username }}
+              <span v-if="row.status === 'DISABLED'" class="member-disabled-tag">停用</span>
+            </div>
             <div class="member-meta">{{ row.username }}</div>
           </template>
         </el-table-column>
@@ -681,6 +690,20 @@ onMounted(async () => {
 .member-meta {
   font-size: 11.5px;
   color: var(--pms-text-3);
+}
+
+.member-disabled-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--pms-line);
+  border-radius: 4px;
+  background: #f2f5fb;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--pms-text-3);
+  vertical-align: 1px;
 }
 
 /* 部门颜色标签：浅底 + 深字 + 同色描边，颜色按部门名稳定分配 */
