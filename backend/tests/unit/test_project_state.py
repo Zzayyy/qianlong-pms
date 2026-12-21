@@ -14,10 +14,10 @@ from pms.project.state import (
 )
 
 
-def test_draft_to_approving() -> None:
-    """草稿可提交审批。"""
-    assert can_transit(ProjectStatus.DRAFT, ProjectStatus.APPROVING) is True
-    assert assert_transit("DRAFT", "APPROVING") is ProjectStatus.APPROVING
+def test_approving_can_reject() -> None:
+    """无草稿态：审批中可直接驳回进入「已驳回」终态。"""
+    assert can_transit(ProjectStatus.APPROVING, ProjectStatus.REJECTED) is True
+    assert assert_transit("APPROVING", "REJECTED") is ProjectStatus.REJECTED
 
 
 def test_approved_to_in_progress() -> None:
@@ -26,9 +26,14 @@ def test_approved_to_in_progress() -> None:
 
 
 def test_illegal_transition_raises() -> None:
-    """草稿不可直接完成。"""
+    """已驳回的项目不可再流转。"""
     with pytest.raises(StateInvalidError):
-        assert_transit(ProjectStatus.DRAFT, ProjectStatus.COMPLETED)
+        assert_transit(ProjectStatus.REJECTED, ProjectStatus.COMPLETED)
+
+
+def test_rejected_is_terminal() -> None:
+    """已驳回为终态：不能重新提交审批。"""
+    assert can_transit(ProjectStatus.REJECTED, ProjectStatus.APPROVING) is False
 
 
 def test_terminated_is_terminal() -> None:

@@ -59,7 +59,7 @@ _HEALTH_ACTIVE: Final[frozenset[str]] = frozenset(
     {"APPROVING", "APPROVED", "IN_PROGRESS", "SUSPENDED"}
 )
 _HEALTH_TERMINAL: Final[frozenset[str]] = frozenset(
-    {"COMPLETED", "ACCEPTED", "CLOSED", "TERMINATED"}
+    {"COMPLETED", "ACCEPTED", "REJECTED", "CLOSED", "TERMINATED"}
 )
 
 #: 只有已启动项目才检查阶段超期（与 project/progress.py 的阶段状态推进口径一致）
@@ -1874,7 +1874,7 @@ async def _metrics_of(
     项目上千时变成几千次 SQL；这里改为先按项目批量聚合各分项，再统一组装指标。
     """
     stmt = select(PrjProject).where(
-        PrjProject.deleted == 0, PrjProject.status != "DRAFT"
+        PrjProject.deleted == 0, PrjProject.status != "REJECTED"
     )
     if active_only:
         stmt = stmt.where(PrjProject.status.in_(_HEALTH_ACTIVE))

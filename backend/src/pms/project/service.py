@@ -95,7 +95,7 @@ UNSET = _UnsetType()
 
 #: 列表排序：终态项目沉底，未结束项目按健康度、状态优先级、计划结束日排序
 _TERMINAL_PROJECT_STATUSES: Final[frozenset[str]] = frozenset(
-    {"COMPLETED", "ACCEPTED", "CLOSED", "TERMINATED"}
+    {"COMPLETED", "ACCEPTED", "REJECTED", "CLOSED", "TERMINATED"}
 )
 _HEALTH_ORDER: Final[dict[str, int]] = {"RED": 0, "YELLOW": 1, "GREEN": 2}
 _STATUS_ORDER: Final[dict[str, int]] = {
@@ -103,7 +103,7 @@ _STATUS_ORDER: Final[dict[str, int]] = {
     "IN_PROGRESS": 1,
     "SUSPENDED": 2,
     "APPROVED": 3,
-    "DRAFT": 4,
+    "REJECTED": 4,
 }
 #: 列表可选排序：默认风险优先 / 最近更新 / 计划结束日 / 创建时间
 _PROJECT_SORT_MODES: Final[frozenset[str]] = frozenset(
@@ -111,13 +111,13 @@ _PROJECT_SORT_MODES: Final[frozenset[str]] = frozenset(
 )
 
 _PROJECT_STATUS_TEXT: Final[dict[str, str]] = {
-    "DRAFT": "草稿",
     "APPROVING": "审批中",
     "APPROVED": "已立项",
     "IN_PROGRESS": "进行中",
     "SUSPENDED": "已挂起",
     "COMPLETED": "已完成",
     "ACCEPTED": "已验收",
+    "REJECTED": "已驳回",
     "TERMINATED": "已终止",
     "CLOSED": "已关闭",
 }
@@ -496,7 +496,6 @@ async def create_project(
     auto_approve: bool = False,
     start_now: bool = False,
     retro: bool = False,
-    submit_now: bool = False,
 ) -> PrjProject:
     """创建项目（立项来源：手工或商机转化），可同时带入成员与初始阶段。
 
@@ -535,7 +534,8 @@ async def create_project(
         plan_hours=plan_hours,
         plan_start=plan_start,
         plan_end=plan_end,
-        status=ProjectStatus.DRAFT,
+        # 无草稿态：需审批的创建即进入审批中，自动通过的进入已立项后立即起步
+        status=ProjectStatus.APPROVING,
         create_by=context.user_id,
         remark=remark,
     )
@@ -581,9 +581,20 @@ async def create_project(
                     "先开工后补审批：创建即启动" if retro else "创建项目时直接启动"
                 ),
             )
-    elif submit_now:
-        # 先审批后开工：创建即提交，省掉「建草稿 → 再点一次提交」的往返
-        project = await submit_for_approval(session, project.id, context.user_id)
+    else:
+        # 无草稿态：创建即提交审批，记录提交人、审批留痕并通知审批人
+        project.submit_by = int(context.user_id or 0)
+        project.update_by = context.user_id
+        await session.flush()
+        await _log_approval(
+            session,
+            project_id=project.id,
+            action="SUBMIT",
+            operator_id=context.user_id,
+            from_status="",
+            to_status=project.status,
+        )
+        await _notify_project(session, "PROJECT_SUBMITTED", project, context.user_id)
     return project
 
 
@@ -611,7 +622,7 @@ async def update_project_basic(
     `requirement_ids` 传 None 表示不修改、传空列表表示清空关联；需求带客户时项目客户
     以需求为准自动带入，所选需求跨客户时报错。`plan_start` / `plan_end` 用 `UNSET`
     表示不修改、传 None 表示清空，便于前端把日期改回「未排期」。部门传 0 视为「未选择」，
-    回落到总公司；合同金额变化时草稿态同步重算审批层级。
+    回落到总公司。
 
     字段确有变化时写一条「编辑项目基础信息」变更留痕，`reason` 留空时按字段变化自动生成。
     """
@@ -936,38 +947,37 @@ async def _log_approval(
 async def submit_for_approval(
     session: AsyncSession, project_id: int, operator_id: int = 0
 ) -> PrjProject:
-    """提交立项审批：进入 APPROVING，并记录提交人用于审批回避。
+    """提交补审批：仅「先开工后补审批」项目走 `IN_PROGRESS → APPROVING`。
 
-    「先开工后补审批」的项目走回溯通道：`IN_PROGRESS → APPROVING`，
-    无论后面通过还是驳回都回到 `IN_PROGRESS`，不打断已开始的交付。
+    创建时已不再产生草稿：普通立项 / 先审批后开工在创建时即提交审批，
+    这里只服务于已开工项目的补审批（含被驳回后整改重报）。
     """
     project = await _get_project(session, project_id)
     from_status = project.status
+    if project.status != ProjectStatus.IN_PROGRESS:
+        raise BizRuleError("当前项目状态不支持提交审批")
     if operator_id:
         project.submit_by = int(operator_id)
     retro = int(project.retro_approval or 0)
-    if project.status == ProjectStatus.IN_PROGRESS:
-        if retro not in {_RETRO_PENDING, _RETRO_REJECTED}:
-            raise BizRuleError("该项目未设置「先开工后补审批」，无需补审批")
-        project.status = assert_transit(project.status, ProjectStatus.APPROVING)
-        project.retro_approval = _RETRO_PENDING
-        await _log_inline(
-            session,
-            project_id=project.id,
-            title="提交补审批",
-            reason="先开工后补审批",
-            operator_id=operator_id,
-            change_type="SCHEDULE",
-            pairs=[
-                (
-                    "项目状态",
-                    _status_text(ProjectStatus.IN_PROGRESS),
-                    _status_text(ProjectStatus.APPROVING),
-                )
-            ],
-        )
-    else:
-        project.status = assert_transit(project.status, ProjectStatus.APPROVING)
+    if retro not in {_RETRO_PENDING, _RETRO_REJECTED}:
+        raise BizRuleError("该项目未设置「先开工后补审批」，无需补审批")
+    project.status = assert_transit(project.status, ProjectStatus.APPROVING)
+    project.retro_approval = _RETRO_PENDING
+    await _log_inline(
+        session,
+        project_id=project.id,
+        title="提交补审批",
+        reason="先开工后补审批",
+        operator_id=operator_id,
+        change_type="SCHEDULE",
+        pairs=[
+            (
+                "项目状态",
+                _status_text(ProjectStatus.IN_PROGRESS),
+                _status_text(ProjectStatus.APPROVING),
+            )
+        ],
+    )
     project.update_by = operator_id or project.create_by
     await session.flush()
     await _log_approval(
@@ -977,7 +987,7 @@ async def submit_for_approval(
         operator_id=operator_id,
         from_status=from_status,
         to_status=project.status,
-        reason="先开工后补审批" if from_status == ProjectStatus.IN_PROGRESS else "",
+        reason="先开工后补审批",
     )
     await _notify_project(session, "PROJECT_SUBMITTED", project, operator_id)
     return project
@@ -1053,7 +1063,7 @@ async def approve_project(session: AsyncSession, project_id: int, operator_id: i
 async def reject_project(
     session: AsyncSession, project_id: int, operator_id: int, reason: str = ""
 ) -> PrjProject:
-    """立项驳回：草稿项目回到 DRAFT；补审批项目保持执行中，仅记录驳回原因。"""
+    """立项驳回：进入「已驳回」终态（不再退回草稿）；补审批项目保持执行中，仅记录驳回原因。"""
     project = await _get_project(session, project_id)
     _ensure_not_self_approve(project, operator_id)
     from_status = project.status
@@ -1091,8 +1101,7 @@ async def reject_project(
         )
         await _notify_project(session, "PROJECT_REJECTED", project, operator_id, reason)
         return project
-    assert_transit(project.status, ProjectStatus.DRAFT)
-    project.status = ProjectStatus.DRAFT
+    project.status = assert_transit(project.status, ProjectStatus.REJECTED)
     project.update_by = operator_id
     if reason:
         project.remark = reason
@@ -2227,7 +2236,8 @@ def _project_filters(
     """项目列表查询条件（列表与计数共用）。
 
     `visibility` 为可见性条件，None 表示不过滤；
-    `approved_by` 为「我审批过」视角：只保留该用户审批通过（APPROVE）过的立项。
+    `approved_by` 为「我审批过」视角：保留该用户审批处理过（通过 APPROVE 或驳回 REJECT）
+    的立项，驳回的项目同样要能在列表里查到。
     """
     clauses: list[object] = []
     if visibility is not None:
@@ -2237,7 +2247,7 @@ def _project_filters(
             exists(
                 select(PrjApprovalLog.id).where(
                     PrjApprovalLog.project_id == PrjProject.id,
-                    PrjApprovalLog.action == "APPROVE",
+                    PrjApprovalLog.action.in_(("APPROVE", "REJECT")),
                     PrjApprovalLog.operator_id == approved_by,
                     PrjApprovalLog.deleted == 0,
                 )
@@ -2339,7 +2349,7 @@ async def list_projects(
             select(func.max(PrjApprovalLog.create_time))
             .where(
                 PrjApprovalLog.project_id == PrjProject.id,
-                PrjApprovalLog.action == "APPROVE",
+                PrjApprovalLog.action.in_(("APPROVE", "REJECT")),
                 PrjApprovalLog.operator_id == approved_by,
                 PrjApprovalLog.deleted == 0,
             )

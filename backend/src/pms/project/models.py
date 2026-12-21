@@ -37,7 +37,7 @@ class PrjProject(Base, CommonMixin):
     actual_end: Mapped[str | None] = mapped_column(Date, default=None)
     progress: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
     health: Mapped[str] = mapped_column(String(16), default="GREEN")
-    status: Mapped[str] = mapped_column(String(32), default=ProjectStatus.DRAFT)
+    status: Mapped[str] = mapped_column(String(32), default=ProjectStatus.APPROVING)
     #: 当前待审批立项的提交人（用于回避：本人不能审批自己提交的 PRE / 补审批立项）
     submit_by: Mapped[int] = mapped_column(BigInteger, default=0)
     # 补审批标记：0=不涉及，1=待补审批（已开工，等领导确认），2=补审批被驳回（项目仍继续执行）

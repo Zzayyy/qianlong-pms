@@ -214,10 +214,10 @@ const currentStageSummary = (row: any) => {
 const TABS = [
   // APPROVED 仅为兼容历史/异常数据保留：审批通过与直接立项都会立即进入进行中
   { key: 'RUNNING', label: '进行中', status: 'APPROVED,IN_PROGRESS,SUSPENDED' },
-  // 草稿并入「审批中」：审批开启时尚未提交的项目仍可在这里找到
-  { key: 'APPROVING', label: '审批中', status: 'DRAFT,APPROVING' },
+  // 无草稿态：创建即提交审批，审批中页签只包含等待审批的项目
+  { key: 'APPROVING', label: '审批中', status: 'APPROVING' },
   { key: 'DONE', label: '已完成', status: 'COMPLETED,ACCEPTED' },
-  { key: 'ENDED', label: '已结束', status: 'CLOSED,TERMINATED' }
+  { key: 'ENDED', label: '已结束', status: 'CLOSED,TERMINATED,REJECTED' }
 ]
 const tab = ref('RUNNING')
 const activeStatus = computed(() => TABS.find((item) => item.key === tab.value)?.status || '')
@@ -1741,8 +1741,7 @@ const switchScope = (key: ProjectScope) => {
   if (scopeFilter.value === key) return
   scopeFilter.value = key
   if (key === 'approved' && tab.value === 'APPROVING') {
-    // 「我审批过」只含审批通过过的项目，不可能还在草稿/审批中；
-    // 审批通过即进入进行中，若停留在「审批中」页签直接切到「进行中」
+    // 「我审批过」含审批通过与驳回过的项目，不会仍在审批中；直接切到「进行中」
     tab.value = 'RUNNING'
     statusFilter.value = ''
   }
@@ -2965,25 +2964,18 @@ const doRemoveMember = async (row: any) => {
 
 const doSubmit = async () => {
   // 补审批：项目已开工，提交后仍在执行，只把状态切到「审批中」等领导确认
-  const retro = Boolean(detail.value.retroApproval)
   try {
     await ElMessageBox.confirm(
-      retro
-        ? '提交后进入补审批，项目按原计划继续执行，审批结果不影响交付。确认提交？'
-        : '提交后进入立项审批，审批期间仍可补充成员与节点。确认提交？',
-      retro ? '提交补审批' : '提交立项审批',
+      '提交后进入补审批，项目按原计划继续执行，审批结果不影响交付。确认提交？',
+      '提交补审批',
       { type: 'info', confirmButtonText: '提交', cancelButtonText: '取消' }
     )
   } catch {
     return
   }
   await submitProject(detail.value.id)
-  ElMessage.success(retro ? '已提交补审批' : '已提交立项审批')
-  if (retro) {
-    await refreshDetail()
-    return
-  }
-  await backToList()
+  ElMessage.success('已提交补审批')
+  await refreshDetail()
 }
 
 const doApprove = async () => {
@@ -3016,7 +3008,7 @@ const doReject = async () => {
     const result = await ElMessageBox.prompt(
       retro
         ? '驳回后项目仍继续执行，原因会记入项目变更记录，整改后可重新提交补审批'
-        : '请填写驳回原因，便于申请人修改后重新提交',
+        : '驳回后项目将进入「已驳回」并结束本次立项流程，原因会记入立项审批记录；如需继续请重新立项',
       retro ? '驳回补审批' : '驳回立项',
       {
         confirmButtonText: '驳回',
@@ -3030,7 +3022,7 @@ const doReject = async () => {
     return
   }
   await rejectProject(detail.value.id, reason)
-  ElMessage.success(retro ? '补审批已驳回，项目继续执行' : '已驳回')
+  ElMessage.success(retro ? '补审批已驳回，项目继续执行' : '项目已驳回')
   if (retro) {
     await refreshDetail()
     return
@@ -3125,9 +3117,9 @@ const submitSuspend = async () => {
   }
 }
 
-/** 可终止的状态：草稿 / 已立项 / 进行中 / 已暂停（审批中走驳回，完成与验收后走关闭）。 */
+/** 可终止的状态：已立项 / 进行中 / 已暂停（审批中走驳回，完成与验收后走关闭）。 */
 const canTerminate = computed(() =>
-  ['DRAFT', 'APPROVED', 'IN_PROGRESS', 'SUSPENDED'].includes(String(detail.value.status || ''))
+  ['APPROVED', 'IN_PROGRESS', 'SUSPENDED'].includes(String(detail.value.status || ''))
 )
 
 /** 终止项目：必填原因，写入 `t_prj_project.terminate_reason`，便于追溯。 */
@@ -3376,6 +3368,7 @@ onUnmounted(() => {
           <button
             v-if="canApproveProject"
             type="button"
+            title="含我审批通过与驳回过的立项"
             :class="{ 'is-active': scopeFilter === 'approved' }"
             :aria-pressed="scopeFilter === 'approved'"
             @click="switchScope('approved')"
@@ -4362,14 +4355,6 @@ onUnmounted(() => {
               终止项目
             </el-button>
             <span v-if="canTerminate && canEdit" class="ops-divider"></span>
-            <el-button
-              v-if="detail.status === 'DRAFT' && canCreateProject"
-              size="small"
-              type="primary"
-              @click="doSubmit"
-            >
-              提交审批
-            </el-button>
             <!-- 先开工后补审批：已开工项目在期限内提交补审批，逾期仅提示 -->
             <el-button
               v-if="detail.status === 'IN_PROGRESS' && detail.retroApproval && canCreateProject"

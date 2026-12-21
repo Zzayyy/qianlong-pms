@@ -413,8 +413,9 @@ async def create_project(
     - `NONE`：直接立项并立即进入进行中，需 `project:create:direct`（PMO / 管理员）；
     - `RETRO`：先开工后补审批，创建即进入进行中，需 `project:create:retro`
       （PMO / 部门领导 / 管理员）；
-    - `PRE`：先审批后开工，创建即提交审批，审批通过后自动进入进行中，需 `project:create`
-      （项目经理/产品、项目经理以外已授予基础立项权限的业务角色、PMO、部门领导、管理员）。
+    - `PRE`：先审批后开工，创建即提交审批（无草稿态），审批通过后自动进入进行中，
+      需 `project:create`（项目经理/产品、普通业务角色、PMO、部门领导、管理员）；
+      驳回进入「已驳回」终态，需继续请重新立项。
     """
     mode = body.approvalMode
     if mode is None:
@@ -451,7 +452,6 @@ async def create_project(
         # 直接立项 / 先开工后补审批创建即进入进行中；PRE 审批通过后自动进入进行中
         start_now=mode in {"NONE", "RETRO"} or bool(body.startNow),
         retro=retro,
-        submit_now=mode == "PRE",
     )
     await session.commit()
     return ok({"id": project.id, "projectCode": project.project_code, "status": project.status})
@@ -474,8 +474,9 @@ async def list_projects(
 
     `status` 支持逗号分组；`deptId` / `pmId` / `health` 为可选的精确筛选。
     `scope` 提供「我的项目」视角：`all` 全部可见（默认）、`pm` 我负责、
-    `member` 我参与（负责人 + 项目组成员）、`approved` 我审批过的立项
-    （仅 `project:approve` 审批人可用）；可见性仍受四维权限约束。
+    `member` 我参与（负责人 + 项目组成员）、`approved` 我审批过
+    （该用户审批处理过的立项，通过与驳回都算；仅 `project:approve` 审批人可用）；
+    可见性仍受四维权限约束。
     `sort` 选择列表排序：`default` 风险优先、`updated` 最近更新、
     `deadline` 计划结束日最近、`created` 创建时间最新；终态项目始终沉底。
     """
@@ -694,7 +695,6 @@ async def update_project(
 ) -> object:
     """维护立项后仍需调整的基础信息：名称、简要说明、关联客户、所属部门、合同金额、计划周期、自动通知开关。
 
-    改金额时草稿态会同步重算审批层级，避免提交审批时阈值与表单不一致；
     计划日期未出现在请求体里表示「不修改」，显式传 null 表示清空。
     其它字段（编码、状态、项目经理、总监）仍走各自的专用接口。
     """
@@ -722,13 +722,13 @@ async def update_project(
     return ok(_project_out(updated, names.get(updated.pm_id, "")))
 
 
-@router.post("/{project_id}/submit", summary="提交立项审批")
+@router.post("/{project_id}/submit", summary="提交补审批")
 async def submit(
     project_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("project:create"))],
 ) -> object:
-    """提交审批，审批层级按合同金额阈值自动确定。"""
+    """提交补审批（仅先开工后补审批项目）：`IN_PROGRESS → APPROVING`。"""
     project = await service.submit_for_approval(session, project_id, context.user_id)
     await session.commit()
     return ok({"id": project.id, "status": project.status})
@@ -740,7 +740,7 @@ async def approve(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("project:approve"))],
 ) -> object:
-    """审批通过：进入 APPROVED 并冻结初始基线。"""
+    """审批通过：冻结初始基线并自动进入进行中（补审批则回到进行中）。"""
     project = await service.approve_project(session, project_id, context.user_id)
     await session.commit()
     return ok({"id": project.id, "status": project.status})
@@ -759,7 +759,7 @@ async def reject(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("project:approve"))],
 ) -> object:
-    """驳回回到草稿。"""
+    """立项驳回：普通立项进入「已驳回」终态；补审批项目保持进行中并记录原因。"""
     project = await service.reject_project(session, project_id, context.user_id, body.reason)
     await session.commit()
     return ok({"id": project.id, "status": project.status})

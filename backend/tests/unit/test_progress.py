@@ -258,7 +258,7 @@ def test_plan_status_auto_start() -> None:
     )
     assert (
         plan_stage_status(
-            status="NOT_STARTED", plan_start=start, today=start, project_status="DRAFT"
+            status="NOT_STARTED", plan_start=start, today=start, project_status="APPROVING"
         )
         == "NOT_STARTED"
     )

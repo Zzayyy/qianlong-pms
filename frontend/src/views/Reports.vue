@@ -212,13 +212,13 @@ const loadMemberLoad = async () => {
 }
 
 const STATUS_META: Record<string, { label: string; tone: TagType }> = {
-  DRAFT: { label: '草稿', tone: 'info' },
   APPROVING: { label: '立项审批中', tone: 'warning' },
   APPROVED: { label: '已立项', tone: 'primary' },
   IN_PROGRESS: { label: '进行中', tone: 'primary' },
   SUSPENDED: { label: '已挂起', tone: 'warning' },
   COMPLETED: { label: '已完成', tone: 'success' },
   ACCEPTED: { label: '已验收', tone: 'success' },
+  REJECTED: { label: '已驳回', tone: 'danger' },
   TERMINATED: { label: '已终止', tone: 'danger' },
   CLOSED: { label: '已关闭', tone: 'info' }
 }

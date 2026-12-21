@@ -16,15 +16,15 @@ export const dictOf = (dict: Record<string, DictItem>, code: unknown): DictItem 
   return dict[key] || { label: key || '—', type: 'info' }
 }
 
-/** 项目状态。 */
+/** 项目状态（无草稿态：创建即提交审批或直接进入执行/审批）。 */
 export const PROJECT_STATUS: Record<string, DictItem> = {
-  DRAFT: { label: '草稿', type: 'info' },
   APPROVING: { label: '审批中', type: 'warning' },
   APPROVED: { label: '已立项', type: 'success' },
   IN_PROGRESS: { label: '进行中', type: 'primary' },
   SUSPENDED: { label: '已暂停', type: 'warning' },
   COMPLETED: { label: '已完成', type: 'success' },
   ACCEPTED: { label: '已验收', type: 'success' },
+  REJECTED: { label: '已驳回', type: 'danger' },
   TERMINATED: { label: '已终止', type: 'danger' },
   CLOSED: { label: '已关闭', type: 'info' }
 }

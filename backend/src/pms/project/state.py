@@ -11,15 +11,15 @@ from pms.common.exceptions import StateInvalidError
 
 
 class ProjectStatus(StrEnum):
-    """项目状态。"""
+    """项目状态（无草稿态：创建即提交审批或直接进入执行/审批）。"""
 
-    DRAFT = "DRAFT"
     APPROVING = "APPROVING"
     APPROVED = "APPROVED"
     IN_PROGRESS = "IN_PROGRESS"
     SUSPENDED = "SUSPENDED"
     COMPLETED = "COMPLETED"
     ACCEPTED = "ACCEPTED"
+    REJECTED = "REJECTED"
     TERMINATED = "TERMINATED"
     CLOSED = "CLOSED"
 
@@ -88,12 +88,12 @@ class MilestoneStatus(StrEnum):
 
 
 PROJECT_TRANSITIONS: dict[ProjectStatus, tuple[ProjectStatus, ...]] = {
-    ProjectStatus.DRAFT: (ProjectStatus.APPROVING, ProjectStatus.TERMINATED),
     ProjectStatus.APPROVING: (
         ProjectStatus.APPROVED,
-        ProjectStatus.DRAFT,
         # 补审批（先开工后补审批）：通过/驳回都回到执行中，不打断交付
         ProjectStatus.IN_PROGRESS,
+        # 审批驳回：结束立项流程（不再退回草稿）
+        ProjectStatus.REJECTED,
         ProjectStatus.TERMINATED,
     ),
     ProjectStatus.APPROVED: (ProjectStatus.IN_PROGRESS, ProjectStatus.TERMINATED),
@@ -109,6 +109,7 @@ PROJECT_TRANSITIONS: dict[ProjectStatus, tuple[ProjectStatus, ...]] = {
     # ACCEPTED 只保留给历史数据，出口仅剩关闭。
     ProjectStatus.COMPLETED: (ProjectStatus.CLOSED, ProjectStatus.IN_PROGRESS),
     ProjectStatus.ACCEPTED: (ProjectStatus.CLOSED,),
+    ProjectStatus.REJECTED: (),
     ProjectStatus.TERMINATED: (),
     ProjectStatus.CLOSED: (),
 }

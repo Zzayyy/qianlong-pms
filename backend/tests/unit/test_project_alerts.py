@@ -45,9 +45,9 @@ def test_project_delay_alert() -> None:
 
 
 def test_project_delay_skipped_when_not_running() -> None:
-    """草稿/已关闭项目不提示项目延期。"""
+    """已驳回/已关闭项目不提示项目延期。"""
     alerts = build_alerts(
-        project=_project(status="DRAFT"),
+        project=_project(status="REJECTED"),
         stages=[],
         milestones=[],
         tasks=[],
