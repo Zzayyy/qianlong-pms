@@ -279,6 +279,53 @@ class ProjectBasicIn(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class ProjectSetupMemberIn(BaseModel):
+    """审批前完善立项信息：成员与组内角色。"""
+
+    userId: int
+    roleInProjects: list[str] = Field(default_factory=list)
+
+
+class ProjectSetupStageIn(BaseModel):
+    """审批前完善立项信息：阶段（带 id 表示更新，未带表示新增）。"""
+
+    id: int | None = None
+    stageName: str = Field(min_length=1, max_length=128)
+    ownerId: int = 0
+    weight: float = 0
+    seq: int | None = None
+    planStart: str | None = None
+    planEnd: str | None = None
+
+    @field_validator("planStart", "planEnd", mode="before")
+    @classmethod
+    def _normalize_dates(cls, value: object) -> object:
+        return _blank_date_to_none(value)
+
+
+class ProjectSetupIn(BaseModel):
+    """审批前一次性完善立项信息（PMO 在审批中弹窗保存）。"""
+
+    projectName: str = Field(min_length=1, max_length=50)
+    summary: str = Field(default="", max_length=200)
+    customerId: int | None = Field(default=None, ge=0)
+    requirementIds: list[int] = Field(default_factory=list)
+    deptId: int = Field(default=0, ge=0)
+    contractAmount: float = Field(default=0, ge=0)
+    planHours: float = Field(default=0, ge=0)
+    planStart: str | None = None
+    planEnd: str | None = None
+    pmId: int
+    directorIds: list[int] = Field(default_factory=list)
+    members: list[ProjectSetupMemberIn] = Field(default_factory=list)
+    stages: list[ProjectSetupStageIn] = Field(default_factory=list)
+
+    @field_validator("planStart", "planEnd", mode="before")
+    @classmethod
+    def _normalize_dates(cls, value: object) -> object:
+        return _blank_date_to_none(value)
+
+
 class StatusIn(BaseModel):
     """状态流转入参。"""
 
@@ -720,6 +767,38 @@ async def update_project(
     await session.commit()
     names = await _user_names(session, {updated.pm_id})
     return ok(_project_out(updated, names.get(updated.pm_id, "")))
+
+
+@router.put("/{project_id}/setup", summary="完善立项信息")
+async def setup_project(
+    project_id: int,
+    body: ProjectSetupIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+) -> object:
+    """审批中由 PMO 一次性完善基础信息、项目经理、成员与阶段排期。"""
+    project = await service.get_project(session, project_id)
+    await ensure_project_manager(session, context, project)
+    updated = await service.setup_project(
+        session,
+        project_id,
+        project_name=body.projectName,
+        summary=body.summary,
+        customer_id=body.customerId,
+        requirement_ids=body.requirementIds,
+        dept_id=body.deptId,
+        contract_amount=body.contractAmount,
+        plan_hours=body.planHours,
+        plan_start=body.planStart,
+        plan_end=body.planEnd,
+        pm_id=body.pmId,
+        director_ids=body.directorIds,
+        members=[item.model_dump() for item in body.members],
+        stages=[item.model_dump() for item in body.stages],
+        operator_id=context.user_id,
+    )
+    await session.commit()
+    return ok({"id": updated.id, "status": updated.status})
 
 
 @router.post("/{project_id}/submit", summary="提交补审批")

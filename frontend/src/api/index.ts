@@ -69,6 +69,10 @@ export const projectDetail = (id: string) => get<Record<string, unknown>>(`/proj
 export const updateProject = (id: string, data: Record<string, unknown>) =>
   put<Record<string, unknown>>(`/projects/${id}`, data)
 
+/** 审批中一次性完善立项信息（基础信息/PM/总监/成员/阶段，后端只记一条汇总留痕）。 */
+export const setupProject = (id: string, data: Record<string, unknown>) =>
+  put<{ id: string; status: string }>(`/projects/${id}/setup`, data)
+
 export const submitProject = (id: string) => post<{ status: string }>(`/projects/${id}/submit`)
 
 export const approveProject = (id: string) => post<{ status: string }>(`/projects/${id}/approve`)

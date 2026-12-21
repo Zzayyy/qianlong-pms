@@ -180,7 +180,7 @@ CONFIG_REMARKS: Final[Mapping[str, str]] = {
     "org.manager.depth": "直属上级可查看下级的层数；1=仅直接下级",
     # 客户与商机
     "crm.convert.autoCooperating": "商机转项目后是否自动将客户标记为「合作中」",
-    "crm.opp.winStage": "视为赢单的商机阶段编码，转项目前必须处于该阶段",
+    "crm.opp.winStage": "商机转项目后自动标记的赢单阶段编码（默认 WON）",
     # 周报总结
     "weekly.auto.enabled": "每周五 12:00 自动生成项目周报的开关；false=只能手动生成",
     "weekly.personal.auto.enabled": "每周五 12:10 为有日志的员工自动生成个人周总结草稿的开关",

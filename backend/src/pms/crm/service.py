@@ -28,6 +28,7 @@ from pms.crm.models import (
     RequirementStatus,
 )
 from pms.file.storage import resolve_storage_path, save_upload
+from pms.notice import service as notice_service
 from pms.org.models import SysUser
 from pms.project import service as project_service
 from pms.system.config_service import ConfigService
@@ -852,15 +853,18 @@ async def convert_to_project(
     plan_start: str | None = None,
     plan_end: str | None = None,
 ) -> object:
-    """商机转项目（设计稿 04：赢单后一键生成项目草稿）。"""
+    """商机转项目：未输单的商机可一键生成项目，转化时自动标记为赢单。"""
     opportunity = await get_opportunity(session, opportunity_id)
 
     config = ConfigService(session)
     win_stage = await _win_stage(config)
-    if opportunity.stage != win_stage:
-        raise ConflictError(f"商机未到 {win_stage} 阶段，不能转化")
     if opportunity.converted_project_id:
         raise ConflictError("该商机已转化，禁止重复转化")
+    if (
+        opportunity.stage == OpportunityStage.LOST.value
+        or opportunity.status == OpportunityStatus.LOST.value
+    ):
+        raise ConflictError("已输单的商机不能转项目")
 
     customer = await session.get(CrmCustomer, opportunity.customer_id)
     name = (
@@ -880,7 +884,8 @@ async def convert_to_project(
         context,
         project_name=name,
         dept_id=opportunity.owner_dept_id,
-        pm_id=pm_id or opportunity.owner_user_id,
+        # 审批流由 PMO 在「完善立项信息」里指定项目经理；免审直接立项保留商机负责人兜底
+        pm_id=pm_id or (opportunity.owner_user_id if direct_create else 0),
         sponsor_id=opportunity.owner_user_id,
         customer_id=opportunity.customer_id,
         opportunity_id=opportunity.id,
@@ -893,6 +898,7 @@ async def convert_to_project(
 
     opportunity.converted_project_id = project.id
     opportunity.converted_time = date.today().isoformat()
+    opportunity.stage = win_stage
     opportunity.status = OpportunityStatus.CLOSED.value
     opportunity.update_by = context.user_id
 
@@ -901,6 +907,30 @@ async def convert_to_project(
         customer.update_by = context.user_id
 
     await session.flush()
+
+    # 转项目结果通知商机负责人（操作人自己转化时不再重复通知）
+    owner_id = int(opportunity.owner_user_id or 0)
+    if owner_id and owner_id != int(context.user_id or 0):
+        try:
+            if project.status == "APPROVING":
+                state_text = "已提交立项审批，等待审批结果"
+            else:
+                state_text = "项目已进入进行中"
+            await notice_service.create_notice(
+                session,
+                receiver_id=owner_id,
+                title=f"商机已转项目：{opportunity.opp_name}",
+                content=(
+                    f"商机 {opportunity.opp_name} 已转为项目 "
+                    f"{project.project_code}（{project.project_name}），{state_text}。"
+                ),
+                notice_type="PROJECT",
+                biz_type="PROJECT",
+                biz_id=int(project.id),
+            )
+        except Exception:  # noqa: BLE001 - 站内通知失败不影响转项目
+            pass
+
     return project
 
 

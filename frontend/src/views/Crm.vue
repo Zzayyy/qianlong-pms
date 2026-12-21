@@ -72,6 +72,8 @@ const router = useRouter()
 const tab = ref<TabKey>('requirements')
 const canCustomer = computed(() => store.has('crm:customer:manage'))
 const canOpp = computed(() => store.has('crm:opp:manage'))
+/** 转项目单独授权：PMO 可转项目但不必拥有商机编辑/删除权限。 */
+const canConvertOpp = computed(() => store.has('crm:opp:convert') || store.has('crm:opp:manage'))
 /** 原始需求与商机共用一套权限点。 */
 const canReq = canOpp
 
@@ -322,10 +324,11 @@ const loadStaff = async () => {
   staff.value = await crmStaff().catch(() => [])
 }
 
-/** 赢单阶段由后台参数 `crm.opp.winStage` 决定，前端不再硬编码。 */
+/** 赢单阶段由后台参数 `crm.opp.winStage` 决定，转项目后按该阶段自动标记。 */
 const winStage = ref('WON')
+/** 转项目不再强制提前改到赢单：未输单且未转化的商机可直接转，后端转化时自动标记赢单。 */
 const canConvert = (row: any) =>
-  Boolean(row) && row.stage === winStage.value && !row.convertedProjectId
+  Boolean(row) && !row.convertedProjectId && row.stage !== 'LOST' && row.status !== 'LOST'
 
 const loadOptions = async () => {
   try {
@@ -356,17 +359,11 @@ const loadCustomerOptions = async () => {
   }
 }
 
-/** 虚拟化下拉选项：客户可达 200+、人员可达 500，避免一次性渲染全部 DOM。 */
+/** 虚拟化下拉选项：客户可达 200+，避免一次性渲染全部 DOM。 */
 const customerSelectOptions = computed(() =>
   customerOptions.value.map((item: any) => ({
     value: idText(item.id),
     label: item.customerName
-  }))
-)
-const staffSelectOptions = computed(() =>
-  staff.value.map((item: any) => ({
-    value: idText(item.id),
-    label: `${item.realName}（${item.username}）`
   }))
 )
 
@@ -1110,15 +1107,12 @@ const removeReq = async (row: any) => {
 /* ------------------------------ 转项目 ------------------------------ */
 const convertDialog = ref(false)
 const convertRow = ref<any>({})
-const convertForm = ref<any>({ projectName: '', pmId: 0, planStart: '', planEnd: '' })
+const convertForm = ref<any>({ projectName: '' })
 
 const openConvert = (row: any) => {
   convertRow.value = row
   convertForm.value = {
-    projectName: [row.customerName, row.oppName].filter(Boolean).join('-'),
-    pmId: idText(row.ownerUserId || store.profile?.id),
-    planStart: '',
-    planEnd: ''
+    projectName: [row.customerName, row.oppName].filter(Boolean).join('-')
   }
   convertDialog.value = true
 }
@@ -1154,25 +1148,23 @@ const reqCustomerOptions = computed(() =>
     '未知客户'
   )
 )
-const convertPmOptions = computed(() =>
-  withSelectedOption(staffSelectOptions.value, convertForm.value.pmId, convertRow.value.ownerName)
-)
 
 const doConvert = async () => {
   const result = await convertOpp(String(convertRow.value.id), {
-    projectName: convertForm.value.projectName,
-    pmId: idOrZero(convertForm.value.pmId),
-    planStart: convertForm.value.planStart || null,
-    planEnd: convertForm.value.planEnd || null
+    projectName: convertForm.value.projectName
   })
   convertDialog.value = false
   const convertedStatus = String((result as any).status || '')
+  const projectId = String((result as any).projectId || '')
   ElMessage.success(
-    convertedStatus === 'APPROVED'
-      ? `已生成项目 ${result.projectCode || result.projectId}，可在「项目周期」完善立项`
-      : `已生成项目 ${result.projectCode || result.projectId}，已提交立项审批，等待公司领导/PMO 审批`
+    convertedStatus === 'APPROVING'
+      ? `已生成项目 ${result.projectCode || projectId}，已提交立项审批`
+      : `已生成项目 ${result.projectCode || projectId}，请在项目详情完善阶段与成员`
   )
   await Promise.all([loadOpps(), loadCustomers(), loadSummary()])
+  if (projectId) {
+    await router.push({ path: `/projects/${projectId}`, query: { tab: 'plan' } })
+  }
 }
 
 /* ------------------------------ 跟进 ------------------------------ */
@@ -1942,7 +1934,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <el-dropdown-menu>
                   <el-dropdown-item command="follows">跟进记录</el-dropdown-item>
                   <el-dropdown-item command="edit" :disabled="!canOpp">编辑商机</el-dropdown-item>
-                  <el-dropdown-item command="convert" :disabled="!canConvert(row)">
+                  <el-dropdown-item
+                    v-if="canConvertOpp"
+                    command="convert"
+                    :disabled="!canConvert(row)"
+                  >
                     {{ row.convertedProjectId ? '已转项目' : '转为项目' }}
                   </el-dropdown-item>
                   <el-dropdown-item v-if="canOpp" command="delete" divided>删除商机</el-dropdown-item>
@@ -1955,7 +1951,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 跟进
               </el-button>
               <el-button
-                v-if="canOpp"
+                v-if="canConvertOpp"
                 link
                 type="primary"
                 size="small"
@@ -2548,6 +2544,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       v-model="oppDialog"
       :title="oppEditingId ? '编辑商机' : oppFromReqId ? '原始需求转商机' : '新增商机'"
       width="min(720px, 94vw)"
+      top="5vh"
       :close-on-click-modal="false"
     >
       <div v-if="oppEditingId" class="dialog-id">
@@ -2752,7 +2749,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <template #footer>
         <div class="dialog-footer">
           <span class="form-tip">
-            商机进入「{{ oppStageLabel(winStage) }}」阶段后，可在列表中转为项目。
+            未输单、未转化的商机可直接转为项目，转化后自动标记为「{{ oppStageLabel(winStage) }}」。
           </span>
           <div class="dialog-actions">
             <el-button @click="oppDialog = false">取消</el-button>
@@ -2773,36 +2770,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         type="info"
         :closable="false"
         show-icon
-        title="将生成项目并回写商机；无直接立项权限的角色会自动提交立项审批（公司领导/PMO 审批）"
+        title="生成项目，商机自动标记为赢单"
         style="margin-bottom: 16px"
       />
       <el-form :model="convertForm" label-width="88px" class="form-grid">
         <el-form-item label="项目名称" class="span-2">
           <el-input v-model="convertForm.projectName" maxlength="50" show-word-limit />
-        </el-form-item>
-        <el-form-item label="项目经理" class="span-2">
-          <el-select-v2
-            v-model="convertForm.pmId"
-            :options="convertPmOptions"
-            filterable
-            placeholder="选择项目经理"
-          />
-        </el-form-item>
-        <el-form-item label="计划开始">
-          <el-date-picker
-            v-model="convertForm.planStart"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-          />
-        </el-form-item>
-        <el-form-item label="计划结束">
-          <el-date-picker
-            v-model="convertForm.planEnd"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-          />
         </el-form-item>
       </el-form>
       <template #footer>

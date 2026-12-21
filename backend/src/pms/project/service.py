@@ -284,6 +284,8 @@ async def _log_inline(
     实现说明：`change.service` 反向依赖本模块（审批通过要应用影响项），因此这里
     延迟导入避免循环引用；没有实际字段变化时直接跳过，不要求填原因。
     """
+    if session.info.get("suppress_inline_log"):
+        return
     items = _field_items(pairs)
     if not items:
         return
@@ -762,6 +764,254 @@ async def update_project_basic(
         ],
     )
     return project
+
+
+async def _setup_snapshot(session: AsyncSession, project_id: int) -> dict[str, str]:
+    """审批前完善立项信息的留痕快照：把关联对象都转成可读文案再比较。"""
+    project = await _get_project(session, project_id)
+    requirement_items = await requirement_briefs(
+        session, await requirement_ids_of(session, project_id)
+    )
+    members = await list_members(session, project_id)
+    member_texts: list[str] = []
+    for member in members:
+        name = await _user_label(session, member.user_id)
+        role = _member_role_text(member.role_in_project)
+        member_texts.append(f"{name}（{role}）" if role else name)
+    directors = await list_directors(session, project_id)
+    director_names = [await _user_label(session, item.user_id) for item in directors]
+    stages = await list_stages(session, project_id)
+    stage_texts: list[str] = []
+    for stage in stages:
+        start = _date_text(stage.plan_start) or "未排期"
+        end = _date_text(stage.plan_end) or "未排期"
+        owner = await _user_label(session, stage.owner_id) or "未指定"
+        stage_texts.append(f"{stage.stage_name}（{start}~{end}，{owner}）")
+    return {
+        "项目名称": project.project_name,
+        "简要说明": project.summary or "",
+        "关联需求": requirement_text(requirement_items),
+        "关联客户": await _customer_label(session, project.customer_id),
+        "所属部门": await _dept_label(session, project.dept_id),
+        "合同金额": _money_text(project.contract_amount),
+        "预计工时": _hours_text(project.plan_hours),
+        "计划开始": _date_text(project.plan_start),
+        "计划结束": _date_text(project.plan_end),
+        "项目经理": await _user_label(session, project.pm_id),
+        "项目总监": "、".join(director_names),
+        "项目成员": "、".join(member_texts),
+        "阶段排期": "；".join(stage_texts),
+    }
+
+
+async def setup_project(
+    session: AsyncSession,
+    project_id: int,
+    *,
+    project_name: str,
+    summary: str,
+    customer_id: int | None,
+    requirement_ids: list[int],
+    dept_id: int,
+    contract_amount: float,
+    plan_hours: float,
+    plan_start: str | None,
+    plan_end: str | None,
+    pm_id: int,
+    director_ids: list[int],
+    members: list[dict[str, object]],
+    stages: list[dict[str, object]],
+    operator_id: int = 0,
+) -> PrjProject:
+    """审批中由 PMO 一次性完善立项信息（基础信息/PM/总监/成员/阶段），只写一条汇总留痕。
+
+    说明：内部仍然复用各子动作的服务方法（保留自动入组、站内通知与校验），
+    只是通过会话标记抑制逐条变更记录，最后按前后快照差异生成一条
+    「完善立项信息」记录，避免一次保存刷出七八条台账。
+    """
+    project = await _get_project(session, project_id)
+    if project.status != ProjectStatus.APPROVING:
+        raise BizRuleError("仅审批中的项目可完善立项信息")
+    if not pm_id:
+        raise BizRuleError("请选择项目经理")
+    before = await _setup_snapshot(session, project_id)
+    all_stage_owner_ids = {
+        int(item.get("ownerId") or 0) or int(pm_id) for item in stages
+    }
+    role_map: dict[int, list[str]] = {}
+    for item in members:
+        uid = int(item.get("userId") or 0)
+        if not uid:
+            continue
+        raw_roles = item.get("roleInProjects")
+        if raw_roles is None:
+            raw_roles = item.get("roleInProject") or "MEMBER"
+        roles = [code for code in split_member_roles(join_member_roles(raw_roles)) if code in _ASSIGNABLE_MEMBER_ROLES]
+        role_map[uid] = roles or ["MEMBER"]
+    desired_members: set[int] = set(role_map)
+    desired_members.add(int(pm_id))
+    desired_members.update(int(uid) for uid in director_ids if int(uid or 0) > 0)
+    desired_members.update(uid for uid in all_stage_owner_ids if uid > 0)
+
+    token = session.info.get("suppress_inline_log")
+    session.info["suppress_inline_log"] = True
+    try:
+        await update_project_basic(
+            session,
+            project_id,
+            project_name=project_name,
+            summary=summary,
+            customer_id=customer_id or 0,
+            requirement_ids=requirement_ids,
+            dept_id=dept_id,
+            contract_amount=contract_amount,
+            plan_hours=plan_hours,
+            plan_start=plan_start,
+            plan_end=plan_end,
+            operator_id=operator_id,
+        )
+        current = await _get_project(session, project_id)
+        if int(pm_id) != int(current.pm_id or 0):
+            current = await change_project_pm(
+                session,
+                project_id,
+                int(pm_id),
+                operator_id=operator_id,
+                reason="完善立项信息",
+            )
+        await set_directors(
+            session, project_id, [int(uid) for uid in director_ids], operator_id=operator_id
+        )
+        current = await _get_project(session, project_id)
+        leader_ids = {int(pm_id)} | {int(uid) for uid in director_ids if int(uid or 0) > 0}
+        current_rows = await list_members(session, project_id)
+        current_by_user = {int(row.user_id): row for row in current_rows}
+        for uid, row in current_by_user.items():
+            if uid in desired_members:
+                continue
+            if uid == int(current.pm_id or 0):
+                continue
+            await remove_member(session, project_id, int(row.id), operator_id=operator_id)
+        for uid in sorted(desired_members):
+            if uid <= 0:
+                continue
+            row = current_by_user.get(uid)
+            if uid in leader_ids:
+                if row is None:
+                    role_code = "PM" if uid == int(current.pm_id or 0) else "DIRECTOR"
+                    await add_member(
+                        session,
+                        project_id,
+                        uid,
+                        await _user_dept_id(session, uid),
+                        role_in_project=role_code,
+                        operator_id=operator_id,
+                    )
+                continue
+            roles = role_map.get(uid) or ["MEMBER"]
+            if row is None:
+                await add_member(
+                    session,
+                    project_id,
+                    uid,
+                    await _user_dept_id(session, uid),
+                    role_in_project=join_member_roles(roles) or "MEMBER",
+                    operator_id=operator_id,
+                )
+                continue
+            existing_roles = [
+                code
+                for code in split_member_roles(row.role_in_project)
+                if code in _ASSIGNABLE_MEMBER_ROLES
+            ]
+            if existing_roles != roles:
+                await update_member_role(
+                    session,
+                    project_id,
+                    int(row.id),
+                    roles,
+                    operator_id=operator_id,
+                    reason="完善立项信息",
+                )
+
+        existing_stages = {int(item.id): item for item in await list_stages(session, project_id)}
+        for index, item in enumerate(stages, start=1):
+            name = str(item.get("stageName") or "").strip()
+            if not name:
+                continue
+            start = str(item.get("planStart") or "").strip() or None
+            end = str(item.get("planEnd") or "").strip() or None
+            if start and end and start > end:
+                raise BizRuleError(f"阶段「{name}」的计划结束不能早于计划开始")
+            owner = int(item.get("ownerId") or 0) or int(current.pm_id or 0)
+            weight = float(item.get("weight") or 0)
+            raw_seq = item.get("seq")
+            seq = int(raw_seq) if raw_seq is not None else index
+            stage_id = int(item.get("id") or 0)
+            if stage_id and stage_id in existing_stages:
+                await update_stage(
+                    session,
+                    project_id,
+                    stage_id,
+                    stage_name=name,
+                    weight=weight,
+                    seq=seq,
+                    plan_start=start,
+                    plan_end=end,
+                    owner_id=owner,
+                    operator_id=operator_id,
+                    reason="完善立项信息",
+                )
+            else:
+                await create_stage(
+                    session,
+                    project_id,
+                    name,
+                    weight=weight,
+                    seq=seq,
+                    owner_id=owner,
+                    plan_start=start,
+                    plan_end=end,
+                    operator_id=operator_id,
+                )
+        await recalc_progress(session, project_id)
+    finally:
+        if token is None:
+            session.info.pop("suppress_inline_log", None)
+        else:
+            session.info["suppress_inline_log"] = token
+
+    after = await _setup_snapshot(session, project_id)
+    field_order = (
+        "项目名称",
+        "简要说明",
+        "关联需求",
+        "关联客户",
+        "所属部门",
+        "合同金额",
+        "预计工时",
+        "计划开始",
+        "计划结束",
+        "项目经理",
+        "项目总监",
+        "项目成员",
+        "阶段排期",
+    )
+    pairs = [
+        (field, before.get(field, ""), after.get(field, ""))
+        for field in field_order
+        if before.get(field, "") != after.get(field, "")
+    ]
+    await _log_inline(
+        session,
+        project_id=project_id,
+        title="完善立项信息",
+        reason="",
+        operator_id=operator_id,
+        change_type="OTHER",
+        pairs=pairs,
+    )
+    return await _get_project(session, project_id)
 
 
 async def default_dept_id(session: AsyncSession) -> int:

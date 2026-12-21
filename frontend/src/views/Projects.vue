@@ -56,6 +56,7 @@ import {
   rejectProject,
   removeMember,
   setProjectDirectors,
+  setupProject,
   stageStatus,
   submitProject,
   updateProject,
@@ -154,6 +155,8 @@ const canCreateRetro = computed(() => store.has('project:create:retro'))
 const canCreateDirect = computed(() => store.has('project:create:direct'))
 const canCreateWorklog = computed(() => store.has('worklog:create'))
 const canApproveProject = computed(() => store.has('project:approve'))
+/** 审批中的「完善立项信息」需要同时具备审批和编辑权限（PMO/管理员）；公司领导只审批不改项目。 */
+const canSetupProject = computed(() => canApproveProject.value && canEdit.value)
 const canViewCustomers = computed(() => store.has('crm:customer:view'))
 const canViewRequirements = computed(() => store.has('crm:opp:view'))
 const canUploadDoc = computed(() => store.has('project:doc:upload'))
@@ -240,6 +243,9 @@ const applyStatusFilter = (code: string) => {
 }
 
 const createVisible = ref(false)
+/** 同一个弹窗承载两种模式：create=新建项目；setup=审批中由 PMO 一次性完善立项信息 */
+const createMode = ref<'create' | 'setup'>('create')
+const setupSaving = ref(false)
 /**
  * 立项即按这几段建立阶段；阶段负责人默认取项目经理，可在同一界面改。
  * 「结项」是状态流转动作（标记完成）而不是阶段，故不再作为默认阶段。
@@ -1792,6 +1798,7 @@ const loadBase = async () => {
 }
 
 const openCreate = () => {
+  createMode.value = 'create'
   const me = store.profile?.id ? String(store.profile.id) : ''
   const rootDept = depts.value.find((dept) => dept.deptCode === 'ROOT')
   // 项目归口默认取项目经理部门；项目经理没设部门时才退回系统默认/总公司
@@ -1830,6 +1837,214 @@ const openCreate = () => {
   if (canViewCustomers.value) void loadCustomers()
   if (canViewRequirements.value) void searchRequirements()
   createVisible.value = true
+}
+
+/** 审批中项目：PMO 打开与新建项目一致的三页签弹窗，一次性补齐基础信息/成员/阶段排期。 */
+const openSetup = async () => {
+  if (!canSetupProject.value || detail.value.status !== 'APPROVING') return
+  const id = String(detail.value.id || '')
+  if (!id) return
+  if (canViewCustomers.value) await loadCustomers()
+
+  const requirementBriefs = ((detail.value?.requirements || []) as any[]).map((item) => ({
+    id: String(item.id),
+    label: `${item.reqName || '未命名需求'}${item.reqCode ? `（${item.reqCode}）` : ''}`,
+    customerId: String(item.customerId || ''),
+    customerName: String(item.customerName || '')
+  }))
+  requirementPicked.value = Object.fromEntries(
+    requirementBriefs.map((item) => [item.id, item])
+  )
+  requirementOptions.value = [...requirementBriefs]
+  const requirementIds = requirementBriefs.map((item) => item.id)
+
+  const customerId = String(detail.value.customerId || '')
+  if (customerId && !customerOptions.value.some((item) => item.id === customerId)) {
+    customerOptions.value.unshift({
+      id: customerId,
+      label: `${detail.value.customerName || '未命名客户'}${
+        detail.value.customerCode ? `（${detail.value.customerCode}）` : ''
+      }`
+    })
+  }
+
+  const pmId = String(detail.value.pmId || '')
+  const directorIds = directors.value.map((item: any) => String(item.userId)).filter(Boolean)
+  const memberIds = members.value.map((item: any) => String(item.userId)).filter(Boolean)
+  const knownUserIds = new Set(users.value.map((user: any) => String(user.id)))
+  const stageDrafts = stages.value.length
+    ? stages.value.map((stage: any) => ({
+        id: stage.id,
+        stageName: stage.stageName,
+        // 历史错误负责人（例如被精度截断的 ID）查不到姓名也不在人员列表里，回落到当前项目经理
+        ownerId:
+          stage.ownerId &&
+          (stage.ownerName || knownUserIds.has(String(stage.ownerId)))
+            ? String(stage.ownerId)
+            : pmId,
+        weight: Number(stage.weight ?? DEFAULT_STAGE_WEIGHT),
+        seq: Number(stage.seq ?? 0),
+        planStart: stage.planStart || '',
+        planEnd: stage.planEnd || ''
+      }))
+    : buildStageDrafts(pmId)
+  const everyone = new Set<string>(memberIds)
+  if (pmId) everyone.add(pmId)
+  for (const uid of directorIds) everyone.add(uid)
+  for (const stage of stageDrafts) if (stage.ownerId) everyone.add(String(stage.ownerId))
+
+  const memberRoles: Record<string, string[]> = {}
+  for (const row of members.value) {
+    const uid = String(row.userId || '')
+    if (!uid) continue
+    const isLeader = uid === pmId || directorIds.includes(uid)
+    const codes = rowRoleCodes(row).filter((code) => assignableRoleCodes.includes(code))
+    memberRoles[uid] = isLeader ? [] : codes.length ? codes : ['MEMBER']
+  }
+  for (const uid of everyone) {
+    if (memberRoles[uid] === undefined) memberRoles[uid] = ['MEMBER']
+  }
+
+  createDeptTouched.value = true
+  requirementCustomerLocked.value = false
+  createForm.value = {
+    projectName: String(detail.value.projectName || ''),
+    deptId: String(detail.value.deptId || ''),
+    pmId,
+    customerId,
+    summary: String(detail.value.summary || ''),
+    requirementIds,
+    contractAmount: Number(detail.value.contractAmount || 0),
+    planHours: Number(detail.value.planHours || 0),
+    planStart: String(detail.value.planStart || ''),
+    planEnd: String(detail.value.planEnd || ''),
+    memberIds: [...everyone],
+    memberRoles,
+    directorIds,
+    approvalMode: 'PRE',
+    stages: stageDrafts
+  }
+  createTab.value = 'basic'
+  createMode.value = 'setup'
+  createVisible.value = true
+}
+
+/** 保存审批中的立项信息；approve=true 时保存成功后直接审批通过。 */
+const saveSetup = async (approve: boolean) => {
+  if (setupSaving.value) return
+  const id = String(detail.value.id || '')
+  if (!id) return
+  const projectName = String(createForm.value.projectName || '').trim()
+  if (!projectName) {
+    createTab.value = 'basic'
+    ElMessage.warning('请填写项目名称')
+    return
+  }
+  if (!createForm.value.pmId) {
+    createTab.value = 'basic'
+    ElMessage.warning('请选择项目经理')
+    return
+  }
+  const stages: any[] = createForm.value.stages || []
+  if (approve && !stages.length) {
+    createTab.value = 'time'
+    ElMessage.warning('请先添加项目阶段并完善排期')
+    return
+  }
+  if (
+    createForm.value.planStart &&
+    createForm.value.planEnd &&
+    createForm.value.planEnd < createForm.value.planStart
+  ) {
+    createTab.value = 'time'
+    ElMessage.warning('计划结束不能早于计划开始')
+    return
+  }
+  const badStage = stages.find(
+    (stage) => stage.planStart && stage.planEnd && stage.planEnd < stage.planStart
+  )
+  if (badStage) {
+    createTab.value = 'time'
+    ElMessage.warning(`阶段「${badStage.stageName}」的计划结束不能早于计划开始`)
+    return
+  }
+  const noSchedule = stages.filter((stage) => !stage.planStart || !stage.planEnd)
+  const projectNoSchedule = !createForm.value.planStart || !createForm.value.planEnd
+  if (noSchedule.length || projectNoSchedule) {
+    const parts: string[] = []
+    if (projectNoSchedule) parts.push('项目计划起止日期未填完整')
+    if (noSchedule.length) {
+      parts.push(`阶段「${noSchedule.map((stage) => stage.stageName).join('、')}」未填满计划起止`)
+    }
+    try {
+      await ElMessageBox.confirm(
+        `${parts.join('；')}。未排期也可以保存，后续可在项目详情补充。确认继续？`,
+        '时间未填完整，确认保存',
+        { type: 'warning', confirmButtonText: '仍然保存', cancelButtonText: '返回补填' }
+      )
+    } catch {
+      return
+    }
+  }
+
+  const nextPm = String(createForm.value.pmId || '')
+  const directorIds = (createForm.value.directorIds || []).map(String)
+  const desiredMembers = new Set<string>((createForm.value.memberIds || []).map(String))
+  if (nextPm) desiredMembers.add(nextPm)
+  for (const uid of directorIds) desiredMembers.add(uid)
+  for (const stage of stages) {
+    if (stage.ownerId) desiredMembers.add(String(stage.ownerId))
+  }
+  const rolesOf = (uid: string) => {
+    const roles = (createForm.value.memberRoles?.[uid] || ['MEMBER']).filter((code: string) =>
+      assignableRoleCodes.includes(code)
+    )
+    return roles.length ? roles : ['MEMBER']
+  }
+
+  setupSaving.value = true
+  try {
+    // ID 一律按字符串提交，避免雪花 ID 转 Number 丢精度（阶段负责人会变成不存在的数字）
+    await setupProject(id, {
+      projectName,
+      summary: String(createForm.value.summary || '').trim(),
+      customerId: createForm.value.customerId || 0,
+      requirementIds: (createForm.value.requirementIds || []).map(String),
+      deptId: createForm.value.deptId || 0,
+      contractAmount: Number(createForm.value.contractAmount || 0),
+      planHours: Number(createForm.value.planHours || 0),
+      planStart: createForm.value.planStart || null,
+      planEnd: createForm.value.planEnd || null,
+      pmId: nextPm,
+      directorIds,
+      members: [...desiredMembers].map((uid) => ({
+        userId: uid,
+        roleInProjects: rolesOf(uid)
+      })),
+      stages: stages.map((stage, index) => ({
+        ...(stage.id ? { id: String(stage.id) } : {}),
+        stageName: stage.stageName,
+        ownerId: String(stage.ownerId || nextPm || ''),
+        weight: Number(stage.weight ?? DEFAULT_STAGE_WEIGHT),
+        seq: Number(stage.seq ?? index + 1),
+        planStart: stage.planStart || null,
+        planEnd: stage.planEnd || null
+      }))
+    })
+
+    if (approve) {
+      await approveProject(id)
+      createVisible.value = false
+      ElMessage.success('立项信息已保存，审批已通过，项目已进入进行中')
+      await backToList()
+      return
+    }
+    createVisible.value = false
+    ElMessage.success('立项信息已保存')
+    await refreshAll()
+  } finally {
+    setupSaving.value = false
+  }
 }
 
 /**
@@ -2981,6 +3196,15 @@ const doSubmit = async () => {
 const doApprove = async () => {
   // 补审批：项目已开工，通过后回到执行中，不再重复冻结基线
   const retro = Boolean(detail.value.retroApproval)
+  if (!retro && !stages.value.length) {
+    if (canSetupProject.value) {
+      ElMessage.warning('请先完善立项信息（阶段与排期）后再审批通过')
+      await openSetup()
+    } else {
+      ElMessage.warning('请先联系 PMO 完善立项信息（阶段与排期）后再审批通过')
+    }
+    return
+  }
   try {
     await ElMessageBox.confirm(
       retro
@@ -3549,7 +3773,7 @@ onUnmounted(() => {
 
     <el-dialog
       v-model="createVisible"
-      title="新建项目"
+      :title="createMode === 'setup' ? '完善立项信息' : '新建项目'"
       width="min(920px, 96vw)"
       align-center
       :close-on-click-modal="false"
@@ -3841,7 +4065,7 @@ onUnmounted(() => {
           </el-tab-pane>
         </el-tabs>
 
-        <section class="form-section create-mode">
+        <section v-if="createMode === 'create'" class="form-section create-mode">
           <div class="section-head">
             <h4>创建方式</h4>
             <span class="section-note">决定审批与开工时机</span>
@@ -3898,10 +4122,19 @@ onUnmounted(() => {
       <template #footer>
         <div class="drawer-footer">
           <span class="footer-spacer"></span>
-          <el-button @click="createVisible = false">取消</el-button>
-          <el-button type="primary" @click="doCreate()">
-            {{ createForm.approvalMode === 'PRE' ? '创建并提交审批' : '创建项目' }}
-          </el-button>
+          <template v-if="createMode === 'setup'">
+            <el-button @click="createVisible = false">取消</el-button>
+            <el-button :loading="setupSaving" @click="saveSetup(false)">保存</el-button>
+            <el-button type="primary" :loading="setupSaving" @click="saveSetup(true)">
+              保存并审批通过
+            </el-button>
+          </template>
+          <template v-else>
+            <el-button @click="createVisible = false">取消</el-button>
+            <el-button type="primary" @click="doCreate()">
+              {{ createForm.approvalMode === 'PRE' ? '创建并提交审批' : '创建项目' }}
+            </el-button>
+          </template>
         </div>
       </template>
     </el-dialog>
@@ -4366,6 +4599,15 @@ onUnmounted(() => {
               {{ detail.retroApproval === 2 ? '重新提交补审批' : '提交补审批' }}
             </el-button>
             <el-button
+              v-if="detail.status === 'APPROVING' && canSetupProject"
+              size="small"
+              type="primary"
+              plain
+              @click="openSetup"
+            >
+              完善立项信息
+            </el-button>
+            <el-button
               v-if="detail.status === 'APPROVING' && canApproveProject"
               size="small"
               type="primary"
@@ -4494,6 +4736,15 @@ onUnmounted(() => {
           :title="`项目已终止：${detail.terminateReason || '未填写原因'}`"
         />
 
+        <el-alert
+          v-if="detail.status === 'APPROVING' && canApproveProject"
+          class="terminate-alert"
+          type="info"
+          :closable="false"
+          show-icon
+          title="审批前需由 PMO 通过「完善立项信息」补齐项目经理、成员、阶段与计划周期；审批通过后自动冻结基线并进入进行中"
+        />
+
         <el-tabs v-model="activeTab" style="margin-top: 14px">
           <el-tab-pane label="阶段" name="plan">
             <!-- 阶段按行平铺：时间周期 / 负责人 / 状态一屏横向对比 -->
@@ -4534,7 +4785,7 @@ onUnmounted(() => {
                   <template #default="{ row }">
                     <span class="member-name">
                       <span>{{
-                        row.ownerName || (row.ownerId ? userName(row.ownerId) : '未指定')
+                        row.ownerName || (row.ownerId ? '未知人员' : '未指定')
                       }}</span>
                       <el-tag
                         v-if="row.ownerDisabled"

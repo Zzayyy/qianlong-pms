@@ -155,6 +155,7 @@ PERMISSIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("crm:customer:manage", "客户维护", "API"),
     ("crm:opp:view", "商机查看", "API"),
     ("crm:opp:manage", "商机维护", "API"),
+    ("crm:opp:convert", "商机转项目", "API"),
     ("crm:product:view", "产品查看", "API"),
     ("crm:product:manage", "产品维护", "API"),
     ("project:create", "项目立项", "API"),
@@ -273,6 +274,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "crm:customer:manage",
             "crm:opp:view",
             "crm:opp:manage",
+            "crm:opp:convert",
             "crm:product:view",
             "crm:product:manage",
             "project:create",
@@ -349,6 +351,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         "ALL",
         _ROLE_VIEW_ALL
         + (
+            "crm:opp:convert",
             "crm:product:view",
             "project:create",
             "project:create:retro",
@@ -409,6 +412,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "crm:customer:manage",
             "crm:opp:view",
             "crm:opp:manage",
+            "crm:opp:convert",
             "crm:product:view",
             # 普通业务角色仅可提交「先审批后开工」立项申请（需 PMO/公司领导审批）
             "project:create",
@@ -434,6 +438,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "crm:customer:manage",
             "crm:opp:view",
             "crm:opp:manage",
+            "crm:opp:convert",
             "project:create",
             "project:view",
             "project:edit",

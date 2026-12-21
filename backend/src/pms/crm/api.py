@@ -17,7 +17,7 @@ from pms.common.mask import mask_amount, mask_email, mask_mobile
 from pms.common.response import ok, paged
 from pms.core.context import AuthContext
 from pms.core.database import get_session
-from pms.core.deps import Pagination, get_pagination, require_permissions
+from pms.core.deps import Pagination, get_pagination, require_any_permission, require_permissions
 from pms.crm import service
 from pms.crm.models import CrmContact, CrmCustomer, CrmFollow, CrmOpportunity, CrmRequirement
 from pms.crm.visibility import (
@@ -875,7 +875,10 @@ async def convert(
     opportunity_id: int,
     body: ConvertIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
+    context: Annotated[
+        AuthContext,
+        Depends(require_any_permission("crm:opp:convert", "crm:opp:manage")),
+    ],
 ) -> object:
     """赢单商机一键生成项目草稿并回写商机（需可见）。"""
     from pms.project.models import PrjProject
