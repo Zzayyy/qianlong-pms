@@ -911,12 +911,14 @@ async def remove_member(
 async def submit_for_approval(
     session: AsyncSession, project_id: int, operator_id: int = 0
 ) -> PrjProject:
-    """提交立项审批：按金额确定审批层级并进入 APPROVING。
+    """提交立项审批：进入 APPROVING，并记录提交人用于审批回避。
 
     「先开工后补审批」的项目走回溯通道：`IN_PROGRESS → APPROVING`，
     无论后面通过还是驳回都回到 `IN_PROGRESS`，不打断已开始的交付。
     """
     project = await _get_project(session, project_id)
+    if operator_id:
+        project.submit_by = int(operator_id)
     retro = int(project.retro_approval or 0)
     if project.status == ProjectStatus.IN_PROGRESS:
         if retro not in {_RETRO_PENDING, _RETRO_REJECTED}:
@@ -946,6 +948,13 @@ async def submit_for_approval(
     return project
 
 
+def _ensure_not_self_approve(project: PrjProject, operator_id: int) -> None:
+    """审批回避：不能审批本人提交的 PRE / 补审批立项。"""
+    submitter = int(project.submit_by or 0)
+    if operator_id and submitter and int(operator_id) == submitter:
+        raise ForbiddenError("不能审批本人提交的立项申请，请由公司领导或其他 PMO 审批")
+
+
 async def approve_project(session: AsyncSession, project_id: int, operator_id: int) -> PrjProject:
     """立项审批通过：进入 APPROVED 并冻结初始基线。
 
@@ -953,6 +962,7 @@ async def approve_project(session: AsyncSession, project_id: int, operator_id: i
     基线在创建时已冻结，这里不重复冻结，避免覆盖执行中的实际进度基线。
     """
     project = await _get_project(session, project_id)
+    _ensure_not_self_approve(project, operator_id)
     if int(project.retro_approval or 0) == _RETRO_PENDING:
         project.status = assert_transit(project.status, ProjectStatus.IN_PROGRESS)
         project.retro_approval = 0
@@ -990,6 +1000,7 @@ async def reject_project(
 ) -> PrjProject:
     """立项驳回：草稿项目回到 DRAFT；补审批项目保持执行中，仅记录驳回原因。"""
     project = await _get_project(session, project_id)
+    _ensure_not_self_approve(project, operator_id)
     if int(project.retro_approval or 0) == _RETRO_PENDING:
         # 已开工的项目不因审批驳回而停摆：状态回执行中，标记「审批未通过」待整改重报
         project.status = assert_transit(project.status, ProjectStatus.IN_PROGRESS)

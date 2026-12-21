@@ -287,6 +287,36 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
                     }
                 )
 
+    # ⑧ 待我审批的立项：排除本人提交的项目（本人提交需由公司领导或其他 PMO 审批）
+    if context.has_permission("project:approve"):
+        project_conditions = [
+            PrjProject.deleted == 0,
+            PrjProject.status == ProjectStatus.APPROVING,
+            PrjProject.submit_by != me,
+        ]
+        if context.visible_dept_ids is not None:
+            project_conditions.append(
+                PrjProject.dept_id.in_(sorted(context.visible_dept_ids))
+            )
+        pending_projects = int(
+            (
+                await session.execute(
+                    select(func.count(PrjProject.id)).where(*project_conditions)
+                )
+            ).scalar_one()
+        )
+        if pending_projects:
+            items.append(
+                {
+                    "key": "project-approve",
+                    "label": "待我审批立项",
+                    "desc": "项目立项审批中，等待你审批",
+                    "count": pending_projects,
+                    "path": "/projects?status=APPROVING",
+                    "tone": "warning",
+                }
+            )
+
     return items
 
 

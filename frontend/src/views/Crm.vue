@@ -1166,7 +1166,12 @@ const doConvert = async () => {
     planEnd: convertForm.value.planEnd || null
   })
   convertDialog.value = false
-  ElMessage.success(`已生成项目 ${result.projectCode || result.projectId}，可在「项目周期」完善立项`)
+  const convertedStatus = String((result as any).status || '')
+  ElMessage.success(
+    convertedStatus === 'APPROVED'
+      ? `已生成项目 ${result.projectCode || result.projectId}，可在「项目周期」完善立项`
+      : `已生成项目 ${result.projectCode || result.projectId}，已提交立项审批，等待公司领导/PMO 审批`
+  )
   await Promise.all([loadOpps(), loadCustomers(), loadSummary()])
 }
 
@@ -2768,7 +2773,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         type="info"
         :closable="false"
         show-icon
-        title="将生成项目草稿并回写商机，后续在「项目周期」提交立项审批"
+        title="将生成项目并回写商机；无直接立项权限的角色会自动提交立项审批（公司领导/PMO 审批）"
         style="margin-bottom: 16px"
       />
       <el-form :model="convertForm" label-width="88px" class="form-grid">

@@ -409,18 +409,21 @@ async def create_project(
 ) -> object:
     """创建项目（手工立项；商机转化走 `/crm/opportunities/{id}/convert`）。
 
-    三种创建方式：
-    - `NONE`：直接立项通过并冻结基线，按 `startNow` 决定是否立即开工；
-    - `RETRO`：先开工后补审批，创建即进入执行，另记补审批期限；
-    - `PRE`：先审批后开工，创建即提交审批（`APPROVING`），通过后才可启动。
+    三种创建方式（按角色权限开放）：
+    - `NONE`：直接立项通过并冻结基线，需 `project:create:direct`（PMO / 管理员）；
+    - `RETRO`：先开工后补审批，需 `project:create:retro`（PMO / 部门领导 / 管理员）；
+    - `PRE`：先审批后开工，需 `project:create`（项目经理/产品、PMO、部门领导、管理员）。
     """
-    config = ConfigService(session)
     mode = body.approvalMode
     if mode is None:
         need_approval = body.needApproval
         if need_approval is None:
-            need_approval = await config.get_bool("approval.project.enabled")
+            need_approval = True
         mode = "PRE" if need_approval else "NONE"
+    if mode == "NONE" and not context.has_permission("project:create:direct"):
+        raise ForbiddenError("当前角色不可直接立项，请选择先审批后开工")
+    if mode == "RETRO" and not context.has_permission("project:create:retro"):
+        raise ForbiddenError("当前角色不可先开工后补审批立项")
     retro = mode == "RETRO"
     project = await service.create_project(
         session,

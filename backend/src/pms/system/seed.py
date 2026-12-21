@@ -158,6 +158,8 @@ PERMISSIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("crm:product:view", "产品查看", "API"),
     ("crm:product:manage", "产品维护", "API"),
     ("project:create", "项目立项", "API"),
+    ("project:create:retro", "先开工后补审批立项", "API"),
+    ("project:create:direct", "直接立项", "API"),
     ("project:view", "项目查看", "API"),
     ("project:edit", "项目维护", "API"),
     ("project:task:manage", "任务维护（阶段交付负责人）", "API"),
@@ -229,6 +231,18 @@ ROLE_REVOKES: Final[tuple[tuple[str, str], ...]] = (
     ("DEPT_HEAD", "crm:product:manage"),
     ("SALES", "crm:product:manage"),
     ("PM", "crm:product:manage"),
+    # 立项审批人收口到 ADMIN / PMO / 公司领导：部门领导不再参与立项审批
+    ("DEPT_HEAD", "project:approve"),
+    # 变更审批功能暂停：仅保留变更查看（编辑留痕仍自动记录），
+    # 业务角色收回审批变更的发起/审批/执行权限（ADMIN 留作技术兜底）
+    ("DEPT_HEAD", "change:approve"),
+    ("EXEC", "change:approve"),
+    ("PMO", "change:create"),
+    ("PMO", "change:approve"),
+    ("PMO", "change:execute"),
+    ("PM", "change:create"),
+    ("PM", "change:execute"),
+    ("OPS", "change:execute"),
     # 公司领导收敛为「只读 + 审批」：项目/变更/日志的写权限交回 PMO、部门领导、项目经理等角色
     ("EXEC", "project:edit"),
     ("EXEC", "project:task:manage"),
@@ -262,6 +276,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "crm:product:view",
             "crm:product:manage",
             "project:create",
+            "project:create:retro",
+            "project:create:direct",
             "project:view",
             "project:edit",
             "project:task:manage",
@@ -301,9 +317,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         + (
             # 公司领导看产品清单（报价参考），维护交给销售 / 产品经理
             "crm:product:view",
-            # 只读 + 审批：立项审批、变更审批；项目/变更/日志的编辑与填报由业务角色承担
+            # 只读 + 审批：立项审批由公司领导/PMO 负责；变更审批功能暂停，只保留查看
             "project:approve",
-            "change:approve",
             "weekly:project:view",
             "weekly:summary:view",
             "weekly:personal:read",
@@ -322,6 +337,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             # 产品档案唯一维护角色（系统管理员另由 ADMIN 角色兜底）
             "crm:product:view",
             "crm:product:manage",
+            # 普通业务角色仅可提交「先审批后开工」立项申请（需 PMO/公司领导审批）
+            "project:create",
             "worklog:create",
             "report:export",
         ),
@@ -334,6 +351,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         + (
             "crm:product:view",
             "project:create",
+            "project:create:retro",
+            "project:create:direct",
             "project:edit",
             "project:task:manage",
             "project:approve",
@@ -341,9 +360,6 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "project:stage:edit",
             "project:doc:upload",
             "project:doc:manage",
-            "change:create",
-            "change:approve",
-            "change:execute",
             "issue:view",
             "issue:manage",
             "worklog:create",
@@ -367,9 +383,11 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "crm:product:view",
             "worklog:create",
             "worklog:confirm",
+            # 部门领导只能走审批类立项（先审批后开工 / 先开工后补审批），不能直接立项
+            "project:create",
+            "project:create:retro",
             "project:doc:upload",
             "project:task:manage",
-            "project:approve",
             # 项目周报汇总只给「管理汇总周报」的角色（ADMIN / EXEC / PMO）：
             # 部门领导无法催办其他部门的项目经理，给了也只会看到 0 个项目；
             # 个人周总结汇总则对本部门下属可催，单独授权入口权限
@@ -379,7 +397,6 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "report:dept:view",
             "report:person:view",
             "report:export",
-            "change:approve",
             "issue:manage",
         ),
     ),
@@ -393,6 +410,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "crm:opp:view",
             "crm:opp:manage",
             "crm:product:view",
+            # 普通业务角色仅可提交「先审批后开工」立项申请（需 PMO/公司领导审批）
+            "project:create",
             "project:view",
             "project:task:manage",
             "project:doc:upload",
@@ -423,11 +442,9 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "project:stage:edit",
             "project:doc:upload",
             "project:doc:manage",
-            "change:create",
             "change:view",
             # 产品清单可查看，维护交给「产品总监」角色
             "crm:product:view",
-            "change:execute",
             "issue:view",
             "issue:manage",
             "worklog:create",
@@ -443,6 +460,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         "开发",
         "SELF",
         (
+            "project:create",
             "project:view",
             "project:task:manage",
             "project:task:progress",
@@ -462,6 +480,7 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         "测试",
         "SELF",
         (
+            "project:create",
             "project:view",
             "project:task:manage",
             "project:task:progress",
@@ -481,12 +500,12 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         "运维",
         "SELF",
         (
+            "project:create",
             "project:view",
             "project:task:manage",
             "project:task:progress",
             "project:doc:upload",
             "change:view",
-            "change:execute",
             "issue:view",
             "issue:manage",
             "worklog:create",

@@ -823,7 +823,7 @@ def main() -> None:
             )
         perm_codes = (
             "org:dept:view", "org:user:view", "crm:customer:view", "crm:opp:view",
-            "crm:product:view", "project:view", "change:view", "issue:view",
+            "crm:product:view", "project:create", "project:view", "change:view", "issue:view",
             "worklog:create", "worklog:view", "weekly:view", "report:view",
         )
         perm_rows = tq(

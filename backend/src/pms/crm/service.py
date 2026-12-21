@@ -872,6 +872,9 @@ async def convert_to_project(
         )
     )
 
+    # 商机转项目同样遵守立项审批口径：只有具备直接立项权限的角色免审，
+    # 其余角色生成项目后自动提交立项审批（由公司领导/PMO 审批）
+    direct_create = context.has_permission("project:create:direct")
     project = await project_service.create_project(
         session,
         context,
@@ -884,7 +887,12 @@ async def convert_to_project(
         contract_amount=float(opportunity.expect_amount),
         plan_start=plan_start,
         plan_end=plan_end,
+        auto_approve=direct_create,
     )
+    if not direct_create:
+        project = await project_service.submit_for_approval(
+            session, project.id, context.user_id
+        )
 
     opportunity.converted_project_id = project.id
     opportunity.converted_time = date.today().isoformat()

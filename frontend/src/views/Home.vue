@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Briefcase,
   Bug,
+  ClipboardCheck,
   ClipboardList,
   FileText,
   FolderKanban,
@@ -136,12 +137,18 @@ const loadWorkbench = async () => {
 }
 
 /** 只保留真正需要我确认/审批的事项：「我的任务」没有独立明细页，点进去只是项目列表，不再占位。 */
-const APPROVAL_KEYS = new Set(['weekly-confirm', 'log-confirm', 'change-approve'])
+const APPROVAL_KEYS = new Set([
+  'weekly-confirm',
+  'log-confirm',
+  'project-approve',
+  'change-approve'
+])
 const pendingTodos = computed(() => todos.value.filter((item) => APPROVAL_KEYS.has(item.key)))
 
 const TODO_ICONS: Record<string, Component> = {
   'weekly-confirm': FileText,
   'log-confirm': Users,
+  'project-approve': ClipboardCheck,
   'change-approve': GitPullRequest
 }
 const todoIcon = (key: string) => TODO_ICONS[key] ?? Zap
@@ -282,6 +289,15 @@ const ACTIONS: Record<string, QuickAction> = {
     permission: 'project:create',
     tone: 'primary'
   },
+  'project-approve': {
+    key: 'project-approve',
+    label: '待审批项目',
+    to: '/projects?status=APPROVING',
+    icon: ClipboardCheck,
+    // 立项审批人：当前仅 PMO / 公司领导 / 系统管理员持有 project:approve
+    permission: 'project:approve',
+    tone: 'warning'
+  },
   'weekly-personal': {
     key: 'weekly-personal',
     label: '生成我的周总结',
@@ -349,12 +365,13 @@ const ROLE_ACTIONS: Record<string, string[]> = {
   PRODUCT_DIRECTOR: ['product-create', 'requirement-create', 'customer-create', 'weekly-personal'],
   PM: ['project-create', 'weekly-project', 'requirement-create', 'bug-create'],
   DEPT_HEAD: ['weekly-project', 'weekly-personal', 'requirement-create', 'bug-create'],
-  PMO: ['weekly-project', 'project-create', 'requirement-create', 'weekly-personal'],
-  ADMIN: ['weekly-project', 'weekly-personal', 'customer-create', 'opp-create'],
-  EXEC: ['weekly-project', 'weekly-personal', 'project-create', 'requirement-create']
+  PMO: ['project-approve', 'weekly-project', 'project-create', 'requirement-create', 'weekly-personal'],
+  ADMIN: ['project-approve', 'weekly-project', 'weekly-personal', 'customer-create', 'opp-create'],
+  EXEC: ['project-approve', 'weekly-project', 'weekly-personal', 'requirement-create']
 }
 
 const ACTION_FALLBACK = [
+  'project-approve',
   'bug-create',
   'prod-issue',
   'project-create',

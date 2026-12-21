@@ -150,8 +150,12 @@ const canEdit = computed(() => store.has('project:edit'))
  */
 const canViewAmount = computed(() => store.has('project:edit') || store.has('project:approve'))
 const canCreateProject = computed(() => store.has('project:create'))
+const canCreateRetro = computed(() => store.has('project:create:retro'))
+const canCreateDirect = computed(() => store.has('project:create:direct'))
 const canCreateWorklog = computed(() => store.has('worklog:create'))
 const canApproveProject = computed(() => store.has('project:approve'))
+const canViewCustomers = computed(() => store.has('crm:customer:view'))
+const canViewRequirements = computed(() => store.has('crm:opp:view'))
 const canUploadDoc = computed(() => store.has('project:doc:upload'))
 const canManageDoc = computed(() => store.has('project:doc:manage'))
 
@@ -1647,7 +1651,19 @@ const removeDoc = async (row: any) => {
   docs.value = await projectAttachments(detail.value.id)
 }
 
+/**
+ * 列表（/projects）与详情（/projects/:id）在 keep-alive 里是两个缓存实例，
+ * 详情里改完状态后通知已缓存的列表实例后台刷新，避免返回时仍是旧行数据。
+ */
+const PROJECTS_LIST_STALE_EVENT = 'pms:projects-list-stale'
+let listLoadSeq = 0
+
 const load = async () => {
+  if (isDetailView) {
+    window.dispatchEvent(new Event(PROJECTS_LIST_STALE_EVENT))
+    return
+  }
+  const seq = ++listLoadSeq
   loading.value = true
   try {
     const data = await listProjects({
@@ -1661,12 +1677,17 @@ const load = async () => {
       sort: sortMode.value,
       scope: scopeFilter.value === 'all' ? undefined : scopeFilter.value
     })
+    if (seq !== listLoadSeq) return
     rows.value = data.list || []
     total.value = data.total || 0
     markLoaded()
   } finally {
-    loading.value = false
+    if (seq === listLoadSeq) loading.value = false
   }
+}
+
+const onProjectsListStale = () => {
+  if (!isDetailView) void load()
 }
 
 const { markLoaded } = useKeepAliveRefresh(load)
@@ -1760,15 +1781,24 @@ const openCreate = () => {
     memberIds: store.profile?.id ? [store.profile.id] : [],
     memberRoles: {},
     directorIds: [],
-    approvalMode: createOptions.value.approvalEnabled ? 'PRE' : 'NONE',
+    approvalMode: canCreateDirect.value
+      ? createOptions.value.approvalEnabled
+        ? 'PRE'
+        : 'NONE'
+      : canCreateProject.value
+        ? 'PRE'
+        : canCreateRetro.value
+          ? 'RETRO'
+          : 'PRE',
     stages: buildStageDrafts(me)
   }
   createTab.value = 'basic'
   requirementOptions.value = []
   requirementPicked.value = {}
   requirementCustomerLocked.value = false
-  void loadCustomers()
-  void searchRequirements()
+  // 普通业务角色没有客户/商机查看权限：不请求客户与原始需求下拉，避免开窗即报 403
+  if (canViewCustomers.value) void loadCustomers()
+  if (canViewRequirements.value) void searchRequirements()
   createVisible.value = true
 }
 
@@ -1778,6 +1808,18 @@ const openCreate = () => {
  */
 const doCreate = async (startNow = false) => {
   const mode = createForm.value.approvalMode
+  if (mode === 'NONE' && !canCreateDirect.value) {
+    ElMessage.warning('当前角色不可直接立项，请选择先审批后开工')
+    return
+  }
+  if (mode === 'RETRO' && !canCreateRetro.value) {
+    ElMessage.warning('当前角色不可先开工后补审批立项')
+    return
+  }
+  if (mode === 'PRE' && !canCreateProject.value) {
+    ElMessage.warning('当前角色没有立项权限')
+    return
+  }
   const effectiveStart = mode === 'NONE' && startNow
   // 校验失败要跳到对应页签，否则提示了但用户看不到出错字段
   const projectName = String(createForm.value.projectName || '').trim()
@@ -1898,8 +1940,13 @@ const openDetail = async (row: any, tab?: unknown) => {
   })
 }
 
-/** 返回列表：列表页被 keep-alive 缓存，筛选与分页原样保留。 */
+/** 返回列表：列表页被 keep-alive 缓存，筛选与分页原样保留；状态流转后先刷新列表行数据。 */
 const backToList = async () => {
+  try {
+    await load()
+  } catch {
+    /* 刷新失败不阻断返回，保留缓存列表，错误提示由请求拦截器统一弹出 */
+  }
   await router.push('/projects')
 }
 
@@ -2216,7 +2263,7 @@ const toggleNotify = async (value: any) => {
 }
 
 const openBasic = async () => {
-  await loadCustomers()
+  if (canViewCustomers.value) await loadCustomers()
   const requirementBriefs = ((detail.value?.requirements || []) as any[]).map((item) => ({
     id: String(item.id),
     label: `${item.reqName || '未命名需求'}${item.reqCode ? `（${item.reqCode}）` : ''}`,
@@ -2917,7 +2964,7 @@ const doApprove = async () => {
     await ElMessageBox.confirm(
       retro
         ? '通过后补审批完成，项目继续按原计划执行。确认通过？'
-        : '通过后项目立项并冻结初始基线，后续调整需走变更流程。确认通过？',
+        : '通过后项目立项，可继续安排启动与执行。确认通过？',
       retro ? '补审批通过' : '审批通过',
       { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消' }
     )
@@ -2925,7 +2972,7 @@ const doApprove = async () => {
     return
   }
   await approveProject(detail.value.id)
-  ElMessage.success(retro ? '补审批已通过，项目继续执行' : '立项已通过并冻结基线')
+  ElMessage.success(retro ? '补审批已通过，项目继续执行' : '立项已通过')
   if (retro) {
     await refreshDetail()
     return
@@ -3177,14 +3224,22 @@ const applyEntryQuery = () => {
 }
 
 /**
- * 页面被 keep-alive 缓存，再次从看板钻取时不会重跑 onMounted，
- * 这里靠 query 变化重新应用状态筛选。
+ * 页面被 keep-alive 缓存，再次从看板 / 工作台钻取时不会重跑 onMounted：
+ * 这里靠 path + query.status 变化同步状态筛选；离开筛选页（path 不再是 /projects）
+ * 或返回时不带 status 参数，要清掉一次性的「状态：审批中」标签，避免一直挂着。
  */
 watch(
-  () => route.query.status,
-  (value) => {
-    const code = Array.isArray(value) ? value[0] : value
-    if (!code) return
+  () => [route.path, route.query.status] as const,
+  ([path, rawStatus]) => {
+    if (isDetailView || path !== '/projects') return
+    const code = Array.isArray(rawStatus) ? rawStatus[0] : rawStatus
+    if (!code) {
+      if (statusFilter.value) {
+        statusFilter.value = ''
+        search()
+      }
+      return
+    }
     applyStatusFilter(String(code))
     search()
   }
@@ -3204,6 +3259,7 @@ watch(
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
+  window.addEventListener(PROJECTS_LIST_STALE_EVENT, onProjectsListStale)
   await loadBase()
   if (isDetailView) {
     await loadDetail(projectId, route.query.tab)
@@ -3223,7 +3279,10 @@ onActivated(() => {
   void loadDetail(projectId, route.query.tab ?? activeTab.value)
 })
 
-onUnmounted(() => window.removeEventListener('resize', syncWidth))
+onUnmounted(() => {
+  window.removeEventListener('resize', syncWidth)
+  window.removeEventListener(PROJECTS_LIST_STALE_EVENT, onProjectsListStale)
+})
 </script>
 
 <template>
@@ -3505,7 +3564,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <el-option v-for="dept in depts" :key="dept.id" :label="dept.deptName" :value="dept.id" />
               </el-select>
             </div>
-            <div class="field">
+            <div v-if="canViewRequirements" class="field">
               <label>关联原始需求<span class="optional">可多选</span></label>
               <el-select
                 v-model="createForm.requirementIds"
@@ -3528,7 +3587,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 />
               </el-select>
             </div>
-            <div class="field">
+            <div v-if="canViewCustomers" class="field">
               <label>
                 关联客户
                 <span v-if="requirementCustomerLocked" class="optional">由原始需求带入</span>
@@ -3751,6 +3810,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
           <div class="mode-grid">
             <button
+              v-if="canCreateDirect"
               type="button"
               class="mode-card"
               :class="{ 'is-active': createForm.approvalMode === 'NONE' }"
@@ -3765,6 +3825,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-icon v-if="createForm.approvalMode === 'NONE'" class="mode-check"><Check /></el-icon>
             </button>
             <button
+              v-if="canCreateRetro"
               type="button"
               class="mode-card"
               :class="{ 'is-active': createForm.approvalMode === 'RETRO' }"
@@ -3779,6 +3840,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-icon v-if="createForm.approvalMode === 'RETRO'" class="mode-check"><Check /></el-icon>
             </button>
             <button
+              v-if="canCreateProject"
               type="button"
               class="mode-card"
               :class="{ 'is-active': createForm.approvalMode === 'PRE' }"
