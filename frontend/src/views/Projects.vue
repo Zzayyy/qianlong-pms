@@ -132,7 +132,7 @@ const loading = ref(false)
  * 项目范围视角：全部 / 我负责 / 我参与。
  * 只影响列表筛选，可见性仍由后端四维权限（成员、本部门、公开项目）决定。
  */
-type ProjectScope = 'all' | 'pm' | 'member'
+type ProjectScope = 'all' | 'pm' | 'member' | 'approved'
 const SCOPE_OPTIONS: { key: ProjectScope; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'pm', label: '我负责' },
@@ -212,6 +212,7 @@ const currentStageSummary = (row: any) => {
 
 /* 状态页签：分组值以逗号传给后端，避免一屏堆满筛选器 */
 const TABS = [
+  // APPROVED 仅为兼容历史/异常数据保留：审批通过与直接立项都会立即进入进行中
   { key: 'RUNNING', label: '进行中', status: 'APPROVED,IN_PROGRESS,SUSPENDED' },
   // 草稿并入「审批中」：审批开启时尚未提交的项目仍可在这里找到
   { key: 'APPROVING', label: '审批中', status: 'DRAFT,APPROVING' },
@@ -593,6 +594,30 @@ watch(
 
 const detailLoading = ref(false)
 const detail = ref<any>({})
+
+interface ApprovalLogRow {
+  id: string | number
+  action: string
+  operatorId: string | number
+  operatorName?: string
+  reason?: string
+  fromStatus?: string
+  toStatus?: string
+  createTime?: string
+}
+const approvalLogs = computed<ApprovalLogRow[]>(() =>
+  Array.isArray(detail.value?.approvalLogs) ? detail.value.approvalLogs : []
+)
+const latestApprovalLog = computed<ApprovalLogRow | null>(() => approvalLogs.value[0] || null)
+const approvalActionLabels: Record<string, string> = {
+  SUBMIT: '提交审批',
+  APPROVE: '审批通过',
+  REJECT: '审批驳回'
+}
+const approvalActionLabel = (action: string) => approvalActionLabels[action] || action || '审批记录'
+const approvalActionTone = (action: string): 'success' | 'info' | 'danger' =>
+  action === 'APPROVE' ? 'success' : action === 'REJECT' ? 'danger' : 'info'
+const approvalTimeText = (value: string | undefined) => String(value || '').slice(0, 16)
 
 /** 详情头部展示的关联需求：最多 3 条，超出用 +N 收起 */
 const detailRequirements = computed(() => (detail.value?.requirements || []) as any[])
@@ -1715,6 +1740,12 @@ const clearStatusFilter = () => {
 const switchScope = (key: ProjectScope) => {
   if (scopeFilter.value === key) return
   scopeFilter.value = key
+  if (key === 'approved' && tab.value === 'APPROVING') {
+    // 「我审批过」只含审批通过过的项目，不可能还在草稿/审批中；
+    // 审批通过即进入进行中，若停留在「审批中」页签直接切到「进行中」
+    tab.value = 'RUNNING'
+    statusFilter.value = ''
+  }
   search()
 }
 
@@ -1803,10 +1834,10 @@ const openCreate = () => {
 }
 
 /**
- * 创建项目。`startNow=true` 对应「创建并启动」，仅在「直接立项」下生效：
- * 「先审批后开工」必须等审批通过，「先开工后补审批」创建即进入执行，都不需要该开关。
+ * 创建项目：直接立项 / 先开工后补审批创建即进入进行中；
+ * 先审批后开工创建即提交审批，审批通过后自动进入进行中。
  */
-const doCreate = async (startNow = false) => {
+const doCreate = async () => {
   const mode = createForm.value.approvalMode
   if (mode === 'NONE' && !canCreateDirect.value) {
     ElMessage.warning('当前角色不可直接立项，请选择先审批后开工')
@@ -1820,7 +1851,6 @@ const doCreate = async (startNow = false) => {
     ElMessage.warning('当前角色没有立项权限')
     return
   }
-  const effectiveStart = mode === 'NONE' && startNow
   // 校验失败要跳到对应页签，否则提示了但用户看不到出错字段
   const projectName = String(createForm.value.projectName || '').trim()
   if (!projectName) {
@@ -1892,7 +1922,8 @@ const doCreate = async (startNow = false) => {
     })),
     directorIds: createForm.value.directorIds || [],
     approvalMode: mode,
-    startNow: effectiveStart,
+    // 直接立项 / 先开工后补审批立即进入进行中；先审批后开工忽略该值，审批通过后自动进入进行中
+    startNow: mode !== 'PRE',
     stages: stages.map((stage, index) => ({
       stageName: stage.stageName,
       // 阶段负责人留空即由项目经理默认负责，避免每个阶段都要重复选一次
@@ -1917,10 +1948,8 @@ const doCreate = async (startNow = false) => {
     mode === 'RETRO'
       ? `项目已创建并开工：${result.projectCode}，请在 ${createOptions.value.retroDays || 7} 天内提交补审批`
       : mode === 'PRE'
-        ? `项目已创建并提交审批：${result.projectCode}，审批通过后即可启动`
-        : effectiveStart
-          ? `项目已创建并启动：${result.projectCode}`
-          : `项目已创建并立项：${result.projectCode}`
+        ? `项目已创建并提交审批：${result.projectCode}，审批通过后自动进入进行中`
+        : `项目已创建并启动：${result.projectCode}`
   )
   // 切到新项目所在分组，避免创建后列表里看不到
   tab.value = mode === 'PRE' ? 'APPROVING' : 'RUNNING'
@@ -2964,7 +2993,7 @@ const doApprove = async () => {
     await ElMessageBox.confirm(
       retro
         ? '通过后补审批完成，项目继续按原计划执行。确认通过？'
-        : '通过后项目立项，可继续安排启动与执行。确认通过？',
+        : '通过后项目自动进入进行中，可开始执行与填报日志。确认通过？',
       retro ? '补审批通过' : '审批通过',
       { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消' }
     )
@@ -2972,7 +3001,7 @@ const doApprove = async () => {
     return
   }
   await approveProject(detail.value.id)
-  ElMessage.success(retro ? '补审批已通过，项目继续执行' : '立项已通过')
+  ElMessage.success(retro ? '补审批已通过，项目继续执行' : '立项已通过，项目已进入进行中')
   if (retro) {
     await refreshDetail()
     return
@@ -3213,7 +3242,13 @@ const hoursText = (plan: unknown, actual: unknown) => {
 const applyEntryQuery = () => {
   const rawScope = route.query.scope
   const scope = Array.isArray(rawScope) ? rawScope[0] : rawScope
-  if (scope === 'pm' || scope === 'member') scopeFilter.value = scope
+  if (
+    scope === 'pm' ||
+    scope === 'member' ||
+    (scope === 'approved' && canApproveProject.value)
+  ) {
+    scopeFilter.value = scope as ProjectScope
+  }
   const rawCreate = route.query.create
   const create = Array.isArray(rawCreate) ? rawCreate[0] : rawCreate
   if (create === '1' && canCreateProject.value) openCreate()
@@ -3249,9 +3284,10 @@ watch(
 watch(
   () => route.query.scope,
   (value) => {
-    const scope = Array.isArray(value) ? value[0] : value
-    if (scope !== 'pm' && scope !== 'member') return
-    scopeFilter.value = scope
+    const code = Array.isArray(value) ? value[0] : value
+    if (code !== 'pm' && code !== 'member' && code !== 'approved') return
+    if (code === 'approved' && !canApproveProject.value) return
+    scopeFilter.value = code
     search()
   }
 )
@@ -3336,6 +3372,15 @@ onUnmounted(() => {
             @click="switchScope(item.key)"
           >
             {{ item.label }}
+          </button>
+          <button
+            v-if="canApproveProject"
+            type="button"
+            :class="{ 'is-active': scopeFilter === 'approved' }"
+            :aria-pressed="scopeFilter === 'approved'"
+            @click="switchScope('approved')"
+          >
+            我审批过
           </button>
         </div>
         <el-select v-model="deptFilter" class="f-dept" placeholder="全部部门" clearable filterable>
@@ -3850,7 +3895,7 @@ onUnmounted(() => {
               <span class="mode-icon is-approval"><el-icon><ClipboardCheck /></el-icon></span>
               <span class="mode-body">
                 <b>先审批后开工</b>
-                <small>创建即提交审批，通过后才能启动</small>
+                <small>创建即提交审批，通过后自动进入进行中</small>
               </span>
               <el-icon v-if="createForm.approvalMode === 'PRE'" class="mode-check"><Check /></el-icon>
             </button>
@@ -3861,18 +3906,8 @@ onUnmounted(() => {
         <div class="drawer-footer">
           <span class="footer-spacer"></span>
           <el-button @click="createVisible = false">取消</el-button>
-          <el-button type="primary" @click="doCreate()">创建项目</el-button>
-          <el-button
-            type="primary"
-            :disabled="createForm.approvalMode === 'PRE'"
-            :title="
-              createForm.approvalMode === 'PRE'
-                ? '先审批后开工：需审批通过后才能启动'
-                : '创建后立即进入执行阶段'
-            "
-            @click="doCreate(true)"
-          >
-            创建并启动项目
+          <el-button type="primary" @click="doCreate()">
+            {{ createForm.approvalMode === 'PRE' ? '创建并提交审批' : '创建项目' }}
           </el-button>
         </div>
       </template>
@@ -4237,6 +4272,35 @@ onUnmounted(() => {
               <template v-if="detail.customerId">
                 · 客户 {{ detail.customerName || '未命名客户'
                 }}<template v-if="detail.customerCode">（{{ detail.customerCode }}）</template>
+              </template>
+              <template v-if="latestApprovalLog">
+                ·
+                <el-popover placement="bottom-start" :width="360" trigger="hover">
+                  <template #reference>
+                    <span class="approval-summary-link">
+                      立项审批：{{ approvalActionLabel(latestApprovalLog.action) }} ·
+                      {{ latestApprovalLog.operatorName || userName(latestApprovalLog.operatorId) || '—' }}
+                      <template v-if="latestApprovalLog.createTime">
+                        · {{ approvalTimeText(latestApprovalLog.createTime) }}
+                      </template>
+                    </span>
+                  </template>
+                  <div class="approval-history">
+                    <div class="approval-history-title">立项审批记录</div>
+                    <div v-for="log in approvalLogs" :key="log.id" class="approval-history-row">
+                      <el-tag size="small" :type="approvalActionTone(log.action)">
+                        {{ approvalActionLabel(log.action) }}
+                      </el-tag>
+                      <div class="approval-history-main">
+                        <div class="approval-history-head">
+                          <b>{{ log.operatorName || userName(log.operatorId) || '—' }}</b>
+                          <span>{{ approvalTimeText(log.createTime) }}</span>
+                        </div>
+                        <p v-if="log.reason" class="approval-history-reason">{{ log.reason }}</p>
+                      </div>
+                    </div>
+                  </div>
+                </el-popover>
               </template>
             </p>
             <p v-if="detail.summary" class="detail-summary">{{ detail.summary }}</p>
@@ -7448,6 +7512,60 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+.approval-summary-link {
+  border-bottom: 1px dashed var(--pms-line);
+  color: var(--pms-primary-deep);
+  cursor: help;
+}
+
+.approval-history {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-history-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pms-text-3);
+}
+
+.approval-history-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.approval-history-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.approval-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--pms-text-2);
+}
+
+.approval-history-head span {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-history-reason {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--pms-text-3);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 立项时填写的简要说明，标题下方一行灰字 */

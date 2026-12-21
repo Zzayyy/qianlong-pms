@@ -6,7 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import and_, case, delete, func, or_, select
+from sqlalchemy import and_, case, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import (
@@ -22,6 +22,7 @@ from pms.core.context import AuthContext
 from pms.notice import mail as mail_service
 from pms.notice import service as notice_service
 from pms.project.models import (
+    PrjApprovalLog,
     PrjAttachment,
     PrjBaseline,
     PrjDirector,
@@ -908,6 +909,30 @@ async def remove_member(
         )
 
 
+async def _log_approval(
+    session: AsyncSession,
+    *,
+    project_id: int,
+    action: str,
+    operator_id: int,
+    from_status: str,
+    to_status: str,
+    reason: str = "",
+) -> None:
+    """写入一条立项审批记录（提交 / 通过 / 驳回全量留痕，不随项目字段变更覆盖）。"""
+    session.add(
+        PrjApprovalLog(
+            project_id=int(project_id),
+            action=action,
+            operator_id=int(operator_id or 0),
+            reason=reason or "",
+            from_status=str(from_status or ""),
+            to_status=str(to_status or ""),
+        )
+    )
+    await session.flush()
+
+
 async def submit_for_approval(
     session: AsyncSession, project_id: int, operator_id: int = 0
 ) -> PrjProject:
@@ -917,6 +942,7 @@ async def submit_for_approval(
     无论后面通过还是驳回都回到 `IN_PROGRESS`，不打断已开始的交付。
     """
     project = await _get_project(session, project_id)
+    from_status = project.status
     if operator_id:
         project.submit_by = int(operator_id)
     retro = int(project.retro_approval or 0)
@@ -944,6 +970,15 @@ async def submit_for_approval(
         project.status = assert_transit(project.status, ProjectStatus.APPROVING)
     project.update_by = operator_id or project.create_by
     await session.flush()
+    await _log_approval(
+        session,
+        project_id=project.id,
+        action="SUBMIT",
+        operator_id=operator_id,
+        from_status=from_status,
+        to_status=project.status,
+        reason="先开工后补审批" if from_status == ProjectStatus.IN_PROGRESS else "",
+    )
     await _notify_project(session, "PROJECT_SUBMITTED", project, operator_id)
     return project
 
@@ -956,13 +991,14 @@ def _ensure_not_self_approve(project: PrjProject, operator_id: int) -> None:
 
 
 async def approve_project(session: AsyncSession, project_id: int, operator_id: int) -> PrjProject:
-    """立项审批通过：进入 APPROVED 并冻结初始基线。
+    """立项审批通过：自动进入 IN_PROGRESS（进行中）并冻结初始基线。
 
-    补审批（先开工后补审批）走另一条路：回到 `IN_PROGRESS`、清除标记，
-    基线在创建时已冻结，这里不重复冻结，避免覆盖执行中的实际进度基线。
+    不再停留在「已立项」等待二次点「启动项目」；补审批（先开工后补审批）
+    走另一条路：回到 `IN_PROGRESS`、清除标记，基线创建时已冻结，不重复冻结。
     """
     project = await _get_project(session, project_id)
     _ensure_not_self_approve(project, operator_id)
+    from_status = project.status
     if int(project.retro_approval or 0) == _RETRO_PENDING:
         project.status = assert_transit(project.status, ProjectStatus.IN_PROGRESS)
         project.retro_approval = 0
@@ -984,13 +1020,32 @@ async def approve_project(session: AsyncSession, project_id: int, operator_id: i
                 )
             ],
         )
+        await _log_approval(
+            session,
+            project_id=project.id,
+            action="APPROVE",
+            operator_id=operator_id,
+            from_status=from_status,
+            to_status=project.status,
+        )
         await _notify_project(session, "PROJECT_APPROVED", project, operator_id)
         return project
-    assert_transit(project.status, ProjectStatus.APPROVED)
-    project.status = ProjectStatus.APPROVED
+    # 审批通过即视为立项通过并可直接执行：APPROVING → APPROVED → IN_PROGRESS 一步完成
+    project.status = assert_transit(project.status, ProjectStatus.APPROVED)
+    project.status = assert_transit(project.status, ProjectStatus.IN_PROGRESS)
+    if project.actual_start is None:
+        project.actual_start = date.today().isoformat()
     project.update_by = operator_id
     await session.flush()
     await freeze_baseline(session, project.id, operator_id)
+    await _log_approval(
+        session,
+        project_id=project.id,
+        action="APPROVE",
+        operator_id=operator_id,
+        from_status=from_status,
+        to_status=project.status,
+    )
     await _notify_project(session, "PROJECT_APPROVED", project, operator_id)
     return project
 
@@ -1001,6 +1056,7 @@ async def reject_project(
     """立项驳回：草稿项目回到 DRAFT；补审批项目保持执行中，仅记录驳回原因。"""
     project = await _get_project(session, project_id)
     _ensure_not_self_approve(project, operator_id)
+    from_status = project.status
     if int(project.retro_approval or 0) == _RETRO_PENDING:
         # 已开工的项目不因审批驳回而停摆：状态回执行中，标记「审批未通过」待整改重报
         project.status = assert_transit(project.status, ProjectStatus.IN_PROGRESS)
@@ -1024,6 +1080,15 @@ async def reject_project(
                 )
             ],
         )
+        await _log_approval(
+            session,
+            project_id=project.id,
+            action="REJECT",
+            operator_id=operator_id,
+            from_status=from_status,
+            to_status=project.status,
+            reason=reason,
+        )
         await _notify_project(session, "PROJECT_REJECTED", project, operator_id, reason)
         return project
     assert_transit(project.status, ProjectStatus.DRAFT)
@@ -1032,6 +1097,15 @@ async def reject_project(
     if reason:
         project.remark = reason
     await session.flush()
+    await _log_approval(
+        session,
+        project_id=project.id,
+        action="REJECT",
+        operator_id=operator_id,
+        from_status=from_status,
+        to_status=project.status,
+        reason=reason,
+    )
     await _notify_project(session, "PROJECT_REJECTED", project, operator_id, reason)
     return project
 
@@ -2148,11 +2222,27 @@ def _project_filters(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
+    approved_by: int = 0,
 ) -> list[object]:
-    """项目列表查询条件（列表与计数共用）。`visibility` 为可见性条件，None 表示不过滤。"""
+    """项目列表查询条件（列表与计数共用）。
+
+    `visibility` 为可见性条件，None 表示不过滤；
+    `approved_by` 为「我审批过」视角：只保留该用户审批通过（APPROVE）过的立项。
+    """
     clauses: list[object] = []
     if visibility is not None:
         clauses.append(visibility)
+    if approved_by:
+        clauses.append(
+            exists(
+                select(PrjApprovalLog.id).where(
+                    PrjApprovalLog.project_id == PrjProject.id,
+                    PrjApprovalLog.action == "APPROVE",
+                    PrjApprovalLog.operator_id == approved_by,
+                    PrjApprovalLog.deleted == 0,
+                )
+            )
+        )
     if keyword:
         like = f"%{keyword}%"
         clauses.append(PrjProject.project_name.like(like) | PrjProject.project_code.like(like))
@@ -2188,8 +2278,9 @@ async def count_projects(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
+    approved_by: int = 0,
 ) -> int:
-    """项目总数（`member_id` 用于「我参与」视角，`visibility` 为可见性条件）。"""
+    """项目总数（`member_id` 用于「我参与」视角，`approved_by` 用于「我审批过」，`visibility` 为可见性条件）。"""
     stmt = select(func.count(PrjProject.id)).where(
         PrjProject.deleted == 0,
         *_project_filters(
@@ -2200,6 +2291,7 @@ async def count_projects(
             health,
             member_id=member_id,
             visibility=visibility,
+            approved_by=approved_by,
         ),
     )
     result = await session.execute(stmt)
@@ -2218,6 +2310,7 @@ async def list_projects(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
+    approved_by: int = 0,
     sort: str = "default",
 ) -> list[PrjProject]:
     """项目分页列表；`visibility` 由 API 层按当前用户算出，分页前就在库里过滤。
@@ -2225,6 +2318,7 @@ async def list_projects(
     排序：未结束优先（终态沉底）固定为第一档；`sort` 控制档内顺序——
     `default` 风险优先（健康度 → 状态 → 计划结束日）、`updated` 最近更新、
     `deadline` 计划结束日最近、`created` 创建时间最新；同条件用 id 兜底。
+    「我审批过」视角（`approved_by`）默认按最近审批通过时间倒序，便于回看。
     """
     sort_mode = sort if sort in _PROJECT_SORT_MODES else "default"
     stmt = select(PrjProject).where(
@@ -2237,11 +2331,28 @@ async def list_projects(
             health,
             member_id=member_id,
             visibility=visibility,
+            approved_by=approved_by,
         ),
     )
+    if approved_by and sort_mode == "default":
+        approval_time = (
+            select(func.max(PrjApprovalLog.create_time))
+            .where(
+                PrjApprovalLog.project_id == PrjProject.id,
+                PrjApprovalLog.action == "APPROVE",
+                PrjApprovalLog.operator_id == approved_by,
+                PrjApprovalLog.deleted == 0,
+            )
+            .correlate(PrjProject)
+            .scalar_subquery()
+        )
+        order: list[object] = [approval_time.desc(), PrjProject.id.desc()]
+        stmt = stmt.order_by(*order).offset(offset).limit(limit)
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
     # 未结束在前（终态沉底）对所有排序方式都成立，避免历史项目挤占第一屏
     terminal_condition = PrjProject.status.in_(_TERMINAL_PROJECT_STATUSES)
-    order: list[object] = [case((terminal_condition, 1), else_=0)]
+    order = [case((terminal_condition, 1), else_=0)]
     if sort_mode == "updated":
         order += [PrjProject.update_time.desc(), PrjProject.id.desc()]
     elif sort_mode == "deadline":

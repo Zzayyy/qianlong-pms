@@ -888,6 +888,7 @@ async def convert_to_project(
         plan_start=plan_start,
         plan_end=plan_end,
         auto_approve=direct_create,
+        start_now=direct_create,
     )
     if not direct_create:
         project = await project_service.submit_for_approval(

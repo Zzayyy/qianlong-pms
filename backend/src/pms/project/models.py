@@ -54,6 +54,20 @@ class PrjProject(Base, CommonMixin):
     notify_enabled: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class PrjApprovalLog(Base, CommonMixin):
+    """立项审批记录 `t_prj_approval_log`（提交 / 通过 / 驳回全量留痕）。"""
+
+    __tablename__ = "t_prj_approval_log"
+
+    project_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    #: SUBMIT=提交审批 / APPROVE=审批通过 / REJECT=审批驳回
+    action: Mapped[str] = mapped_column(String(16), default="SUBMIT")
+    operator_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    from_status: Mapped[str] = mapped_column(String(32), default="")
+    to_status: Mapped[str] = mapped_column(String(32), default="")
+
+
 class PrjMember(Base, CommonMixin):
     """项目成员 `t_prj_member`。
 

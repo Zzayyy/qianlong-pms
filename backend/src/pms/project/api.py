@@ -23,7 +23,7 @@ from pms.core.deps import (
 from pms.org.models import SysDept, SysUser
 from pms.project import alerts as alert_service
 from pms.project import service
-from pms.project.models import PrjProject, PrjStage
+from pms.project.models import PrjApprovalLog, PrjProject, PrjStage
 from pms.project.progress import overdue_days, plan_stage_progress, plan_stage_status
 from pms.project.visibility import (
     can_manage_stage_tasks,
@@ -410,9 +410,11 @@ async def create_project(
     """创建项目（手工立项；商机转化走 `/crm/opportunities/{id}/convert`）。
 
     三种创建方式（按角色权限开放）：
-    - `NONE`：直接立项通过并冻结基线，需 `project:create:direct`（PMO / 管理员）；
-    - `RETRO`：先开工后补审批，需 `project:create:retro`（PMO / 部门领导 / 管理员）；
-    - `PRE`：先审批后开工，需 `project:create`（项目经理/产品、PMO、部门领导、管理员）。
+    - `NONE`：直接立项并立即进入进行中，需 `project:create:direct`（PMO / 管理员）；
+    - `RETRO`：先开工后补审批，创建即进入进行中，需 `project:create:retro`
+      （PMO / 部门领导 / 管理员）；
+    - `PRE`：先审批后开工，创建即提交审批，审批通过后自动进入进行中，需 `project:create`
+      （项目经理/产品、项目经理以外已授予基础立项权限的业务角色、PMO、部门领导、管理员）。
     """
     mode = body.approvalMode
     if mode is None:
@@ -446,7 +448,8 @@ async def create_project(
         stages=[item.model_dump() for item in body.stages],
         director_ids=body.directorIds,
         auto_approve=mode != "PRE",
-        start_now=body.startNow,
+        # 直接立项 / 先开工后补审批创建即进入进行中；PRE 审批通过后自动进入进行中
+        start_now=mode in {"NONE", "RETRO"} or bool(body.startNow),
         retro=retro,
         submit_now=mode == "PRE",
     )
@@ -464,20 +467,24 @@ async def list_projects(
     deptId: Annotated[int | None, Query()] = None,
     pmId: Annotated[int | None, Query()] = None,
     health: Annotated[str, Query()] = "",
-    scope: Annotated[str, Query(pattern="^(all|pm|member)$")] = "all",
+    scope: Annotated[str, Query(pattern="^(all|pm|member|approved)$")] = "all",
     sort: Annotated[str, Query(pattern="^(default|updated|deadline|created)$")] = "default",
 ) -> object:
     """分页查询项目，**逐条按四维权限过滤**（维度 ③）。
 
     `status` 支持逗号分组；`deptId` / `pmId` / `health` 为可选的精确筛选。
     `scope` 提供「我的项目」视角：`all` 全部可见（默认）、`pm` 我负责、
-    `member` 我参与（负责人 + 项目组成员）；可见性仍受四维权限约束。
+    `member` 我参与（负责人 + 项目组成员）、`approved` 我审批过的立项
+    （仅 `project:approve` 审批人可用）；可见性仍受四维权限约束。
     `sort` 选择列表排序：`default` 风险优先、`updated` 最近更新、
     `deadline` 计划结束日最近、`created` 创建时间最新；终态项目始终沉底。
     """
     current_user = context.user_id
+    if scope == "approved" and not context.has_permission("project:approve"):
+        raise ForbiddenError("无立项审批权限，不能查看「我审批过」")
     effective_pm = pmId or (current_user if scope == "pm" else 0)
     member_id = current_user if scope == "member" else 0
+    approved_by = current_user if scope == "approved" else 0
     # 健康度/进度存的是库里的缓存值：先批量校准活跃项目，避免列表显示旧值
     from pms.report import service as report_service
 
@@ -494,6 +501,7 @@ async def list_projects(
         health=health,
         member_id=member_id,
         visibility=visibility,
+        approved_by=approved_by,
     )
     items = await service.list_projects(
         session,
@@ -506,6 +514,7 @@ async def list_projects(
         health=health,
         member_id=member_id,
         visibility=visibility,
+        approved_by=approved_by,
         sort=sort,
     )
     visible_items = [item for item in items if await _can_view(session, context, item)]
@@ -609,6 +618,35 @@ async def project_detail(
             customer_code = str(customer.customer_code or "")
     data["customerName"] = customer_name
     data["customerCode"] = customer_code
+    # 立项审批记录（提交 / 通过 / 驳回全量留痕），项目详情展示审批人与驳回原因
+    approval_rows = (
+        await session.execute(
+            select(PrjApprovalLog)
+            .where(
+                PrjApprovalLog.project_id == project_id,
+                PrjApprovalLog.deleted == 0,
+            )
+            .order_by(PrjApprovalLog.id.desc())
+        )
+    ).scalars().all()
+    approval_names = await _user_names(
+        session, {int(row.operator_id or 0) for row in approval_rows}
+    )
+    data["approvalLogs"] = [
+        {
+            "id": row.id,
+            "action": row.action,
+            "operatorId": row.operator_id,
+            "operatorName": approval_names.get(int(row.operator_id or 0), ""),
+            "reason": row.reason or "",
+            "fromStatus": row.from_status or "",
+            "toStatus": row.to_status or "",
+            "createTime": row.create_time.strftime("%Y-%m-%d %H:%M:%S")
+            if row.create_time
+            else "",
+        }
+        for row in approval_rows
+    ]
     # 项目周报只对项目经理与领导层开放，前端据此决定是否显示「周报」页签
     from pms.weekly import service as weekly_service
 
