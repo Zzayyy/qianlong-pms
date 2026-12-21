@@ -26,7 +26,8 @@ const TYPE_LABEL: Record<string, string> = {
   REMINDER: '日志催办',
   ISSUE_REMINDER: '问题催办',
   COMMENT: '评论回复',
-  ASSIGN: '指派'
+  ASSIGN: '指派',
+  PROJECT: '项目审批'
 }
 const typeLabel = (type: string) => TYPE_LABEL[type] || type || '系统'
 
@@ -38,6 +39,7 @@ const TYPE_TABS = [
   { value: 'REMINDER', label: '日志催办' },
   { value: 'ISSUE_REMINDER', label: '问题催办' },
   { value: 'ASSIGN', label: '指派' },
+  { value: 'PROJECT', label: '项目审批' },
   { value: 'SYSTEM', label: '系统' }
 ]
 

@@ -302,6 +302,58 @@ async def _log_inline(
     )
 
 
+async def _notify_project_notice(
+    session: AsyncSession,
+    event_code: str,
+    project: PrjProject,
+    operator_id: int = 0,
+    reason: str = "",
+) -> None:
+    """立项相关站内信（顶栏铃铛）：提交待审批 / 审批通过 / 审批驳回 / 状态变更。"""
+    operator_name = await mail_service.user_name(session, operator_id)
+    if event_code == "PROJECT_SUBMITTED":
+        # 提交后通知所有审批人（PMO / 公司领导 / 管理员）
+        receivers = await mail_service.role_user_ids(session, ("PMO", "EXEC", "ADMIN"))
+        title = f"立项待审批：{project.project_name}"
+        content = (
+            f"项目 {project.project_code} 已由 {operator_name} 提交立项审批，请尽快处理。"
+        )
+    elif event_code == "PROJECT_APPROVED":
+        receivers = await mail_service.project_recipients(session, project.id)
+        receivers.add(int(project.submit_by or 0))
+        title = f"立项审批通过：{project.project_name}"
+        content = (
+            f"项目 {project.project_code} 的立项审批已由 {operator_name} 通过，项目已进入进行中。"
+        )
+    elif event_code == "PROJECT_REJECTED":
+        receivers = await mail_service.project_recipients(session, project.id)
+        receivers.add(int(project.submit_by or 0))
+        title = f"立项审批驳回：{project.project_name}"
+        content = (
+            f"项目 {project.project_code} 的立项审批被 {operator_name} 驳回。"
+            f"驳回原因：{reason or '未填写'}"
+        )
+    else:
+        receivers = await mail_service.project_recipients(session, project.id)
+        title = f"项目状态变更：{project.project_name}"
+        content = (
+            f"项目 {project.project_code} 状态更新为"
+            f"{_PROJECT_STATUS_TEXT.get(project.status, project.status)}，操作人 {operator_name}。"
+        )
+    # 操作人本人不重复收到自己操作的通知
+    receivers.discard(int(operator_id or 0))
+    for receiver_id in receivers:
+        await notice_service.create_notice(
+            session,
+            receiver_id=int(receiver_id),
+            title=title,
+            content=content,
+            notice_type="PROJECT",
+            biz_type="PROJECT",
+            biz_id=int(project.id),
+        )
+
+
 async def _notify_project(
     session: AsyncSession,
     event_code: str,
@@ -309,14 +361,18 @@ async def _notify_project(
     operator_id: int = 0,
     reason: str = "",
 ) -> None:
-    """发送项目相关邮件（仅入队，失败不影响主流程）。
+    """发送项目通知：站内信（铃铛）+ 邮件队列，任一失败都不影响主流程。
 
     项目级开关 `notify_enabled` 关闭时直接跳过，避免该项目继续打扰成员；
     老数据（列为 None）按开启处理。
     """
     if project.notify_enabled is not None and int(project.notify_enabled) == 0:
-        logger.info("项目已关闭自动通知，跳过邮件：%s %s", event_code, project.id)
+        logger.info("项目已关闭自动通知，跳过通知：%s %s", event_code, project.id)
         return
+    try:
+        await _notify_project_notice(session, event_code, project, operator_id, reason)
+    except Exception:  # noqa: BLE001 - 站内信失败不影响业务事务
+        logger.exception("项目站内通知发送失败：%s %s", event_code, project.id)
     try:
         if event_code == "PROJECT_SUBMITTED":
             receivers = await mail_service.role_user_ids(session, ("PMO", "ADMIN"))
