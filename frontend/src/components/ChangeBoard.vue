@@ -798,7 +798,7 @@ watch(
             size="small"
             @click="goCreateInChanges"
           >
-            去变更记录发起
+            去项目变更记录发起
           </el-button>
         </div>
       </div>
@@ -952,7 +952,7 @@ watch(
         <template #empty>
           <el-empty
             :description="
-              embedded ? '本项目还没有变更记录；详情页编辑会自动留痕，重大变更可发起审批' : '当前筛选下没有变更记录'
+              embedded ? '本项目还没有变更记录；详情页编辑会自动留痕，重大变更可发起审批' : '当前筛选下没有项目变更记录'
             "
             :image-size="76"
           >
@@ -963,7 +963,7 @@ watch(
               class="pms-create-btn"
               @click="goCreateInChanges"
             >
-              去变更记录发起
+              去项目变更记录发起
             </el-button>
           </el-empty>
         </template>

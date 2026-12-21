@@ -48,6 +48,8 @@ import {
   worklogReminderTargets,
   worklogReminders,
   worklogSummary,
+  userOptions,
+  type UserOption,
   type WorklogDayTarget,
   type WorklogIssue,
   type WorklogMyIssue
@@ -268,6 +270,10 @@ const timeText = (value: string) => (value ? value.replace('T', ' ').slice(0, 16
 const isNarrow = ref(false)
 const syncWidth = () => {
   isNarrow.value = window.innerWidth <= 768
+  void nextTick(() => {
+    measureRailOverflow()
+    measureSelectedTitle()
+  })
 }
 
 const isoOf = (value: Date) => {
@@ -699,13 +705,51 @@ const filters = reactive({
   keyword: ''
 })
 
-/** 画像「查看全部」带入的提交人筛选（仅团队日志生效）。 */
+/** 团队日志的提交人筛选（仅团队日志生效）；画像「查看全部」带入与手动选择共用此条件。 */
 const authorId = ref('')
 const authorName = ref('')
+const authorOptions = ref<UserOption[]>([])
+const authorOptionsLoading = ref(false)
 
-const clearAuthorFilter = () => {
-  authorId.value = ''
-  authorName.value = ''
+const loadAuthorOptions = async () => {
+  authorOptionsLoading.value = true
+  try {
+    const rows = await userOptions()
+    authorOptions.value = (Array.isArray(rows) ? rows : [])
+      .slice()
+      .sort((a, b) =>
+        String(a.realName || a.username || '').localeCompare(
+          String(b.realName || b.username || ''),
+          'zh-CN'
+        )
+      )
+  } catch {
+    authorOptions.value = []
+  } finally {
+    authorOptionsLoading.value = false
+  }
+}
+
+/** 提交人下拉项：画像带入的提交人若不在人员选项里，补一条兜底避免显示成裸 ID。 */
+const authorSelectOptions = computed(() => {
+  const list = authorOptions.value.map((item) => ({
+    id: String(item.id),
+    label: item.realName || item.username || `用户 ${item.id}`
+  }))
+  if (authorId.value && !list.some((item) => item.id === String(authorId.value))) {
+    list.unshift({
+      id: String(authorId.value),
+      label: authorName.value || `用户 ${authorId.value}`
+    })
+  }
+  return list
+})
+
+const onAuthorChange = (value: string) => {
+  const raw = String(value || '')
+  authorName.value = raw
+    ? authorSelectOptions.value.find((item) => item.id === raw)?.label || ''
+    : ''
   searchLogs()
 }
 
@@ -800,6 +844,7 @@ const searchLogs = () => {
 const emptyText = computed(() => {
   if (tab.value === 'mine') return '当前范围内还没有日志，在上方直接填写即可'
   if (tab.value === 'meeting') return '当前范围内没有会议日志，可放宽日期范围查看'
+  if (authorId.value) return '该提交人在当前范围内没有团队日志'
   return '当前没有可查看的团队日志'
 })
 
@@ -807,14 +852,12 @@ const resetFilters = () => {
   const isMeeting = tab.value === 'meeting'
   filters.projectId = ''
   filters.keyword = ''
-  if (tab.value === 'team' && authorId.value) {
-    // 画像带入的提交人筛选：重置只清日期/项目/关键词，保留提交人，日期回到不限
-    datePreset.value = ''
-    filters.dateRange = []
-  } else {
-    datePreset.value = isMeeting ? 'month' : 'week'
-    filters.dateRange = isMeeting ? monthRange() : thisWeekRange()
+  if (tab.value === 'team') {
+    authorId.value = ''
+    authorName.value = ''
   }
+  datePreset.value = isMeeting ? 'month' : 'week'
+  filters.dateRange = isMeeting ? monthRange() : thisWeekRange()
   searchLogs()
 }
 
@@ -973,6 +1016,18 @@ const loadAllMyIssues = () =>
 const issueSub = (issue: WorklogMyIssue) =>
   [issue.projectName, issue.productName].filter(Boolean).join(' · ') || '未关联项目'
 
+/** 右侧已有 Bug / 生产问题标签：展示名去掉编号类型前缀与标题里重复的【生产问题】等前缀。 */
+const cleanIssueTitle = (value: string | undefined) =>
+  String(value || '')
+    .replace(/^\s*(?:【\s*(?:生产问题|bug|缺陷)\s*】\s*)+/i, '')
+    .trim()
+const shortIssueNo = (value: string | undefined) =>
+  String(value || '')
+    .replace(/^\s*(?:BUG|PRD)-/i, '')
+    .trim()
+const issueDisplayName = (issueNo: string | undefined, title: string | undefined) =>
+  [shortIssueNo(issueNo), cleanIssueTitle(title)].filter(Boolean).join(' ')
+
 /** 混排列表：会议固定在第一条，其后依次是项目、Bug、生产问题。 */
 const railRows = computed<RailRow[]>(() => {
   const keyword = railKeyword.value.trim().toLowerCase()
@@ -1001,7 +1056,7 @@ const railRows = computed<RailRow[]>(() => {
         rows.push({
           key: `I:${item.id}`,
           kind: type,
-          title: `${item.issueNo} ${item.title}`.trim(),
+          title: issueDisplayName(item.issueNo, item.title) || item.issueNo,
           sub: issueSub(item),
           issue: item
         })
@@ -1020,6 +1075,29 @@ const selectedKey = computed(() => {
   return item.issueId ? `I:${item.issueId}` : `P:${item.projectId}`
 })
 
+/* 左栏对象名与已选对象标题：仅文本被截断时才启用 el-tooltip，短文本不重复提示 */
+const railListRef = ref<HTMLElement>()
+const railTitleOverflow = ref<Record<string, boolean>>({})
+const measureRailOverflow = () => {
+  const root = railListRef.value
+  const next: Record<string, boolean> = {}
+  root?.querySelectorAll<HTMLElement>('.rail-item').forEach((item) => {
+    const key = item.dataset.railKey || ''
+    const name = item.querySelector<HTMLElement>('.rail-item-name')
+    if (key && name) {
+      next[key] =
+        name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1
+    }
+  })
+  railTitleOverflow.value = next
+}
+const selectedTitleRef = ref<HTMLElement>()
+const selectedTitleOverflow = ref(false)
+const measureSelectedTitle = () => {
+  const el = selectedTitleRef.value
+  selectedTitleOverflow.value = Boolean(el && el.scrollWidth > el.clientWidth + 1)
+}
+
 const isRowPicked = (row: RailRow) => selectedKey.value === row.key
 
 /** 编辑器标题右侧显示的当前对象名。 */
@@ -1035,7 +1113,7 @@ const selectedTitle = computed(() => {
       findIssue(myIssues.value.BUG) ||
       findIssue(myIssues.value.PROD) ||
       findIssue(issueMap.value[String(item.projectId)] || [])
-    return issue ? `${issue.issueNo} ${issue.title}`.trim() : '关联问题'
+    return issue ? issueDisplayName(issue.issueNo, issue.title) : '关联问题'
   }
   return projectOf(item.projectId)?.projectName || '未知项目'
 })
@@ -1183,7 +1261,7 @@ const dayRows = computed(() =>
       target: isMeeting
         ? logTypeLabel(item.logType)
         : isIssue
-          ? `${item.issueNo || '问题'} ${item.issueTitle || ''}`.trim()
+          ? issueDisplayName(item.issueNo, item.issueTitle) || '问题'
           : item.projectName || '未知项目',
       kind: isMeeting ? logTypeLabel(item.logType) : isIssue ? (item.issueType === 'PROD' ? '生产问题' : 'Bug') : '项目',
       kindClass: isMeeting ? 'MEETING' : isIssue ? (item.issueType === 'PROD' ? 'PROD' : 'BUG') : 'PROJECT',
@@ -1971,6 +2049,22 @@ const applyPersonQuery = async (): Promise<boolean> => {
   return true
 }
 
+/** 项目详情「写日志」：按路由参数预选填报项目（需在填报范围内且进行中）。 */
+const preselectProject = async (projectId: string) => {
+  if (!projectId) return
+  if (!options.value.projects.length) await loadOptions()
+  const project = projectOf(projectId)
+  if (!project) {
+    ElMessage.warning('该项目不在你的填报范围内')
+    return
+  }
+  if (project.status !== 'IN_PROGRESS') {
+    ElMessage.warning('仅进行中的项目可填写项目日志')
+    return
+  }
+  selectProject(project)
+}
+
 /** 处理站内通知/待办跳转：指定页签、日志详情或催办抽屉。 */
 const handleNoticeQuery = async () => {
   if (await applyPersonQuery()) return
@@ -1994,11 +2088,17 @@ const handleNoticeQuery = async () => {
     await router.replace({ path: route.path, query: {} })
     return
   }
-  // 工作台「写今日日志」：直接进入今天的填报态，省掉再选一次对象
+  // 工作台「写今日日志」/ 项目详情「写日志」：直接进入今天的填报态，
+  // 带 projectId 时预选该项目，省掉再选一次对象
   const rawCreate = route.query.create
   const create = Array.isArray(rawCreate) ? rawCreate[0] : rawCreate
+  const rawProject = route.query.projectId
+  const projectId = String((Array.isArray(rawProject) ? rawProject[0] : rawProject) || '')
   if (create === '1') {
     openCreateForDate(localToday())
+    if (canCreate.value && formMode.value === 'create') {
+      await preselectProject(projectId)
+    }
     await router.replace({ path: route.path, query: {} })
   }
 }
@@ -2009,6 +2109,7 @@ watch(
     route.query.reminders,
     route.query.tab,
     route.query.create,
+    route.query.projectId,
     route.query.userId,
     route.query.userName,
     route.query.dateFrom,
@@ -2279,6 +2380,19 @@ const runDetailAction = async (action: string, payload: Record<string, unknown> 
   }
 }
 
+/* 放在所有状态与辅助函数初始化之后：watch 注册时会立即读取一次源值，
+   避免在 setup 中途求值 selectedTitle / orderedRailRows 触发未初始化变量 */
+watch(
+  orderedRailRows,
+  () => void nextTick(measureRailOverflow),
+  { flush: 'post' }
+)
+watch(
+  selectedTitle,
+  () => void nextTick(measureSelectedTitle),
+  { flush: 'post' }
+)
+
 onMounted(() => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
@@ -2291,6 +2405,7 @@ onMounted(() => {
   }
   Promise.all([
     loadOptions(),
+    loadAuthorOptions(),
     loadLogs(),
     loadMyRecentLogs(),
     loadSummary(),
@@ -2410,46 +2525,69 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           clearable
           :prefix-icon="Search"
         />
-        <div v-loading="railLoading" class="rail-list">
-          <div
+        <div ref="railListRef" v-loading="railLoading" class="rail-list">
+          <el-tooltip
             v-for="row in orderedRailRows"
             :key="row.key"
-            class="rail-item"
-            :class="{ 'is-active': isRowPicked(row) }"
-            :title="row.title"
-            role="button"
-            tabindex="0"
-            @click="selectRailRow(row)"
-            @keydown.enter="selectRailRow(row)"
-            @keydown.space.prevent="selectRailRow(row)"
+            :content="row.title"
+            placement="right"
+            :show-after="300"
+            :disabled="!railTitleOverflow[row.key]"
+            popper-class="rail-item-tip"
           >
-            <span class="rail-check" :class="{ 'is-on': isRowPicked(row) }">
-              <Check v-if="isRowPicked(row)" :size="12" :stroke-width="3" />
-            </span>
-            <span class="rail-item-main">
-              <span class="rail-item-name">{{ row.title }}</span>
-              <span class="rail-item-sub">
-                <span class="rail-item-code">{{ row.sub }}</span>
+            <div
+              class="rail-item"
+              :class="{
+                'is-active': isRowPicked(row),
+                'is-pinned': row.kind === 'MEETING'
+              }"
+              :data-rail-key="row.key"
+              role="button"
+              tabindex="0"
+              @click="selectRailRow(row)"
+              @keydown.enter="selectRailRow(row)"
+              @keydown.space.prevent="selectRailRow(row)"
+            >
+              <span
+                v-if="row.kind === 'MEETING' || writtenText(row) || isRailRecentRow(row)"
+                class="rail-flags"
+              >
                 <em
-                  v-if="isRailRecentRow(row)"
-                  class="rail-recent"
-                  title="最近填写过，当前日期还未写，已置顶"
+                  v-if="row.kind === 'MEETING'"
+                  class="rail-flag is-pinned"
+                  title="会议为快捷入口，固定显示在顶部"
                 >
-                  最近
+                  常驻
                 </em>
                 <em
                   v-if="writtenText(row)"
-                  class="rail-written"
+                  class="rail-flag is-written"
                   :title="`${form.logDate} ${writtenText(row)}`"
                 >
                   {{ writtenText(row) }}
                 </em>
+                <em
+                  v-if="isRailRecentRow(row)"
+                  class="rail-flag is-recent"
+                  title="最近填写过，当前日期还未写，已置顶"
+                >
+                  最近
+                </em>
               </span>
-            </span>
-            <span class="rail-kind" :class="`is-${row.kind}`">
-              {{ RAIL_KIND_LABEL[row.kind] }}
-            </span>
-          </div>
+              <span class="rail-check" :class="{ 'is-on': isRowPicked(row) }">
+                <Check v-if="isRowPicked(row)" :size="12" :stroke-width="3" />
+              </span>
+              <span class="rail-item-main">
+                <span class="rail-item-name">{{ row.title }}</span>
+                <span class="rail-item-sub">
+                  <span class="rail-item-code">{{ row.sub }}</span>
+                </span>
+              </span>
+              <span class="rail-kind" :class="`is-${row.kind}`">
+                {{ RAIL_KIND_LABEL[row.kind] }}
+              </span>
+            </div>
+          </el-tooltip>
           <div v-if="!orderedRailRows.length" class="rail-empty">
             {{ railKeyword ? '没有匹配的对象' : '暂无可填报的项目或问题' }}
           </div>
@@ -2464,7 +2602,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <div class="editor-head">
           <div class="editor-title">
             <h3>{{ formMode === 'edit' ? '编辑日志' : '写日志' }}</h3>
-            <span v-if="selectedTitle" class="editor-project">{{ selectedTitle }}</span>
+            <el-tooltip
+              v-if="selectedTitle"
+              :content="selectedTitle"
+              placement="bottom"
+              :show-after="300"
+              :disabled="!selectedTitleOverflow"
+              popper-class="rail-item-tip"
+            >
+              <span ref="selectedTitleRef" class="editor-project">{{ selectedTitle }}</span>
+            </el-tooltip>
           </div>
           <div class="editor-head-ops">
             <span v-if="!pickedCount" class="type-chip is-none">未选对象</span>
@@ -2906,21 +3053,23 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
 
       <div class="filter-row">
-        <div v-if="tab === 'team' && authorId" class="author-filter">
-          <span class="author-filter-label">提交人</span>
-          <b class="author-filter-name" :title="authorName || authorId">
-            {{ authorName || authorId }}
-          </b>
-          <button
-            type="button"
-            class="author-filter-clear"
-            aria-label="清除提交人筛选"
-            title="取消按提交人筛选"
-            @click="clearAuthorFilter"
-          >
-            <X :size="14" :stroke-width="2" />
-          </button>
-        </div>
+        <el-select
+          v-if="tab === 'team'"
+          v-model="authorId"
+          class="f-author"
+          placeholder="全部提交人"
+          clearable
+          filterable
+          :loading="authorOptionsLoading"
+          @change="onAuthorChange"
+        >
+          <el-option
+            v-for="item in authorSelectOptions"
+            :key="item.id"
+            :label="item.label"
+            :value="item.id"
+          />
+        </el-select>
         <div class="date-presets" role="group" aria-label="日期快捷筛选">
           <button
             type="button"
@@ -3817,6 +3966,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 .rail-item {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -3878,7 +4028,60 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   box-shadow: inset 0 0 0 1px var(--pms-primary);
 }
 
-/* 项目名很长时折两行再省略；完整名称看行的 title 提示 */
+/* 行右上角状态角标：常驻 / 已写 / 最近贴在卡片内角，与卡片融为一体 */
+.rail-flags {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 0 7px 0 7px;
+  pointer-events: none;
+}
+
+.rail-flag {
+  padding: 0 6px;
+  border: 0;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.rail-flag.is-pinned {
+  background: #e8f5ee;
+  color: var(--pms-ok);
+}
+
+.rail-flag.is-written {
+  background: var(--pms-ok-weak);
+  color: var(--pms-ok);
+}
+
+.rail-flag.is-recent {
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+/* 会议固定置顶的快捷入口：虚线边框，和真实项目/问题行区分 */
+.rail-item.is-pinned {
+  border-style: dashed;
+  background: #f7fbf9;
+}
+
+.rail-item.is-pinned:hover {
+  background: #f1f8f5;
+}
+
+.rail-item.is-pinned.is-active {
+  border-style: solid;
+  background: #eef4ff;
+}
+
+/* 项目名很长时折两行再省略；完整名称悬停看 el-tooltip 提示 */
 .rail-item-name {
   display: -webkit-box;
   overflow: hidden;
@@ -3910,30 +4113,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   font-size: 11px;
   color: var(--pms-text-3);
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 该对象在所选日期已写过：绿色小字标记 */
-.rail-written {
-  flex: none;
-  font-style: normal;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--pms-ok);
-  white-space: nowrap;
-}
-
-/* 因「最近填写过且当日未写」被置顶：标明排序原因，避免看起来像乱序 */
-.rail-recent {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--pms-primary-weak);
-  color: var(--pms-primary-deep);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 500;
-  line-height: 16px;
   white-space: nowrap;
 }
 
@@ -3974,7 +4153,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
   margin-bottom: 16px;
 }
 
@@ -3982,7 +4161,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -4010,7 +4189,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .log-meta .meta-date {
   flex: none;
-  width: 180px;
+  width: 150px;
 }
 
 .log-meta .meta-risk {
@@ -4024,7 +4203,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 /* 会议类型与工时快捷统一为同款分段单选：与 34px 输入框等高，缩短切选中动画避免点选迟滞 */
 .log-meta .meta-meeting :deep(.el-radio-button__inner),
 .log-meta .hours-quick :deep(.el-radio-button__inner) {
-  padding: 11px 12px;
+  padding: 11px 8px;
   font-variant-numeric: tabular-nums;
   transition:
     background-color 0.12s ease,
@@ -4050,7 +4229,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .log-meta .meta-hours .hours-control :deep(.el-input-number) {
   flex: none;
-  width: 120px;
+  width: 100px;
+  height: 34px;
+}
+
+.log-meta .meta-hours .hours-control :deep(.el-input-number .el-input__wrapper) {
+  height: 34px;
+  min-height: 34px;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 32px;
 }
 
 /* 补填日期条：近 N 天快捷切换，已填 / 未填 / 今天一眼可见 */
@@ -4736,56 +4924,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   margin-bottom: 14px;
 }
 
-/* 画像「查看全部」带入的提交人筛选：参考问题列表的指定人员筛选条 */
-.author-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 32px;
-  padding: 0 4px 0 12px;
-  border: 1px solid var(--el-color-primary-light-7);
-  border-radius: var(--pms-radius-sm);
-  background: var(--pms-primary-weak);
-  font-size: 13px;
-  color: var(--pms-primary-deep);
-}
-
-.author-filter-label {
-  color: var(--pms-primary-deep);
-  opacity: 0.72;
-}
-
-.author-filter-name {
-  max-width: 180px;
-  overflow: hidden;
-  font-weight: 600;
-  color: var(--pms-primary-deep);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.author-filter-clear {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--pms-primary-deep);
-  cursor: pointer;
-  transition:
-    background-color 0.16s ease,
-    color 0.16s ease;
-}
-
-.author-filter-clear:hover {
-  background: rgba(53, 109, 243, 0.14);
-  color: var(--pms-primary-strong);
-}
-
 /* 日期快捷：独立胶囊，不用页签那套方框，避免和「我的日志 / 团队日志」撞脸 */
 .date-presets {
   display: inline-flex;
@@ -4826,6 +4964,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 /* Element Plus 组件根节点不带 scoped 属性，尺寸规则需用 :deep 命中 */
 .filter-row :deep(.f-range) {
   flex: 0 0 260px;
+}
+
+.filter-row :deep(.f-author) {
+  flex: 0 0 180px;
 }
 
 .filter-row :deep(.f-project) {
@@ -5525,5 +5667,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .reminder-target-popper .el-select-group .el-select-dropdown__item {
   padding-left: 22px;
+}
+
+/* 左栏对象名与已选对象标题的完整内容提示（挂载在 body 下，按宽度换行） */
+.rail-item-tip.el-popper {
+  max-width: 320px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 </style>

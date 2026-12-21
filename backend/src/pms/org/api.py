@@ -460,9 +460,16 @@ async def user_list(
     visible = (
         None if context.visible_dept_ids is None else set(context.visible_dept_ids)
     )
-    total = await service.count_users(session, visible, keyword, dept_id)
+    dept_scope_ids = await service.user_dept_scope_ids(session, dept_id, visible)
+    total = await service.count_users(session, visible, keyword, dept_id, dept_scope_ids)
     users: list[SysUser] = await service.list_users(
-        session, visible, keyword, pagination.offset, pagination.limit, dept_id
+        session,
+        visible,
+        keyword,
+        pagination.offset,
+        pagination.limit,
+        dept_id,
+        dept_scope_ids,
     )
     user_ids = [user.id for user in users]
     role_names = await service.list_user_role_names(session, user_ids)

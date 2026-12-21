@@ -410,6 +410,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             class="filter-dept"
             placeholder="全部部门"
             clearable
+            filterable
             @change="onSearch"
           >
             <el-option label="全部部门" :value="0" />

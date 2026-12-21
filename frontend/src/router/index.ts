@@ -29,7 +29,7 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/Projects.vue'),
         meta: { title: '项目详情', permission: 'project:view', parentPath: '/projects' }
       },
-      { path: 'changes', name: 'changes', component: () => import('@/views/Changes.vue'), meta: { title: '变更记录', permission: 'change:view' } },
+      { path: 'changes', name: 'changes', component: () => import('@/views/Changes.vue'), meta: { title: '项目变更记录', permission: 'change:view' } },
       // Bug 与生产问题共用一个页面，靠 meta.issueType 区分
       { path: 'bugs', name: 'bugs', component: () => import('@/views/Issues.vue'), meta: { title: 'Bug 列表', permission: 'issue:view', issueType: 'BUG' } },
       { path: 'prod-issues', name: 'prod-issues', component: () => import('@/views/Issues.vue'), meta: { title: '生产问题', permission: 'issue:view', issueType: 'PROD' } },

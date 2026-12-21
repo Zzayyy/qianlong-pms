@@ -180,7 +180,7 @@ const navSections: NavSection[] = [
       // Bug 与生产问题共用一套页面，按类型过滤；高频在前，变更记录是留痕查询，放最后
       { path: '/bugs', label: 'Bug 列表', icon: ClipboardList, permission: 'issue:view' },
       { path: '/prod-issues', label: '生产问题', icon: ShieldAlert, permission: 'issue:view' },
-      { path: '/changes', label: '变更记录', icon: GitPullRequest, permission: 'change:view' }
+      { path: '/changes', label: '项目变更记录', icon: GitPullRequest, permission: 'change:view' }
     ]
   },
   {

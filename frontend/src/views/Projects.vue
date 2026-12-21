@@ -150,6 +150,7 @@ const canEdit = computed(() => store.has('project:edit'))
  */
 const canViewAmount = computed(() => store.has('project:edit') || store.has('project:approve'))
 const canCreateProject = computed(() => store.has('project:create'))
+const canCreateWorklog = computed(() => store.has('worklog:create'))
 const canApproveProject = computed(() => store.has('project:approve'))
 const canUploadDoc = computed(() => store.has('project:doc:upload'))
 const canManageDoc = computed(() => store.has('project:doc:manage'))
@@ -688,6 +689,21 @@ const memberCandidates = computed(() => {
 const canManageStage = computed(() => store.has('project:stage:edit'))
 /** 当前用户是否本项目的项目经理 / PMO（由详情接口下发，避免点了才报 40301）。 */
 const canManage = computed(() => Boolean(detail.value.canManage))
+/** 项目详情快捷写日志：仅进行中项目，且本人是项目经理或项目成员（与填报范围一致）。 */
+const canWriteProjectLog = computed(() => {
+  if (!canCreateWorklog.value || detail.value.status !== 'IN_PROGRESS') return false
+  const me = String(store.profile?.id || '')
+  if (!me) return false
+  if (String(detail.value.pmId || '') === me) return true
+  return members.value.some((item: any) => String(item.userId ?? item.id) === me)
+})
+const writeProjectLog = () => {
+  if (!canWriteProjectLog.value || !detail.value.id) return
+  void router.push({
+    path: '/worklogs',
+    query: { projectId: String(detail.value.id), create: '1' }
+  })
+}
 /** 阶段维护既要有功能权限，也要是本项目管理者。 */
 const canManageNode = computed(() => canManageStage.value && canManage.value)
 /** 成员维护（加人/改组内角色/移出）：`project:edit` + 本项目管理者，后端同样校验。 */
@@ -1983,6 +1999,7 @@ const loadDetail = async (id: string, tab?: unknown) => {
     if (projectChanged) {
       projectLogsScope.value = 'WEEK'
       projectLogsKeyword.value = ''
+      projectLogsUserId.value = ''
       projectLogsPage.value.pageNum = 1
       projectLogs.value = []
       projectLogsTotal.value = 0
@@ -2359,7 +2376,28 @@ const projectLogsTotal = ref(0)
 const projectLogsSummary = ref<TeamWorklogSummary | null>(null)
 const projectLogsScope = ref<'WEEK' | 'ALL'>('WEEK')
 const projectLogsKeyword = ref('')
+const projectLogsUserId = ref('')
 const projectLogsPage = ref({ pageNum: 1, pageSize: 20 })
+/** 团队日志提交人筛选项：仅本项目成员，避免列出与项目无关的人。 */
+const projectLogsAuthorOptions = computed(() => {
+  const seen = new Set<string>()
+  const list: any[] = []
+  for (const item of members.value) {
+    const id = String(item.userId ?? item.id ?? '')
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    list.push(item)
+  }
+  if (projectLogsUserId.value && !seen.has(projectLogsUserId.value)) {
+    list.push({ id: projectLogsUserId.value, realName: `用户 ${projectLogsUserId.value}` })
+  }
+  return list.sort((a, b) =>
+    String(a.realName || a.username || '').localeCompare(
+      String(b.realName || b.username || ''),
+      'zh-CN'
+    )
+  )
+})
 /** 团队日志页签缓存标记：切页签不重复请求，超过 STALE_MS 后在后台静默刷新 */
 const projectLogsLoadedKey = ref('')
 const projectLogsLoadedAt = ref(0)
@@ -2562,6 +2600,7 @@ const projectLogsKey = () => {
     projectLogsScope.value,
     weekOnly ? `${week.start}|${week.end}` : '',
     projectLogsKeyword.value.trim(),
+    projectLogsUserId.value,
     projectLogsPage.value.pageNum,
     projectLogsPage.value.pageSize
   ].join('|')
@@ -2583,6 +2622,7 @@ const fetchProjectLogs = async (silent = false) => {
       dateFrom: weekOnly ? week.start : undefined,
       dateTo: weekOnly ? week.end : undefined,
       keyword: projectLogsKeyword.value.trim() || undefined,
+      userId: projectLogsUserId.value || undefined,
       pageNum: projectLogsPage.value.pageNum,
       pageSize: projectLogsPage.value.pageSize
     })
@@ -4156,6 +4196,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
           <!-- 第一行：项目设置（编辑信息 / 自动通知）；第二行：状态流转按钮（用 ops-break 强制换行） -->
           <div class="detail-head-ops">
+            <el-button
+              v-if="canWriteProjectLog"
+              size="small"
+              type="primary"
+              :icon="Plus"
+              @click="writeProjectLog"
+            >
+              写日志
+            </el-button>
+            <span v-if="canWriteProjectLog" class="ops-divider"></span>
             <el-button v-if="canEdit && canManage" link type="primary" @click="openBasic">
               编辑信息
             </el-button>
@@ -4597,6 +4647,22 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                   {{ item.label }}
                 </button>
               </div>
+              <el-select
+                v-model="projectLogsUserId"
+                class="ops-user"
+                size="small"
+                placeholder="全部提交人"
+                clearable
+                filterable
+                @change="searchProjectLogs"
+              >
+                <el-option
+                  v-for="item in projectLogsAuthorOptions"
+                  :key="String(item.userId ?? item.id)"
+                  :label="item.realName || item.username || `用户 ${item.userId ?? item.id}`"
+                  :value="String(item.userId ?? item.id)"
+                />
+              </el-select>
               <el-input
                 v-model="projectLogsKeyword"
                 class="ops-search"
@@ -7482,6 +7548,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .ops-select {
   width: 200px;
+}
+
+.ops-user {
+  width: 150px;
 }
 
 /* 页签工具栏里的搜索框：与下拉同宽，统一用类名控制，不再写行内 style */

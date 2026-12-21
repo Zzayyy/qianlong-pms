@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import (
@@ -233,14 +233,32 @@ async def list_dept_tree(session: AsyncSession) -> list[SysDept]:
     return list(result.scalars().all())
 
 
+async def user_dept_scope_ids(
+    session: AsyncSession, dept_id: int, visible: set[int] | None = None
+) -> set[int] | None:
+    """人员管理部门筛选范围：含所选部门及其全部下级部门，并与数据范围取交集。"""
+    if not dept_id:
+        return None
+    ids = await _descendant_ids(session, dept_id)
+    ids.add(dept_id)
+    if visible is not None:
+        ids &= visible
+    return ids
+
+
 def _user_filters(
-    visible: set[int] | None, keyword: str, dept_id: int
+    visible: set[int] | None,
+    keyword: str,
+    dept_id: int,
+    dept_scope_ids: set[int] | None = None,
 ) -> list[ColumnElement[bool]]:
     """组装用户列表过滤条件（数据范围 / 关键字 / 部门）。"""
     filters: list[ColumnElement[bool]] = [SysUser.deleted == 0]
     if visible is not None:
         filters.append(SysUser.dept_id.in_(visible))
-    if dept_id:
+    if dept_scope_ids is not None:
+        filters.append(SysUser.dept_id.in_(dept_scope_ids) if dept_scope_ids else false())
+    elif dept_id:
         filters.append(SysUser.dept_id == dept_id)
     if keyword:
         pattern = f"%{keyword}%"
@@ -253,9 +271,12 @@ async def count_users(
     visible: set[int] | None,
     keyword: str,
     dept_id: int = 0,
+    dept_scope_ids: set[int] | None = None,
 ) -> int:
     """统计用户数（受数据范围约束）。"""
-    stmt = select(func.count(SysUser.id)).where(*_user_filters(visible, keyword, dept_id))
+    stmt = select(func.count(SysUser.id)).where(
+        *_user_filters(visible, keyword, dept_id, dept_scope_ids)
+    )
     result = await session.execute(stmt)
     return int(result.scalar_one())
 
@@ -267,11 +288,12 @@ async def list_users(
     offset: int,
     limit: int,
     dept_id: int = 0,
+    dept_scope_ids: set[int] | None = None,
 ) -> list[SysUser]:
     """分页查询用户（受数据范围约束）。"""
     stmt = (
         select(SysUser)
-        .where(*_user_filters(visible, keyword, dept_id))
+        .where(*_user_filters(visible, keyword, dept_id, dept_scope_ids))
         .order_by(SysUser.id)
         .offset(offset)
         .limit(limit)
