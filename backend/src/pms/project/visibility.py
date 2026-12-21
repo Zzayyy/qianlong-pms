@@ -69,16 +69,10 @@ async def project_visibility_filter(
     return or_(*clauses)
 
 
-async def is_project_manager(
+async def is_assigned_project_manager(
     session: AsyncSession, context: AuthContext, project: PrjProject
 ) -> bool:
-    """是否项目经理（负责人或组内 PM 角色）。
-
-    兜底口径：PMO / 公司领导（`is_privileged`）与系统管理员可管理任意项目，
-    避免最高权限角色被项目级校验拦住、导致数据无法运维。
-    """
-    if context.is_privileged or context.has_any_role("ADMIN"):
-        return True
+    """是否本项目实际负责人（pm_id 或组内 PM 角色），不含特权角色兜底。"""
     if project.pm_id == context.user_id:
         return True
     stmt = select(PrjMember.role_in_project).where(
@@ -91,6 +85,35 @@ async def is_project_manager(
         if "PM" in service.split_member_roles(value):
             return True
     return False
+
+
+async def is_project_manager(
+    session: AsyncSession, context: AuthContext, project: PrjProject
+) -> bool:
+    """是否项目经理（负责人或组内 PM 角色）。
+
+    兜底口径：PMO / 公司领导（`is_privileged`）与系统管理员可管理任意项目，
+    避免最高权限角色被项目级校验拦住、导致数据无法运维。
+    """
+    if context.is_privileged or context.has_any_role("ADMIN"):
+        return True
+    return await is_assigned_project_manager(session, context, project)
+
+
+async def can_manage_project(
+    session: AsyncSession,
+    context: AuthContext,
+    project: PrjProject,
+    permission: str = "project:edit",
+) -> bool:
+    """项目级管理权限：具备全局权限点且是项目管理者，或本人被指派为本项目负责人。
+
+    兼容口径：项目经理是项目内身份，即使账号只有测试/开发等普通角色（没有
+    `project:edit` / `project:stage:edit`），也应对自己负责的项目有管理权。
+    """
+    if context.has_permission(permission):
+        return await is_project_manager(session, context, project)
+    return await is_assigned_project_manager(session, context, project)
 
 
 async def ensure_project_manager(

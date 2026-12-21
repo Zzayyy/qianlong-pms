@@ -26,11 +26,13 @@ from pms.project import service
 from pms.project.models import PrjApprovalLog, PrjProject, PrjStage
 from pms.project.progress import overdue_days, plan_stage_progress, plan_stage_status
 from pms.project.visibility import (
+    can_manage_project,
     can_manage_stage_tasks,
     can_view_project,
     ensure_project_manager,
     ensure_project_visible,
     ensure_stage_task_manager,
+    is_assigned_project_manager,
     is_project_manager,
     project_visibility_filter,
 )
@@ -42,6 +44,22 @@ router = APIRouter(prefix="/api/v1/projects", tags=["项目周期"])
 async def _can_view(session: AsyncSession, context: AuthContext, project: PrjProject) -> bool:
     """项目可见性判定（设计稿 03 §4.1，参数可在后台调整）。"""
     return await can_view_project(session, context, project)
+
+
+def require_project_permission(code: str):
+    """项目级编辑权限：全局权限点（且为项目管理者）或本项目负责人身份二选一。"""
+
+    async def _guard(
+        project_id: int,
+        session: Annotated[AsyncSession, Depends(get_session)],
+        context: Annotated[AuthContext, Depends(load_permissions)],
+    ) -> AuthContext:
+        project = await service.get_project(session, project_id)
+        if await can_manage_project(session, context, project, code):
+            return context
+        raise ForbiddenError(f"缺少权限：{code}")
+
+    return _guard
 
 
 async def _user_names(session: AsyncSession, user_ids: set[int]) -> dict[int, str]:
@@ -587,7 +605,7 @@ async def list_projects(
                 **_project_out(
                     item,
                     names.get(item.pm_id, ""),
-                    show_amount=show_amount,
+                    show_amount=show_amount or item.pm_id == context.user_id,
                     progress=progress_map.get(item.id),
                 ),
                 **stage_map.get(
@@ -641,7 +659,8 @@ async def project_detail(
     if not await _can_view(session, context, project):
         raise DataForbiddenError("无该项目访问权限")
     names = await _user_names(session, {project.pm_id})
-    can_view_amount = _can_view_amount(context)
+    assigned_pm = await is_assigned_project_manager(session, context, project)
+    can_view_amount = _can_view_amount(context) or assigned_pm
     # 阶段进度按计划时间计算，读详情时顺手刷新一次，避免库里的旧值（0%）一直挂着
     progress = await service.recalc_progress(session, project_id)
     data = _project_out(
@@ -650,6 +669,10 @@ async def project_detail(
     # 前端据此决定是否展示合同额列/指标（与后端下发口径一致）
     data["canViewAmount"] = can_view_amount
     data["canManage"] = await is_project_manager(session, context, project)
+    data["canEdit"] = await can_manage_project(session, context, project, "project:edit")
+    data["canEditStage"] = await can_manage_project(
+        session, context, project, "project:stage:edit"
+    )
     # 立项时关联的原始需求（可选、可多条），详情里回显；briefs 供前端直接显示名称
     requirement_ids = await service.requirement_ids_of(session, project_id)
     data["requirementIds"] = requirement_ids
@@ -738,7 +761,7 @@ async def update_project(
     project_id: int,
     body: ProjectBasicIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """维护立项后仍需调整的基础信息：名称、简要说明、关联客户、所属部门、合同金额、计划周期、自动通知开关。
 
@@ -774,7 +797,7 @@ async def setup_project(
     project_id: int,
     body: ProjectSetupIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """审批中由 PMO 一次性完善基础信息、项目经理、成员与阶段排期。"""
     project = await service.get_project(session, project_id)
@@ -849,7 +872,7 @@ async def change_status(
     project_id: int,
     body: StatusIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """启动 / 挂起 / 完成 / 关闭 / 终止（状态机拦截非法流转）。
 
@@ -857,6 +880,8 @@ async def change_status(
     `reason` 可留空：留空时按「项目状态：进行中 → 已完成」自动生成留痕原因；
     终止仍建议填写，会额外写入 `t_prj_project.terminate_reason` 供追溯。
     """
+    project = await service.get_project(session, project_id)
+    await ensure_project_manager(session, context, project)
     project = await service.change_status(
         session,
         project_id,
@@ -938,7 +963,7 @@ async def create_stage(
     project_id: int,
     body: StageIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
 ) -> object:
     """新增阶段（项目经理或 PMO）。"""
     project = await service.get_project(session, project_id)
@@ -968,7 +993,7 @@ async def update_stage(
     stage_id: int,
     body: StageIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
 ) -> object:
     """编辑阶段名称/权重/顺序/负责人/计划起止/参与人。"""
     project = await service.get_project(session, project_id)
@@ -996,7 +1021,7 @@ async def delete_stage(
     project_id: int,
     stage_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
     reason: Annotated[str, Query(max_length=500)] = "",
 ) -> object:
     """删除阶段；阶段下仍有任务时拒绝；`reason` 留空时自动生成（写入变更记录）。"""
@@ -1015,7 +1040,7 @@ async def change_stage_status(
     stage_id: int,
     body: StageStatusIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
 ) -> object:
     """阶段状态流转；完成前校验该节点交付文档（参数 `project.stage.docRequired`）。"""
     project = await service.get_project(session, project_id)
@@ -1321,7 +1346,7 @@ async def create_milestone(
     project_id: int,
     body: MilestoneIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
 ) -> object:
     """新增里程碑（项目经理或 PMO）。"""
     project = await service.get_project(session, project_id)
@@ -1345,7 +1370,7 @@ async def update_milestone(
     milestone_id: int,
     body: MilestoneUpdateIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
 ) -> object:
     """编辑里程碑名称/计划日期/负责人。"""
     project = await service.get_project(session, project_id)
@@ -1369,7 +1394,7 @@ async def delete_milestone(
     project_id: int,
     milestone_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
     reason: Annotated[str, Query(max_length=500)] = "",
 ) -> object:
     """删除里程碑（软删）；`reason` 必填（写入变更记录）。"""
@@ -1388,7 +1413,7 @@ async def change_milestone_status(
     milestone_id: int,
     body: MilestoneStatusIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:stage:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:stage:edit"))],
 ) -> object:
     """登记里程碑达成/延期/取消。"""
     project = await service.get_project(session, project_id)
@@ -1447,7 +1472,7 @@ async def add_member(
     project_id: int,
     body: MemberIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """添加项目成员（重复加入报冲突）；仅项目经理/PMO 可操作。"""
     project = await service.get_project(session, project_id)
@@ -1488,7 +1513,7 @@ async def update_member(
     member_id: int,
     body: MemberRoleIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """调整成员组内角色（项目经理需走「变更项目经理」）。
 
@@ -1547,7 +1572,7 @@ async def delete_member(
     project_id: int,
     member_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """移出项目成员；项目负责人需先变更负责人。仅项目经理/PMO 可操作。"""
     project = await service.get_project(session, project_id)
@@ -1594,7 +1619,7 @@ async def set_directors(
     project_id: int,
     body: DirectorsIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """整体设置项目总监（覆盖式）：可多人，审批时会签；被指派者自动入组。"""
     project = await service.get_project(session, project_id)
@@ -1768,7 +1793,7 @@ async def create_risk(
     project_id: int,
     body: RiskIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """登记风险或问题（项目经理 / PMO / 管理员）。"""
     project = await service.get_project(session, project_id)
@@ -1798,7 +1823,7 @@ async def update_risk(
     risk_id: int,
     body: RiskUpdateIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """编辑风险条目的标题/等级/概率/影响/应对/责任人/截止日。"""
     project = await service.get_project(session, project_id)
@@ -1829,7 +1854,7 @@ async def change_risk_status(
     risk_id: int,
     body: RiskStatusIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """关闭或重新打开风险 / 问题。"""
     project = await service.get_project(session, project_id)
@@ -1847,7 +1872,7 @@ async def delete_risk(
     project_id: int,
     risk_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """删除风险条目（软删）。"""
     project = await service.get_project(session, project_id)
@@ -1914,7 +1939,7 @@ async def convert_alert(
     project_id: int,
     body: AlertKeyIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """把一条预警转成正式风险（幂等：同一个 key 只会落一条）。"""
     project = await service.get_project(session, project_id)
@@ -1948,7 +1973,7 @@ async def ignore_alert(
     project_id: int,
     body: AlertIgnoreIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:edit"))],
+    context: Annotated[AuthContext, Depends(require_project_permission("project:edit"))],
 ) -> object:
     """忽略某个预警一段时间（默认 7 天），内部记录到 `t_prj_alert_mute`。"""
     project = await service.get_project(session, project_id)
@@ -1966,7 +1991,7 @@ async def ignore_all_alerts(
     body: AlertIgnoreAllIn,
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[
-        AuthContext, Depends(require_permissions("project:edit"))
+        AuthContext, Depends(require_project_permission("project:edit"))
     ],
 ) -> object:
     """忽略多条待处理预警一段时间（默认 7 天）；已不存在的 key 自动跳过。"""

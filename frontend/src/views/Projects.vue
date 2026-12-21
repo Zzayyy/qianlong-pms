@@ -144,12 +144,19 @@ const scopeFilter = ref<ProjectScope>('all')
 /* 组织基础数据：部门与人员（用于下拉选择） */
 const depts = ref<any[]>([])
 const users = ref<any[]>([])
-const canEdit = computed(() => store.has('project:edit'))
+/** 本项目可编辑：以后端按「全局权限点 + 本项目负责人」算出的结果为准。 */
+const canEdit = computed(() => {
+  if (detail.value.canEdit !== undefined) return Boolean(detail.value.canEdit)
+  return store.has('project:edit') && Boolean(detail.value.canManage)
+})
 /**
  * 合同额属敏感字段：仅项目维护者与审批人可见，
  * 开发/测试/运维/销售等普通人员看不到（后端同样不下发该字段）。
  */
-const canViewAmount = computed(() => store.has('project:edit') || store.has('project:approve'))
+const canViewAmount = computed(() => {
+  if (detail.value.canViewAmount !== undefined) return Boolean(detail.value.canViewAmount)
+  return store.has('project:edit') || store.has('project:approve')
+})
 const canCreateProject = computed(() => store.has('project:create'))
 const canCreateRetro = computed(() => store.has('project:create:retro'))
 const canCreateDirect = computed(() => store.has('project:create:direct'))
@@ -721,7 +728,11 @@ const memberCandidates = computed(() => {
 })
 
 /* 项目节点与文档 */
-const canManageStage = computed(() => store.has('project:stage:edit'))
+/** 阶段维护：后端按「阶段编辑权限点 + 本项目负责人」下发 canEditStage。 */
+const canManageStage = computed(() => {
+  if (detail.value.canEditStage !== undefined) return Boolean(detail.value.canEditStage)
+  return store.has('project:stage:edit') && Boolean(detail.value.canManage)
+})
 /** 当前用户是否本项目的项目经理 / PMO（由详情接口下发，避免点了才报 40301）。 */
 const canManage = computed(() => Boolean(detail.value.canManage))
 /** 项目详情快捷写日志：仅进行中项目，且本人是项目经理或项目成员（与填报范围一致）。 */
