@@ -191,8 +191,8 @@ PERMISSIONS: Final[tuple[tuple[str, str, str], ...]] = (
 
 # ---------------- 角色 ----------------
 # (角色编码, 名称, 数据范围, 权限编码集合)
-# 说明：`org:role:view`（角色权限菜单）属系统管理范畴，只给 ADMIN / PMO；
-# 部门领导、公司领导只保留部门与人员查看，避免普通管理岗看到角色授权页。
+# 说明：`org:role:view`（角色权限菜单）属系统管理范畴，仅授予 ADMIN；
+# 部门领导、公司领导、PMO 只保留部门与人员查看（PMO 的系统管理类权限已统一回收）。
 _ROLE_VIEW_ALL: Final[tuple[str, ...]] = (
     "org:dept:view",
     "org:user:view",
@@ -212,6 +212,15 @@ _ROLE_VIEW_ALL: Final[tuple[str, ...]] = (
 ROLE_REVOKES: Final[tuple[tuple[str, str], ...]] = (
     ("DEPT_HEAD", "org:role:view"),
     ("EXEC", "org:role:view"),
+    # 系统管理类权限统一归系统管理员：
+    # 组织/用户维护、角色查看与授权、系统参数、字典维护、日志审计
+    ("PMO", "org:dept:manage"),
+    ("PMO", "org:user:manage"),
+    ("PMO", "org:role:view"),
+    ("PMO", "org:role:manage"),
+    ("PMO", "sys:config"),
+    ("PMO", "sys:dict:manage"),
+    ("PMO", "sys:log:view"),
     # 周报汇总（项目维度督办视图）收口到 ADMIN / EXEC / PMO：
     # 部门领导看不到可催办的项目，留在菜单里只会误导
     ("DEPT_HEAD", "weekly:project:view"),
@@ -324,13 +333,6 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         _ROLE_VIEW_ALL
         + (
             "crm:product:view",
-            "org:dept:manage",
-            "org:user:manage",
-            "org:role:view",
-            "org:role:manage",
-            "sys:config",
-            "sys:dict:manage",
-            "sys:log:view",
             "project:create",
             "project:edit",
             "project:task:manage",

@@ -4,7 +4,8 @@
 - 部门（在 PMS 现有根节点「总公司」下追加禅道部门树；上海/成都-客服部按岗位拆分为测试/运维/交付三个部门）
 - 用户：保留 PMS 现有账号；新增禅道正常用户（启用）及历史引用账号（禁用）；
   按禅道用户组映射 PMS 角色，未匹配到角色的归入 STAFF；
-  「集团管理」部门人员（含董事长 zhujm）统一补授公司领导(EXEC) 角色
+  「集团管理」部门人员（含董事长 zhujm）默认只授公司领导(EXEC) 角色，
+  不再按用户组叠加 PMO / 部门领导 / 项目经理等角色
 - 产品：全部 zt_product（含已删除，状态置为 INACTIVE）
 - 项目：zt_project type='project'（含历史关闭），program 跳过
 - 阶段：zt_project type in ('sprint','stage')
@@ -1010,31 +1011,34 @@ def main() -> None:
                         (next_id(), uid, exec_role_id, 0, now, 0, now, 0, 1)
                     )
             continue
-        groups = groups_by_account.get(account, [])
-        codes: set[str] = set()
-        for g in groups:
-            if g.startswith("31-"):
-                codes.add("DEV")
-            elif g.startswith("32-"):
-                codes.add("TEST")
-            elif g.startswith("21-") or g.startswith("42-"):
-                codes.add("PM")
-            elif g.startswith("13-") or g.startswith("14-"):
-                codes.add("SALES")
-            if g.startswith("51-") or g.startswith("14-"):
-                codes.add("DEPT_HEAD")
-            if g.startswith("01-"):
-                codes.add("EXEC")
-            if g.startswith("00-"):
-                codes.add("PMO")
-        if account in ops_accounts:
-            codes.add("OPS")
-        if account in product_heads:
-            codes.add("PRODUCT_DIRECTOR")
         if needs_exec:
-            codes.add("EXEC")
-        if not codes:
-            codes.add("STAFF")
+            # 集团管理部门（含董事长）默认只给公司领导角色：
+            # 不再按禅道用户组叠加 PMO / 部门领导 / 项目经理等角色
+            codes: set[str] = {"EXEC"}
+        else:
+            groups = groups_by_account.get(account, [])
+            codes = set()
+            for g in groups:
+                if g.startswith("31-"):
+                    codes.add("DEV")
+                elif g.startswith("32-"):
+                    codes.add("TEST")
+                elif g.startswith("21-") or g.startswith("42-"):
+                    codes.add("PM")
+                elif g.startswith("13-") or g.startswith("14-"):
+                    codes.add("SALES")
+                if g.startswith("51-") or g.startswith("14-"):
+                    codes.add("DEPT_HEAD")
+                if g.startswith("01-"):
+                    codes.add("EXEC")
+                if g.startswith("00-"):
+                    codes.add("PMO")
+            if account in ops_accounts:
+                codes.add("OPS")
+            if account in product_heads:
+                codes.add("PRODUCT_DIRECTOR")
+            if not codes:
+                codes.add("STAFF")
         for code in sorted(codes):
             rid = role_by_code.get(code)
             if rid is None:
