@@ -167,7 +167,27 @@ async def _project_names(session: AsyncSession, project_ids: set[int]) -> dict[i
     return {row[0]: row[1] for row in rows.all()}
 
 
-def _change_visibility_clauses(context: AuthContext) -> list[object]:
+async def _project_pm_names(
+    session: AsyncSession, project_ids: set[int]
+) -> dict[int, str]:
+    """批量取项目当前负责人姓名（台账展示）。"""
+    ids = {item for item in project_ids if item}
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(PrjProject.id, SysUser.real_name, SysUser.username)
+        .outerjoin(SysUser, SysUser.id == PrjProject.pm_id)
+        .where(PrjProject.id.in_(ids), PrjProject.deleted == 0)
+    )
+    return {
+        int(project_id): str(real_name or username or "")
+        for project_id, real_name, username in rows.all()
+    }
+
+
+def _change_visibility_clauses(
+    context: AuthContext, *, mine_only: bool = False
+) -> list[object]:
     """变更记录可见条件：本人负责/参与；部门领导额外含本部门及下级项目。"""
     clauses: list[object] = [
         PrjProject.pm_id == context.user_id,
@@ -178,7 +198,7 @@ def _change_visibility_clauses(context: AuthContext) -> list[object]:
             )
         ),
     ]
-    if context.is_dept_head and context.visible_dept_ids:
+    if not mine_only and context.is_dept_head and context.visible_dept_ids:
         clauses.append(PrjProject.dept_id.in_(context.visible_dept_ids))
     return clauses
 
@@ -188,16 +208,18 @@ def _can_view_dept_change(context: AuthContext, project: PrjProject) -> bool:
     return context.is_dept_head and context.can_see_dept(int(project.dept_id or 0))
 
 
-def _change_scope_clause(context: AuthContext) -> object | None:
+def _change_scope_clause(context: AuthContext, *, scope: str = "all") -> object | None:
     """变更记录可见范围：全量数据范围看全部；部门领导看本部门及下级；其余仅本人负责/参与项目。
 
+    `scope=mine` 只保留本人负责/参与项目（收窄筛选，不改变任何权限）。
     与「项目可见性」不同：本部门普通成员只允许看项目概况，不开放部门内他人项目的
     变更记录；部门领导按部门数据范围只读查看，不受 `project.dept.visible` 开关限制
     （该开关只控制本部门普通成员互看项目进展）。
     """
-    if context.is_all_scope:
+    mine_only = scope == "mine"
+    if context.is_all_scope and not mine_only:
         return None
-    clauses = _change_visibility_clauses(context)
+    clauses = _change_visibility_clauses(context, mine_only=mine_only)
     return clauses[0] if len(clauses) == 1 else or_(*clauses)
 
 
@@ -258,13 +280,14 @@ async def list_changes(
     keyword: Annotated[str, Query()] = "",
     emergency: Annotated[bool, Query()] = False,
     origin: Annotated[str, Query(pattern="^(APPROVAL|INLINE)$")] = "",
+    scope: Annotated[str, Query(pattern="^(all|mine)$")] = "all",
 ) -> object:
     """分页查询变更记录；支持项目 / 状态 / 类型 / 级别 / 关键字 / 紧急 / 来源筛选。
 
     普通用户只返回本人负责或参与项目的变更；部门领导额外包含本部门及下级项目；
-    PMO / 公司领导等全量数据范围用户看全部。
+    PMO / 公司领导等全量数据范围用户看全部。`scope=mine` 仅保留本人负责/参与的项目。
     """
-    visibility = _change_scope_clause(context)
+    visibility = _change_scope_clause(context, scope=scope)
     filters = {
         "change_type": changeType,
         "level": level,
@@ -283,10 +306,16 @@ async def list_changes(
         **filters,
     )
     names = await _project_names(session, {item.project_id for item in items})
+    pm_names = await _project_pm_names(session, {item.project_id for item in items})
     roles = await service.schedule_summary(session, [item.id for item in items])
     return paged(
         [
-            _request_out(item, names.get(item.project_id, ""), roles.get(item.id, ""))
+            {
+                **_request_out(
+                    item, names.get(item.project_id, ""), roles.get(item.id, "")
+                ),
+                "pmName": pm_names.get(item.project_id, ""),
+            }
             for item in items
         ],
         total,

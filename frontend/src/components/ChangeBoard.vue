@@ -57,6 +57,12 @@ const showImpactColumn = computed(() =>
   rows.value.some((row) => Number(row.scheduleImpactDays || 0) > 0)
 )
 const showEmergencyColumn = computed(() => rows.value.some((row) => Boolean(row.isEmergency)))
+/** 当前结果混有审批变更与编辑留痕时才展示来源；单一口径不逐行重复标签。 */
+const showOrigin = computed(() => {
+  const hasApproval = rows.value.some((row) => row.origin === 'APPROVAL')
+  const hasInline = rows.value.some((row) => row.origin !== 'APPROVAL')
+  return hasApproval && hasInline
+})
 const total = ref(0)
 const page = ref({ pageNum: 1, pageSize: 10 })
 const loading = ref(false)
@@ -79,11 +85,18 @@ const relatedProjects = computed(() =>
 )
 /** 部门领导可按本部门及下级查看变更，项目筛选额外保留「同部门」项目。 */
 const isDeptHead = computed(() => store.roles.includes('DEPT_HEAD'))
-const filterProjects = computed(() =>
-  isDeptHead.value
+const isAllScope = computed(() => store.profile?.allScope === true)
+/** 范围切换只给有额外数据范围的角色：部门领导 / 全量高权限。 */
+const hasScopeSwitch = computed(() => isDeptHead.value || isAllScope.value)
+const broadScopeLabel = computed(() => (isAllScope.value ? '全公司' : '部门级'))
+/** 台账范围：all=按角色默认范围，mine=只看本人负责/参与项目。 */
+const viewScope = ref<'all' | 'mine'>('all')
+const filterProjects = computed(() => {
+  if (viewScope.value === 'mine') return relatedProjects.value
+  return isDeptHead.value
     ? projects.value.filter((item) => item.relation !== 'PUBLIC')
     : relatedProjects.value
-)
+})
 const changeableProjects = computed(() =>
   relatedProjects.value.filter((item) => projectStatuses.value.includes(String(item.status || '')))
 )
@@ -246,7 +259,8 @@ const load = async () => {
       changeType: filters.value.changeType || undefined,
       status: filters.value.status || undefined,
       level: filters.value.level || undefined,
-      emergency: filters.value.emergency || undefined
+      emergency: filters.value.emergency || undefined,
+      scope: !props.embedded && viewScope.value === 'mine' ? 'mine' : undefined
     })
     rows.value = data.list || []
     total.value = data.total || 0
@@ -263,6 +277,19 @@ const search = () => {
   load()
 }
 
+/** 切换范围：若已选项目不在新范围的项目下拉中则清空，再回第一页重查。 */
+const setScope = (value: 'all' | 'mine') => {
+  if (viewScope.value === value) return
+  viewScope.value = value
+  if (
+    filters.value.projectId &&
+    !filterProjects.value.some((item) => String(item.id) === String(filters.value.projectId))
+  ) {
+    filters.value.projectId = ''
+  }
+  search()
+}
+
 const resetFilters = () => {
   filters.value = {
     keyword: '',
@@ -272,6 +299,7 @@ const resetFilters = () => {
     status: '',
     emergency: false
   }
+  viewScope.value = 'all'
   search()
 }
 
@@ -726,6 +754,22 @@ watch(
   <div v-loading="loading" :class="{ 'is-embedded': embedded }">
     <div :class="embedded ? 'list-plain' : 'pms-card list-card'">
       <div class="filter-row">
+        <div v-if="!embedded && hasScopeSwitch" class="seg scope-seg">
+          <button
+            type="button"
+            :class="{ 'is-active': viewScope === 'all' }"
+            @click="setScope('all')"
+          >
+            {{ broadScopeLabel }}
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': viewScope === 'mine' }"
+            @click="setScope('mine')"
+          >
+            我参与·负责
+          </button>
+        </div>
         <!-- 项目筛选最常用，放首位；关键字搜索放在所有筛选项之后 -->
         <el-select
           v-if="!embedded"
@@ -843,9 +887,14 @@ watch(
             <div class="cell-main">{{ row.title }}</div>
             <div class="cell-sub">
               {{ row.requestCode }}
-              <template v-if="!embedded && row.projectName"> · {{ row.projectName }}</template>
-              · {{ originText(row.origin) }}
+              <template v-if="showOrigin"> · {{ originText(row.origin) }}</template>
             </div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!embedded" label="项目 / 负责人" min-width="170">
+          <template #default="{ row }">
+            <div class="cell-main" :title="row.projectName">{{ row.projectName || '—' }}</div>
+            <div class="cell-sub">负责人：{{ row.pmName || '—' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="变更内容" min-width="240" show-overflow-tooltip>
@@ -1489,6 +1538,46 @@ watch(
   align-items: center;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+.seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #e3e9f4;
+  border-radius: 10px;
+  background: #eef2f8;
+}
+
+.seg button {
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pms-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.seg button:hover {
+  color: var(--pms-text);
+}
+
+.seg button.is-active {
+  background: var(--pms-surface);
+  color: var(--pms-primary-deep);
+  box-shadow: 0 1px 2px rgba(16, 35, 70, 0.08);
+}
+
+.scope-seg {
+  margin-right: 2px;
 }
 
 .filter-row :deep(.f-keyword) {

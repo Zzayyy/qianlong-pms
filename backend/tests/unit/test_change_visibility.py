@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from pms.change.api import _can_view_dept_change, _change_visibility_clauses
+from pms.change.api import (
+    _can_view_dept_change,
+    _change_scope_clause,
+    _change_visibility_clauses,
+)
 from pms.core.context import AuthContext
 from pms.project.models import PrjProject
 
@@ -38,3 +42,22 @@ def test_dept_change_scope_requires_dept_head_role() -> None:
     assert not _can_view_dept_change(member, PrjProject(dept_id=DEPT_ID))
     assert len(_change_visibility_clauses(_context())) == 3
     assert len(_change_visibility_clauses(member)) == 2
+
+
+def test_mine_scope_only_keeps_personal_clauses() -> None:
+    """scope=mine 只保留本人负责/参与条件，部门级可见也收窄；全量范围不再返回全部。"""
+    dept_head = _context()
+    assert len(_change_visibility_clauses(dept_head, mine_only=True)) == 2
+    assert _change_scope_clause(dept_head, scope="mine") is not None
+    all_scope = AuthContext(
+        user_id=2,
+        username="boss",
+        real_name="公司领导",
+        dept_id=DEPT_ID,
+        dept_path=f"/{DEPT_ID}/",
+        roles=frozenset({"EXEC"}),
+        permissions=frozenset({"change:view"}),
+        visible_dept_ids=None,
+    )
+    assert _change_scope_clause(all_scope) is None
+    assert _change_scope_clause(all_scope, scope="mine") is not None
