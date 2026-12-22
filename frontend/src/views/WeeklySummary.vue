@@ -481,6 +481,7 @@ const openReport = (row: any) => {
     })
     return
   }
+  if (row.canGenerate === false) return
   // 未生成时直达项目详情的「周报」页签，由项目经理 / PMO 生成
   void router.push({
     path: `/projects/${row.projectId}`,
@@ -706,9 +707,15 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="操作" width="88" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openReport(row)">
+                <el-button
+                  v-if="row.reportId || row.canGenerate !== false"
+                  link
+                  type="primary"
+                  @click="openReport(row)"
+                >
                   {{ row.reportId ? '查看' : '去生成' }}
                 </el-button>
+                <span v-else>—</span>
               </template>
             </el-table-column>
           </el-table>

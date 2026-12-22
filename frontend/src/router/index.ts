@@ -151,5 +151,13 @@ router.beforeEach(async (to) => {
     ElMessage.warning('无权访问该页面')
     return { path: fallback === to.path ? '/403' : fallback }
   }
+  // 无日志填报能力的管理层（公司领导）周报只看「周报统计」，不再进周报总结工作台
+  if (
+    to.path === '/weeklies' &&
+    !store.has('worklog:create') &&
+    store.has('weekly:summary:view')
+  ) {
+    return { path: '/weekly-summary' }
+  }
   return true
 })

@@ -50,6 +50,8 @@ const options = ref<WeeklyOptions>({
 const canViewProjectWeekly = computed(
   () => options.value.canViewProjectWeekly || store.has('weekly:project:view')
 )
+/** 个人周总结由本人日志汇总；没有日志填报权限的账号（如公司领导）不展示该页签 */
+const canUsePersonal = computed(() => store.has('worklog:create'))
 
 const loading = ref(false)
 const generating = ref(false)
@@ -695,10 +697,11 @@ const openGenerateFromQuery = async () => {
   const { generate: _generate, ...rest } = route.query
   void router.replace({ query: rest })
   if (mode === 'personal') {
+    if (!canUsePersonal.value) return
     tab.value = 'personal'
     await loadList()
     await generatePersonal()
-  } else if (mode === 'project' && canViewProjectWeekly.value) {
+  } else if (mode === 'project' && canViewProjectWeekly.value && genProjects.value.length) {
     tab.value = 'project'
     await loadList()
     openGenerateDialog()
@@ -715,7 +718,8 @@ watch(
 onMounted(async () => {
   // 页签可见性依赖后端下发，先取初始化数据再决定默认页签
   await loadOptions()
-  if (!canViewProjectWeekly.value) tab.value = 'personal'
+  if (!canUsePersonal.value) tab.value = 'project'
+  else if (!canViewProjectWeekly.value) tab.value = 'personal'
   await loadList()
   await openGenerateFromQuery()
 })
@@ -804,13 +808,13 @@ onMounted(async () => {
               </span>
             </el-tooltip>
             <el-tooltip
+              v-if="genProjects.length"
               content="可一次选择多个项目批量生成；同一项目同一周已有周报会覆盖并升版本"
               placement="top"
             >
               <el-button
                 type="primary"
                 :icon="Sparkles"
-                :disabled="!genProjects.length"
                 @click="openGenerateDialog"
               >
                 批量生成
@@ -819,7 +823,7 @@ onMounted(async () => {
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="我的周总结" name="personal">
+        <el-tab-pane v-if="canUsePersonal" label="我的周总结" name="personal">
           <div class="toolbar">
             <el-date-picker
               v-model="personalFilters.weekStart"
@@ -919,7 +923,7 @@ onMounted(async () => {
             <template v-if="row.id">
               <el-button link type="primary" @click="openDetail(row)">查看</el-button>
               <el-button
-                v-if="row.status === 'GENERATED'"
+                v-if="row.status === 'GENERATED' && row.canManage !== false"
                 link
                 type="primary"
                 @click="quickConfirm(row)"
@@ -928,7 +932,7 @@ onMounted(async () => {
               </el-button>
             </template>
             <el-button
-              v-else
+              v-else-if="row.canGenerate !== false"
               link
               type="primary"
               :loading="generating"
@@ -937,6 +941,7 @@ onMounted(async () => {
             >
               生成
             </el-button>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <template #empty>

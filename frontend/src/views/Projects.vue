@@ -2650,6 +2650,8 @@ const canViewWeekly = computed(() => {
   if (detail.value?.canViewWeekly !== undefined) return Boolean(detail.value.canViewWeekly)
   return store.has('worklog:view')
 })
+/** 项目周报生成 / 编辑 / 确认：实际项目经理、PMO 或管理员；公司领导只读（后端下发） */
+const canManageWeekly = computed(() => Boolean(detail.value?.canManageWeekly))
 /** 团队日志：项目经理 / 领导层，或项目成员且开启「项目组互看」，以后端下发为准 */
 const canViewTeamLogs = computed(() => {
   if (detail.value?.canViewTeamLogs !== undefined) return Boolean(detail.value.canViewTeamLogs)
@@ -4433,7 +4435,7 @@ onUnmounted(() => {
       <template #footer>
         <div class="weekly-footer">
           <span class="pane-spacer"></span>
-          <template v-if="weeklyReport && canManage">
+          <template v-if="weeklyReport && canManageWeekly">
             <el-button :loading="weeklyGenerating" @click="regenerateWeekly">重新生成</el-button>
             <el-button v-if="weeklyReport.status === 'GENERATED'" @click="toggleWeeklyEdit">
               {{ weeklyEditing ? '取消编辑' : '编辑' }}
@@ -5495,21 +5497,21 @@ onUnmounted(() => {
               </span>
               <el-tooltip
                 :content="
-                  canManage
+                  canManageWeekly
                     ? weeklyTargetReport
                       ? `将覆盖 ${weeklyTargetLabel} 已生成的周报（版本 +1，回到待确认）`
                       : `按 ${weeklyTargetLabel} 的工作日志生成项目周报`
                     : '生成 / 重新生成需项目经理（PMO）权限，其他人可查看已生成的周报'
                 "
                 placement="top"
-                :disabled="canManage && !weeklyTargetReport"
+                :disabled="canManageWeekly && !weeklyTargetReport"
               >
                 <span>
                   <el-button
                     size="small"
                     :type="weeklyTargetReport ? 'warning' : 'primary'"
                     :loading="weeklyGenerating"
-                    :disabled="!canManage"
+                    :disabled="!canManageWeekly"
                     @click="generateProjectWeekly"
                   >
                     {{ weeklyTargetReport ? '重新生成' : '生成' }}{{
@@ -5553,7 +5555,7 @@ onUnmounted(() => {
                 <template #default="{ row }">
                   <el-button link type="primary" @click="openWeeklyReport(row)">查看</el-button>
                   <el-button
-                    v-if="row.status === 'GENERATED' && canManage"
+                    v-if="row.status === 'GENERATED' && canManageWeekly"
                     link
                     type="primary"
                     @click="doConfirmWeekly(row)"

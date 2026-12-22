@@ -32,7 +32,7 @@ from pms.core.context import AuthContext
 from pms.notice import service as notice_service
 from pms.org.models import SysDept, SysRole, SysUser, SysUserRole
 from pms.project.models import PrjMember, PrjProject
-from pms.project.visibility import is_project_manager
+from pms.project.visibility import is_assigned_project_manager, is_project_manager
 from pms.system.config_service import ConfigService
 from pms.system.models import SysNotice
 from pms.weekly import prompt_service
@@ -59,6 +59,9 @@ SUMMARY_VIEW_PERM: Final[str] = "weekly:summary:view"
 
 #: 个人周总结正文查阅权限点（管理层；非本人查阅会写审计）
 PERSONAL_WEEKLY_READ_PERM: Final[str] = "weekly:personal:read"
+
+#: 项目周报写权限角色：实际项目经理之外的兜底角色（公司领导只读查看，不生成/编辑/确认周报）
+_WEEKLY_MANAGE_ROLES: Final[frozenset[str]] = frozenset({"ADMIN", "PMO"})
 
 #: 参与自动生成的活跃项目状态
 _ACTIVE_STATUSES: Final[tuple[str, ...]] = (
@@ -701,6 +704,36 @@ async def _load_project(session: AsyncSession, project_id: int) -> PrjProject:
     return project
 
 
+async def _pm_project_ids(session: AsyncSession, context: AuthContext) -> set[int]:
+    """当前用户以组内 PM 角色参与的项目 ID（支持一人多角色）。"""
+    from pms.project.service import split_member_roles
+
+    rows = await session.execute(
+        select(PrjMember.project_id, PrjMember.role_in_project).where(
+            PrjMember.user_id == context.user_id,
+            PrjMember.deleted == 0,
+        )
+    )
+    return {
+        int(project_id)
+        for project_id, role_text in rows.all()
+        if "PM" in split_member_roles(role_text)
+    }
+
+
+async def can_manage_project_weekly(
+    session: AsyncSession, context: AuthContext, project: PrjProject
+) -> bool:
+    """项目周报写权限（生成 / 编辑 / 确认）：实际项目经理、PMO 或系统管理员。
+
+    不再用通用 `is_project_manager` 兜底，避免公司领导（EXEC）被当成任意项目的
+    项目经理而看到批量生成 / 生成入口；领导保留只读查看与汇总统计。
+    """
+    if context.has_any_role(*_WEEKLY_MANAGE_ROLES):
+        return True
+    return await is_assigned_project_manager(session, context, project)
+
+
 async def ensure_can_generate(
     session: AsyncSession,
     context: AuthContext,
@@ -708,18 +741,20 @@ async def ensure_can_generate(
     scope: str,
     project_id: int = 0,
 ) -> PrjProject | None:
-    """生成权限：项目周报需项目经理；个人周总结只能生成自己的。"""
+    """生成权限：项目周报需项目经理 / PMO / 管理员；个人周总结只能生成自己的。"""
     if scope == WeeklyScope.PROJECT:
         if not project_id:
             raise ParamError("项目周报需指定项目")
         project = await _load_project(session, project_id)
-        if not await is_project_manager(session, context, project):
+        if not await can_manage_project_weekly(session, context, project):
             raise ForbiddenError(
                 "仅该项目的项目经理、PMO 或系统管理员可生成项目周报"
             )
         return project
     if scope != WeeklyScope.PERSONAL:
         raise ParamError("scope 只能是 PROJECT / PERSONAL")
+    if not context.has_permission("worklog:create"):
+        raise ForbiddenError("当前账号未开通日志填报，无需生成个人周总结")
     return None
 
 
@@ -1264,6 +1299,16 @@ async def project_weekly_summary(
         {int(project.id) for project in participating},
         dept_ids or [],
     )
+    if context.has_any_role(*_WEEKLY_MANAGE_ROLES):
+        weekly_manager_projects = {int(project.id) for project in projects}
+    else:
+        pm_project_ids = await _pm_project_ids(session, context)
+        weekly_manager_projects = {
+            int(project.id)
+            for project in projects
+            if int(project.pm_id or 0) == context.user_id
+            or int(project.id) in pm_project_ids
+        }
 
     rows: list[dict[str, object]] = []
     for project in projects:
@@ -1283,6 +1328,7 @@ async def project_weekly_summary(
                 or "未分配部门",
                 "pmId": str(project.pm_id or 0),
                 "pmName": user_names.get(int(project.pm_id or 0), ""),
+                "canGenerate": int(project.id) in weekly_manager_projects,
                 "reportId": str(project_report.id) if project_report is not None else "",
                 "reportNo": project_report.report_no if project_report is not None else "",
                 "reportTitle": project_report.title if project_report is not None else "",
@@ -1503,6 +1549,17 @@ async def project_weekly_board(
     friday_cutoff = datetime.combine(start + timedelta(days=4), time(12, 0))
     auto_pending = auto_enabled and datetime.now() < friday_cutoff
 
+    if context.has_any_role(*_WEEKLY_MANAGE_ROLES):
+        weekly_manager_projects = set(project_ids)
+    else:
+        pm_project_ids = await _pm_project_ids(session, context)
+        weekly_manager_projects = {
+            int(project.id)
+            for project in projects
+            if int(project.pm_id or 0) == context.user_id
+            or int(project.id) in pm_project_ids
+        }
+
     rows: list[dict[str, object]] = []
     for project in projects:
         report = report_of_project.get(int(project.id))
@@ -1512,11 +1569,14 @@ async def project_weekly_board(
         ):
             continue
         report_status = str(report.status) if report is not None else "MISSING"
+        can_manage_weekly = int(project.id) in weekly_manager_projects
         rows.append(
             {
                 "id": str(report.id) if report is not None else "",
                 "projectId": str(project.id),
                 "projectCode": project.project_code,
+                "canGenerate": can_manage_weekly,
+                "canManage": can_manage_weekly,
                 "projectName": project.project_name,
                 "weekStart": start.isoformat(),
                 "weekLabel": week_label(start),
@@ -1937,18 +1997,11 @@ async def list_options(session: AsyncSession, context: AuthContext) -> dict[str,
             .order_by(PrjProject.id.desc())
         )
     projects = list(result.scalars().all())
-    # 每个项目单独标记能否生成：系统角色「项目经理」不等于「该项目的项目经理」
-    if context.is_privileged or context.has_any_role("ADMIN"):
+    # 每个项目单独标记能否生成 / 管理：实际项目经理、PMO 或管理员；公司领导只读不生成
+    if context.has_any_role(*_WEEKLY_MANAGE_ROLES):
         generatable = {int(project.id) for project in projects}
     else:
-        pm_rows = await session.execute(
-            select(PrjMember.project_id).where(
-                PrjMember.user_id == context.user_id,
-                PrjMember.role_in_project == "PM",
-                PrjMember.deleted == 0,
-            )
-        )
-        pm_project_ids = {int(row[0]) for row in pm_rows.all()}
+        pm_project_ids = await _pm_project_ids(session, context)
         generatable = {
             int(project.id)
             for project in projects
@@ -2014,13 +2067,20 @@ async def get_report(
         )
     names = await _project_names(session, [report])
     users = await _user_names(session, [report])
-    return _out(
+    payload = _out(
         report,
         project_name=names.get(report.project_id, ""),
         user_name=users.get(report.user_id, ""),
         confirm_name=users.get(report.confirm_by, ""),
         with_content=True,
     )
+    can_manage = await _can_manage(session, context, report)
+    can_generate = can_manage
+    if report.scope == WeeklyScope.PERSONAL:
+        can_generate = can_manage and context.has_permission("worklog:create")
+    payload["canManage"] = can_manage
+    payload["canGenerate"] = can_generate
+    return payload
 
 
 async def update_content(
@@ -2104,7 +2164,7 @@ async def _can_manage(
     project = await session.get(PrjProject, report.project_id)
     if project is None or project.deleted:
         return False
-    return await is_project_manager(session, context, project)
+    return await can_manage_project_weekly(session, context, project)
 
 
 async def _can_view(

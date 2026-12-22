@@ -31,6 +31,7 @@ import {
   deleteWorklog,
   deleteWorklogComment,
   exportWorklogs,
+  listProjects,
   listWorklogs,
   myWorklogIssues,
   readAllWorklogReminders,
@@ -287,6 +288,8 @@ const summary = ref<WorklogSummary | null>(null)
 const summaryLoading = ref(false)
 
 const loadSummary = async () => {
+  // 本周工时分布只统计本人填报，无填报权限的只读账号（如公司领导）不请求也不展示
+  if (!canCreate.value) return
   summaryLoading.value = true
   try {
     summary.value = (await worklogSummary({
@@ -409,6 +412,8 @@ const hideHeatTip = () => {
 }
 
 const loadHeatmap = async () => {
+  // 近一年工作热力只统计本人填报，无填报权限的只读账号不请求也不展示
+  if (!canCreate.value) return
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   const mondayOffset = (today.getDay() + 6) % 7
@@ -676,7 +681,8 @@ const sendReminders = async () => {
 }
 
 /* ------------------------------ 日志列表 ------------------------------ */
-const tab = ref<TabKey>('mine')
+// 无填报权限的只读账号（如公司领导）自己不写日志，默认落在能看到全部成员的「团队日志」
+const tab = ref<TabKey>(canCreate.value ? 'mine' : 'team')
 const rows = ref<WorklogRow[]>([])
 const total = ref(0)
 const listLoading = ref(false)
@@ -842,10 +848,14 @@ const searchLogs = () => {
 
 /** 列表空状态：会议与团队日志的口径不同，提示分开写。 */
 const emptyText = computed(() => {
-  if (tab.value === 'mine') return '当前范围内还没有日志，在上方直接填写即可'
+  if (tab.value === 'mine') {
+    return canCreate.value
+      ? '当前范围内还没有日志，在上方直接填写即可'
+      : '当前范围内还没有日志'
+  }
   if (tab.value === 'meeting') return '当前范围内没有会议日志，可放宽日期范围查看'
   if (authorId.value) return '该提交人在当前范围内没有团队日志'
-  return '当前没有可查看的团队日志'
+  return canCreate.value ? '当前没有可查看的团队日志' : '当前范围内没有可查看的日志'
 })
 
 const resetFilters = () => {
@@ -958,7 +968,31 @@ const options = ref<WorklogOption>({
   projects: []
 })
 
+/** 只读账号没有填报范围，团队/全员日志的项目筛选改取当前账号可见的项目列表。 */
+const loadFilterProjects = async () => {
+  try {
+    const data = await listProjects({ pageNum: 1, pageSize: 200 })
+    const list = (data.list || []) as unknown as Record<string, unknown>[]
+    options.value = {
+      ...options.value,
+      projects: list.map((item) => ({
+        id: String(item.id || ''),
+        projectCode: String(item.projectCode || ''),
+        projectName: String(item.projectName || ''),
+        status: String(item.status || '')
+      }))
+    }
+  } catch {
+    /* 选项加载失败保留空列表，不影响日志查看 */
+  }
+}
+
 const loadOptions = async () => {
+  // 填报选项接口只对 worklog:create 开放；公司领导等只读账号不请求，避免进来就报 403
+  if (!canCreate.value) {
+    await loadFilterProjects()
+    return
+  }
   try {
     options.value = (await worklogOptions()) as unknown as WorklogOption
   } catch {
@@ -2021,6 +2055,8 @@ const TAB_KEYS: TabKey[] = ['mine', 'team', 'meeting']
 const readTabQuery = (): TabKey | '' => {
   const raw = route.query.tab
   const value = Array.isArray(raw) ? raw[0] : raw
+  // 无填报权限的只读账号没有「我的日志」页签，URL 带 tab=mine 时回落默认页签
+  if (value === 'mine' && !canCreate.value) return ''
   return TAB_KEYS.includes(value as TabKey) ? (value as TabKey) : ''
 }
 
@@ -2034,10 +2070,12 @@ const applyPersonQuery = async (): Promise<boolean> => {
   const targetUserId = readQueryText('userId')
   if (!targetUserId) return false
   const isSelf = targetUserId === currentUserId.value
-  const targetTab: TabKey = isSelf ? 'mine' : 'team'
+  // 本人有填报权限才落「我的日志」；无填报权限的只读账号同样落到「团队日志」并按本人筛选
+  const toMine = isSelf && canCreate.value
+  const targetTab: TabKey = toMine ? 'mine' : 'team'
   prepareTab(targetTab)
-  authorId.value = isSelf ? '' : targetUserId
-  authorName.value = isSelf ? '' : readQueryText('userName')
+  authorId.value = toMine ? '' : targetUserId
+  authorName.value = toMine ? '' : readQueryText('userName')
   const dateFrom = readQueryText('dateFrom')
   const dateTo = readQueryText('dateTo')
   // 画像「查看全部」不带日期：清空日期筛选，展示该成员全部日志；显式带区间时才按区间过滤
@@ -2970,6 +3008,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <div class="list-head">
         <div class="seg">
           <button
+            v-if="canCreate"
             type="button"
             :class="{ 'is-active': tab === 'mine' }"
             @click="switchTab('mine')"
@@ -2981,7 +3020,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             :class="{ 'is-active': tab === 'team' }"
             @click="switchTab('team')"
           >
-            团队日志
+            {{ canCreate ? '团队日志' : '全员日志' }}
           </button>
           <button
             type="button"
@@ -3210,7 +3249,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       />
     </div>
 
-    <div class="pms-card insight-card">
+    <div v-if="canCreate" class="pms-card insight-card">
         <div class="insight-head">
           <h3>本周工时分布</h3>
           <span>{{ weekRange }}</span>

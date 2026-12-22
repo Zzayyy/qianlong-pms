@@ -333,6 +333,8 @@ interface QuickAction {
   permission?: string
   /** 任一权限满足即可展示（用于「领导或项目经理」这类入口）。 */
   anyPermission?: string[]
+  /** 需同时具备的权限（如周报入口还要求能填日志）。 */
+  allPermissions?: string[]
   tone: 'primary' | 'warning' | 'danger' | 'teal' | 'purple'
 }
 
@@ -377,6 +379,7 @@ const ACTIONS: Record<string, QuickAction> = {
     to: '/weeklies?generate=personal',
     icon: FileText,
     permission: 'weekly:view',
+    allPermissions: ['worklog:create'],
     tone: 'teal'
   },
   'weekly-project': {
@@ -386,6 +389,7 @@ const ACTIONS: Record<string, QuickAction> = {
     icon: Sparkles,
     permission: 'weekly:view',
     anyPermission: ['weekly:project:view', 'project:edit'],
+    allPermissions: ['worklog:create'],
     tone: 'purple'
   },
   'change-create': {
@@ -440,7 +444,7 @@ const ROLE_ACTIONS: Record<string, string[]> = {
   DEPT_HEAD: ['weekly-project', 'weekly-personal', 'requirement-create', 'bug-create'],
   PMO: ['project-approve', 'weekly-project', 'project-create', 'requirement-create', 'weekly-personal'],
   ADMIN: ['project-approve', 'weekly-project', 'weekly-personal', 'customer-create', 'opp-create'],
-  EXEC: ['project-approve', 'weekly-project', 'weekly-personal', 'requirement-create']
+  EXEC: ['project-approve', 'requirement-create']
 }
 
 const ACTION_FALLBACK = [
@@ -476,6 +480,9 @@ const permittedActions = computed(() =>
   Object.values(ACTIONS).filter((action) => {
     if (action.permission && !store.has(action.permission)) return false
     if (action.anyPermission?.length && !action.anyPermission.some((code) => store.has(code))) {
+      return false
+    }
+    if (action.allPermissions?.some((code) => !store.has(code))) {
       return false
     }
     return action.key !== 'change-create' || changeApprovalEnabled.value

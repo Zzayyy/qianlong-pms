@@ -64,6 +64,8 @@ interface NavLeaf {
   icon: Component
   /** 为空表示登录即可访问（如个人收件箱） */
   permission?: string
+  /** 需同时满足的权限（如无日志填报的只读账号不展示周报总结工作台） */
+  allPermissions?: string[]
 }
 
 interface NavSection {
@@ -198,7 +200,8 @@ const navSections: NavSection[] = [
     label: '协同',
     items: [
       { path: '/worklogs', label: '工作日志', icon: NotebookPen, permission: 'worklog:view' },
-      { path: '/weeklies', label: '周报总结', icon: FileText, permission: 'weekly:view' },
+      // 周报总结是生成/确认周报的工作台：公司领导无填报能力、只用周报统计，不重复展示
+      { path: '/weeklies', label: '周报总结', icon: FileText, permission: 'weekly:view', allPermissions: ['worklog:create'] },
       { path: '/weekly-summary', label: '周报统计', icon: ClipboardList, permission: 'weekly:summary:view' },
       // 提示词配置：管理员/PMO 管全公司默认，部门领导管本部门
       { path: '/weekly-prompts', label: '周报提示词', icon: Settings2, permission: 'weekly:prompt:manage' },
@@ -237,7 +240,11 @@ const visibleSections = computed(() =>
   navSections
     .map((section) => ({
       ...section,
-      items: section.items.filter((item) => !item.permission || store.has(item.permission))
+      items: section.items.filter(
+        (item) =>
+          (!item.permission || store.has(item.permission)) &&
+          (!item.allPermissions || item.allPermissions.every((code) => store.has(code)))
+      )
     }))
     .filter((section) => section.items.length > 0)
 )

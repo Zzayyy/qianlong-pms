@@ -448,8 +448,11 @@ async def _worklog_block(
     if is_self:
         visible = candidates
     else:
+        cache = await worklog_service.build_visibility_cache(session, context, candidates)
         visible = [
-            row for row in candidates if await worklog_service.can_view(session, context, row)
+            row
+            for row in candidates
+            if await worklog_service.can_view(session, context, row, cache=cache)
         ]
     total = len(visible)
     rows = visible[:_WORKLOG_PREVIEW_LIMIT]

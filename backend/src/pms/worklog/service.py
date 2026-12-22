@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Final
 
@@ -1208,8 +1208,91 @@ def _display_name(pair: tuple[str, str], user_id: int) -> str:
     return real_name or username or f"用户{user_id}"
 
 
+@dataclass
+class VisibilityCache:
+    """一次列表过滤内复用的可见性上下文，避免逐条 `can_view` 反复查明细与项目。"""
+
+    config_bools: dict[str, bool]
+    member_projects: set[int]
+    items_projects: dict[int, set[int]]
+    projects: dict[int, PrjProject | None]
+    subordinate: dict[int, bool] = field(default_factory=dict)
+    team_role_ok: dict[tuple[int, tuple[int, ...]], bool] = field(default_factory=dict)
+
+
+_VISIBILITY_CACHE_BOOLS: Final[tuple[str, ...]] = (
+    "worklog.dept.visible",
+    "worklog.project.visible",
+    "worklog.team.roleScope",
+    "worklog.meeting.visible",
+    "project.dept.visible",
+    "project.public.visible",
+)
+_BATCH_SIZE: Final[int] = 500
+
+
+async def build_visibility_cache(
+    session: AsyncSession,
+    context: AuthContext,
+    rows: list[WlWorklog],
+) -> VisibilityCache:
+    """批量预取可见性判断所需的参数、明细项目、项目信息与当前用户的项目成员关系。"""
+    config = ConfigService(session)
+    config_bools = {key: await config.get_bool(key) for key in _VISIBILITY_CACHE_BOOLS}
+
+    worklog_ids = [int(row.id) for row in rows]
+    items_projects: dict[int, set[int]] = {wid: set() for wid in worklog_ids}
+    project_ids: set[int] = set()
+    for start in range(0, len(worklog_ids), _BATCH_SIZE):
+        chunk = worklog_ids[start : start + _BATCH_SIZE]
+        item_rows = await session.execute(
+            select(WlItem.worklog_id, WlItem.project_id).where(
+                WlItem.worklog_id.in_(chunk), WlItem.deleted == 0
+            )
+        )
+        for item_worklog_id, item_project_id in item_rows.all():
+            if item_project_id:
+                items_projects.setdefault(int(item_worklog_id), set()).add(
+                    int(item_project_id)
+                )
+                project_ids.add(int(item_project_id))
+    for row in rows:
+        if row.project_id:
+            project_ids.add(int(row.project_id))
+
+    member_rows = await session.execute(
+        select(PrjMember.project_id).where(
+            PrjMember.user_id == context.user_id, PrjMember.deleted == 0
+        )
+    )
+    member_projects = {int(project_id) for project_id in member_rows.scalars().all()}
+
+    project_map: dict[int, PrjProject | None] = {}
+    all_project_ids = sorted(project_ids)
+    for start in range(0, len(all_project_ids), _BATCH_SIZE):
+        chunk = all_project_ids[start : start + _BATCH_SIZE]
+        project_rows = await session.execute(
+            select(PrjProject).where(PrjProject.id.in_(chunk))
+        )
+        for project in project_rows.scalars().all():
+            project_map[int(project.id)] = project
+    for project_id in all_project_ids:
+        project_map.setdefault(project_id, None)
+
+    return VisibilityCache(
+        config_bools=config_bools,
+        member_projects=member_projects,
+        items_projects=items_projects,
+        projects=project_map,
+    )
+
+
 async def can_view(
-    session: AsyncSession, context: AuthContext, worklog: WlWorklog
+    session: AsyncSession,
+    context: AuthContext,
+    worklog: WlWorklog,
+    *,
+    cache: VisibilityCache | None = None,
 ) -> bool:
     """日志可见性：个人日志仅本人；会议日志独立口径；其他按本人/下级/部门/项目组规则。"""
     log_type = str(worklog.log_type or "").upper()
@@ -1219,48 +1302,82 @@ async def can_view(
     if context.is_admin:
         return True
     if log_type.startswith("MEETING"):
-        return await _meeting_visible(session, context, worklog)
+        return await _meeting_visible(session, context, worklog, cache=cache)
+    # 全公司范围的公司领导 / PMO：非个人、非会议日志均可见，无需再查明细与项目
+    if context.is_all_scope and context.is_privileged:
+        return True
+
     config = ConfigService(session)
-    items = await list_items(session, worklog.id)
-    project_ids = {item.project_id for item in items if item.project_id}
+    worklog_id = int(worklog.id)
+    if cache is not None:
+        project_ids = set(cache.items_projects.get(worklog_id, set()))
+    else:
+        items = await list_items(session, worklog_id)
+        project_ids = {item.project_id for item in items if item.project_id}
     if worklog.project_id:
-        project_ids.add(worklog.project_id)
+        project_ids.add(int(worklog.project_id))
 
-    is_subordinate = worklog.user_id != context.user_id and await _is_subordinate(
-        session, context, worklog.user_id
-    )
+    is_subordinate = False
+    if worklog.user_id != context.user_id:
+        author_id = int(worklog.user_id)
+        if cache is not None and author_id in cache.subordinate:
+            is_subordinate = cache.subordinate[author_id]
+        else:
+            is_subordinate = await _is_subordinate(session, context, worklog.user_id)
+            if cache is not None:
+                cache.subordinate[author_id] = is_subordinate
     is_dept_scope = context.can_see_dept(worklog.dept_id)
-    same_project = False
-    for project_id in project_ids:
-        if await project_service.is_member(session, project_id, context.user_id):
-            same_project = True
-            break
+    if cache is not None:
+        same_project = bool(project_ids & cache.member_projects)
+    else:
+        same_project = False
+        for project_id in project_ids:
+            if await project_service.is_member(session, project_id, context.user_id):
+                same_project = True
+                break
 
+    if cache is not None:
+        dept_log_visible = cache.config_bools["worklog.dept.visible"]
+        project_log_visible = cache.config_bools["worklog.project.visible"]
+    else:
+        dept_log_visible = await config.get_bool("worklog.dept.visible")
+        project_log_visible = await config.get_bool("worklog.project.visible")
     if not worklog_visible(
         is_self=worklog.user_id == context.user_id,
         is_subordinate=is_subordinate,
         is_dept_scope=is_dept_scope,
         is_dept_privileged=context.is_dept_head or context.is_privileged,
-        dept_log_visible=await config.get_bool("worklog.dept.visible"),
+        dept_log_visible=dept_log_visible,
         same_project=same_project,
-        project_log_visible=await config.get_bool("worklog.project.visible"),
+        project_log_visible=project_log_visible,
     ):
         return False
 
     # 与项目可见性联动：一条日志可能覆盖多个项目，只要有一个项目本人可见即可
-    dept_visible = await config.get_bool("project.dept.visible")
-    public_visible = await config.get_bool("project.public.visible")
+    if cache is not None:
+        dept_visible = cache.config_bools["project.dept.visible"]
+        public_visible = cache.config_bools["project.public.visible"]
+    else:
+        dept_visible = await config.get_bool("project.dept.visible")
+        public_visible = await config.get_bool("project.public.visible")
     is_project_owner = False
     any_visible = False
     for project_id in project_ids:
-        project = await session.get(PrjProject, project_id)
+        if cache is not None:
+            project = cache.projects.get(project_id)
+            is_member = project_id in cache.member_projects
+        else:
+            project = await session.get(PrjProject, project_id)
+            is_member = await project_service.is_member(
+                session, project_id, context.user_id
+            )
         if project is None:
             continue
         if project.pm_id == context.user_id:
             is_project_owner = True
         if project_visible(
             secret_level=project.secret_level,
-            is_member=await project_service.is_member(session, project_id, context.user_id),
+            is_member=is_member,
             is_pm=project.pm_id == context.user_id,
             is_dept_visible=dept_visible,
             is_owner_dept_visible=context.can_see_dept(project.dept_id),
@@ -1280,13 +1397,28 @@ async def can_view(
         or context.is_dept_head
         or context.is_privileged
     )
-    if (
-        same_project
-        and not privileged
-        and await config.get_bool("worklog.team.roleScope")
-        and not await _same_project_role(session, context, project_ids, worklog.user_id)
-    ):
-        return False
+    if same_project and not privileged:
+        if cache is not None:
+            role_scope = cache.config_bools["worklog.team.roleScope"]
+        else:
+            role_scope = await config.get_bool("worklog.team.roleScope")
+        if role_scope:
+            role_ok: bool | None = None
+            if cache is not None:
+                key = (int(worklog.user_id), tuple(sorted(project_ids)))
+                if key in cache.team_role_ok:
+                    role_ok = cache.team_role_ok[key]
+                else:
+                    role_ok = await _same_project_role(
+                        session, context, project_ids, worklog.user_id
+                    )
+                    cache.team_role_ok[key] = role_ok
+            else:
+                role_ok = await _same_project_role(
+                    session, context, project_ids, worklog.user_id
+                )
+            if not role_ok:
+                return False
     return True
 
 
@@ -1327,7 +1459,11 @@ async def team_log_authors(
 
 
 async def _meeting_visible(
-    session: AsyncSession, context: AuthContext, worklog: WlWorklog
+    session: AsyncSession,
+    context: AuthContext,
+    worklog: WlWorklog,
+    *,
+    cache: VisibilityCache | None = None,
 ) -> bool:
     """会议日志可见性（独立于项目/部门日志口径）。
 
@@ -1338,11 +1474,24 @@ async def _meeting_visible(
     """
     if worklog.user_id == context.user_id:
         return True
-    if not await ConfigService(session).get_bool("worklog.meeting.visible"):
+    if cache is not None:
+        meeting_visible = cache.config_bools["worklog.meeting.visible"]
+    else:
+        meeting_visible = await ConfigService(session).get_bool("worklog.meeting.visible")
+    if not meeting_visible:
         return False
     if str(worklog.log_type or "").upper() == "MEETING_COMPANY":
         return bool(context.roles & _MEETING_MANAGER_ROLES)
-    if await _is_subordinate(session, context, worklog.user_id):
+    if context.is_all_scope:
+        return True
+    author_id = int(worklog.user_id)
+    if cache is not None and author_id in cache.subordinate:
+        is_subordinate = cache.subordinate[author_id]
+    else:
+        is_subordinate = await _is_subordinate(session, context, worklog.user_id)
+        if cache is not None:
+            cache.subordinate[author_id] = is_subordinate
+    if is_subordinate:
         return True
     return context.can_see_dept(worklog.dept_id)
 

@@ -528,6 +528,10 @@ export interface WeeklyItem {
   /** 详情接口返回 */
   content?: string
   stats?: Record<string, unknown>
+  /** 详情接口返回：当前用户能否编辑 / 确认（项目周报为项目经理/PMO/管理员，个人为本人） */
+  canManage?: boolean
+  /** 详情接口返回：当前用户能否生成 / 重新生成（无日志填报权限的账号不能生成个人周总结） */
+  canGenerate?: boolean
 }
 
 /** 项目周报汇总行：未生成周报的项目也会返回，状态为 MISSING。 */
@@ -539,6 +543,8 @@ export interface WeeklySummaryRow {
   deptName: string
   pmId: string
   pmName: string
+  /** 当前用户能否生成该项目周报（未生成时决定「去生成」是否展示） */
+  canGenerate?: boolean
   reportId: string
   reportNo: string
   reportTitle: string
@@ -709,6 +715,10 @@ export interface WeeklyBoardRow {
   confirmName: string
   confirmTime: string
   createTime: string
+  /** 当前用户能否生成周报（实际项目经理 / PMO / 管理员） */
+  canGenerate?: boolean
+  /** 当前用户能否编辑 / 确认周报 */
+  canManage?: boolean
 }
 
 /** 项目周报清单（含未生成）：项目经理看自己负责的项目，管理层按数据范围。 */

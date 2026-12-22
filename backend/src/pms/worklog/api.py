@@ -410,8 +410,11 @@ async def list_worklogs(
             exclude_user_id=excludeUserId or 0,
             limit=0,
         )
+        cache = await service.build_visibility_cache(session, context, candidates)
         matched = [
-            row for row in candidates if await service.can_view(session, context, row)
+            row
+            for row in candidates
+            if await service.can_view(session, context, row, cache=cache)
         ]
         total = len(matched)
         visible = matched[pagination.offset : pagination.offset + pagination.page_size]
@@ -604,10 +607,11 @@ async def export_worklogs(
             user_ids=[userId] if userId else None,
             **query,
         )
+        cache = await service.build_visibility_cache(session, context, candidates)
         rows = [
             row
             for row in candidates
-            if await service.can_view(session, context, row)
+            if await service.can_view(session, context, row, cache=cache)
         ]
 
     item_map = await service.worklog_item_projects(session, [int(row.id) for row in rows])

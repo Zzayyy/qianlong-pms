@@ -238,10 +238,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <span class="dept-stats">共 {{ deptCount }} 个部门 · {{ userTotal }} 名人员</span>
         </div>
         <el-button
+          v-if="canManage"
           type="primary"
           :icon="Plus"
           class="pms-create-btn"
-          :disabled="!canManage"
           @click="openCreate(0)"
         >
           新增顶级部门
@@ -289,22 +289,21 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-table-column label="排序" width="70" align="center" class-name="pms-mobile-hide">
           <template #default="{ row }">{{ row.sort ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="操作" :width="isNarrow ? 178 : 220" fixed="right">
+        <el-table-column v-if="canManage" label="操作" :width="isNarrow ? 178 : 220" fixed="right">
           <template #default="{ row }">
             <div class="op-actions">
-              <el-button size="small" :disabled="!canManage" @click="openCreate(row.id)">
+              <el-button size="small" @click="openCreate(row.id)">
                 加子部门
               </el-button>
               <el-button
                 link
                 type="primary"
                 size="small"
-                :disabled="!canManage"
                 @click="openEdit(row)"
               >
                 编辑
               </el-button>
-              <el-button link type="danger" size="small" :disabled="!canManage" @click="remove(row)">
+              <el-button link type="danger" size="small" @click="remove(row)">
                 删除
               </el-button>
             </div>

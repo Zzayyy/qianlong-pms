@@ -888,6 +888,10 @@ async def project_detail(
 
     can_view_weekly = await weekly_service.can_view_project_weekly(session, context, project)
     data["canViewWeekly"] = can_view_weekly
+    # 周报生成 / 编辑 / 确认：实际项目经理、PMO 或管理员；公司领导只读
+    data["canManageWeekly"] = await weekly_service.can_manage_project_weekly(
+        session, context, project
+    )
     # 团队日志：项目经理 / 领导层，或项目成员且开启「项目组互看」（与团队日志接口口径一致）
     data["canViewTeamLogs"] = can_view_weekly or (
         await service.is_member(session, project_id, context.user_id)

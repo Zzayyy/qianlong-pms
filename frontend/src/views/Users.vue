@@ -26,6 +26,12 @@ const canDelete = computed(() => store.has('org:user:delete'))
 /** 角色查看 / 授权是两个独立权限，不能因为看人员就无条件拉角色列表。 */
 const canViewRoles = computed(() => store.has('org:role:view'))
 const canAssignRoles = computed(() => store.has('org:role:manage'))
+/** 有勾选批量操作（启停 / 删除）权限才展示选择列与批量操作条。 */
+const canBatch = computed(() => canManage.value || canDelete.value)
+/** 有任一写操作权限才展示「操作」列。 */
+const canOperateRows = computed(
+  () => canManage.value || canAssignRoles.value || canDelete.value
+)
 /** 部门树是人员页的辅助数据，无部门查看权限时不请求，避免 403。 */
 const canViewDepts = computed(() => store.has('org:dept:view'))
 
@@ -428,12 +434,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <el-button type="primary" @click="onSearch">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </div>
-        <div class="toolbar-actions">
+        <div v-if="canManage" class="toolbar-actions">
           <el-button
             type="primary"
             :icon="Plus"
             class="pms-create-btn"
-            :disabled="!canManage"
             @click="openCreate"
           >
             新增人员
@@ -441,11 +446,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
       </div>
 
-      <div v-if="selection.length" class="batch-bar">
+      <div v-if="canBatch && selection.length" class="batch-bar">
         <span class="batch-count">已选 {{ selection.length }} 人</span>
-        <el-button size="small" :disabled="!canManage" @click="batchStatus('ENABLED')">批量启用</el-button>
-        <el-button size="small" :disabled="!canManage" @click="batchStatus('DISABLED')">批量停用</el-button>
-        <el-button size="small" type="danger" plain :disabled="!canDelete" @click="removeSelected">
+        <el-button v-if="canManage" size="small" @click="batchStatus('ENABLED')">批量启用</el-button>
+        <el-button v-if="canManage" size="small" @click="batchStatus('DISABLED')">批量停用</el-button>
+        <el-button v-if="canDelete" size="small" type="danger" plain @click="removeSelected">
           批量删除
         </el-button>
         <el-button size="small" link @click="clearSelection">取消选择</el-button>
@@ -459,7 +464,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         empty-text="暂无人员"
         @selection-change="onSelectionChange"
       >
-        <el-table-column type="selection" width="40" :selectable="(row) => !isSelf(row)" />
+        <el-table-column v-if="canBatch" type="selection" width="40" :selectable="(row) => !isSelf(row)" />
         <el-table-column label="账号" min-width="100">
           <template #default="{ row }">
             <span class="account-cell">
@@ -537,7 +542,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="isNarrow ? 96 : 262" fixed="right">
+        <el-table-column
+          v-if="canOperateRows"
+          label="操作"
+          :width="isNarrow ? 96 : 262"
+          fixed="right"
+        >
           <template #default="{ row }">
             <el-dropdown
               v-if="isNarrow"
@@ -548,17 +558,18 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <el-button size="small">操作</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="edit" :disabled="!canManage">编辑资料</el-dropdown-item>
-                  <el-dropdown-item command="roles" :disabled="!canAssignRoles">
+                  <el-dropdown-item v-if="canManage" command="edit">编辑资料</el-dropdown-item>
+                  <el-dropdown-item v-if="canAssignRoles" command="roles">
                     角色授权
                   </el-dropdown-item>
-                  <el-dropdown-item command="password" :disabled="!canManage">重置密码</el-dropdown-item>
-                  <el-dropdown-item v-if="isLocked(row)" command="unlock" :disabled="!canManage">
+                  <el-dropdown-item v-if="canManage" command="password">重置密码</el-dropdown-item>
+                  <el-dropdown-item v-if="isLocked(row) && canManage" command="unlock">
                     解除锁定
                   </el-dropdown-item>
                   <el-dropdown-item
+                    v-if="canManage"
                     command="status"
-                    :disabled="!canManage || (row.status === 'ENABLED' && isSelf(row))"
+                    :disabled="row.status === 'ENABLED' && isSelf(row)"
                   >
                     {{ row.status === 'ENABLED' ? '停用账号' : '启用账号' }}
                   </el-dropdown-item>
@@ -575,47 +586,47 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </el-dropdown>
             <div v-else class="op-actions">
               <el-button
+                v-if="canManage"
                 link
                 type="primary"
                 size="small"
-                :disabled="!canManage"
                 @click="openEdit(row)"
               >
                 编辑
               </el-button>
               <el-button
+                v-if="canAssignRoles"
                 link
                 type="primary"
                 size="small"
-                :disabled="!canAssignRoles"
                 @click="openRoles(row)"
               >
                 角色
               </el-button>
               <el-button
+                v-if="canManage"
                 link
                 type="primary"
                 size="small"
-                :disabled="!canManage"
                 @click="openPwd(row)"
               >
                 重置密码
               </el-button>
               <el-button
-                v-if="isLocked(row)"
+                v-if="isLocked(row) && canManage"
                 link
                 type="warning"
                 size="small"
-                :disabled="!canManage"
                 @click="doUnlock(row)"
               >
                 解锁
               </el-button>
               <el-button
+                v-if="canManage"
                 link
                 :type="row.status === 'ENABLED' ? 'danger' : 'success'"
                 size="small"
-                :disabled="!canManage || (row.status === 'ENABLED' && isSelf(row))"
+                :disabled="row.status === 'ENABLED' && isSelf(row)"
                 @click="toggleStatus(row)"
               >
                 {{ row.status === 'ENABLED' ? '停用' : '启用' }}
