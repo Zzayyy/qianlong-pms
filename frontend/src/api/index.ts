@@ -1322,13 +1322,31 @@ export interface ProductItem {
   status: string
   /** 产品来源：LOCAL 自建新品 / ZENTAO 禅道迁移 */
   source: string
+  /** 当前用户可见的关联项目数 */
+  projectCount?: number
   remark: string
   createTime: string
+}
+
+export interface ProductProjectItem {
+  id: string
+  projectCode: string
+  projectName: string
+  status: string
+  pmId: string
+  pmName: string
+}
+
+export interface ProductDetail extends ProductItem {
+  /** 当前用户可见的关联项目 */
+  projects: ProductProjectItem[]
 }
 
 /** 产品列表：支持名称 / 编码 / 版本关键字与类别、状态筛选。 */
 export const listProducts = (params: Record<string, unknown>) =>
   get<Page<ProductItem>>('/products', params)
+
+export const productDetail = (id: string) => get<ProductDetail>(`/products/${id}`)
 
 export const createProduct = (data: Record<string, unknown>) =>
   post<ProductItem>('/products', data)

@@ -11,6 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.response import ok, paged
@@ -18,6 +19,9 @@ from pms.core.context import AuthContext
 from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
 from pms.crm import service
 from pms.crm.models import CrmProduct, ProductStatus
+from pms.org.models import SysUser
+from pms.project.models import PrjProduct, PrjProject
+from pms.project.visibility import project_visibility_filter
 
 router = APIRouter(prefix="/api/v1/products", tags=["产品列表"])
 
@@ -52,6 +56,72 @@ def _out(item: CrmProduct) -> dict[str, object]:
     }
 
 
+async def _product_project_counts(
+    session: AsyncSession, context: AuthContext, product_ids: set[int]
+) -> dict[int, int]:
+    """按当前用户项目可见范围统计各产品关联项目数（避免泄露不可见项目）。"""
+    if not product_ids:
+        return {}
+    visibility = await project_visibility_filter(session, context)
+    stmt = (
+        select(PrjProduct.product_id, func.count(func.distinct(PrjProduct.project_id)))
+        .join(PrjProject, PrjProject.id == PrjProduct.project_id)
+        .where(
+            PrjProduct.product_id.in_(product_ids),
+            PrjProduct.deleted == 0,
+            PrjProject.deleted == 0,
+        )
+    )
+    if visibility is not None:
+        stmt = stmt.where(visibility)
+    stmt = stmt.group_by(PrjProduct.product_id)
+    rows = await session.execute(stmt)
+    return {int(product_id): int(count) for product_id, count in rows.all()}
+
+
+async def _product_projects(
+    session: AsyncSession, context: AuthContext, product_id: int
+) -> list[dict[str, object]]:
+    """当前用户可见的产品关联项目（含项目经理姓名）。"""
+    visibility = await project_visibility_filter(session, context)
+    stmt = (
+        select(PrjProject)
+        .join(PrjProduct, PrjProduct.project_id == PrjProject.id)
+        .where(
+            PrjProduct.product_id == product_id,
+            PrjProduct.deleted == 0,
+            PrjProject.deleted == 0,
+        )
+        .order_by(PrjProject.id.desc())
+    )
+    if visibility is not None:
+        stmt = stmt.where(visibility)
+    projects = list((await session.execute(stmt)).scalars().all())
+    pm_ids = {int(item.pm_id or 0) for item in projects if item.pm_id}
+    names: dict[int, str] = {}
+    if pm_ids:
+        rows = await session.execute(
+            select(SysUser.id, SysUser.real_name, SysUser.username).where(
+                SysUser.id.in_(pm_ids)
+            )
+        )
+        names = {
+            int(user_id): str(real_name or username or "")
+            for user_id, real_name, username in rows.all()
+        }
+    return [
+        {
+            "id": item.id,
+            "projectCode": item.project_code,
+            "projectName": item.project_name,
+            "status": item.status,
+            "pmId": item.pm_id,
+            "pmName": names.get(int(item.pm_id or 0), ""),
+        }
+        for item in projects
+    ]
+
+
 @router.get("", summary="产品列表")
 async def list_products(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -73,8 +143,9 @@ async def list_products(
         offset=pagination.offset,
         limit=pagination.page_size,
     )
+    counts = await _product_project_counts(session, context, {int(item.id) for item in items})
     return paged(
-        [_out(item) for item in items],
+        [{**_out(item), "projectCount": counts.get(int(item.id), 0)} for item in items],
         total,
         pagination.page_num,
         pagination.page_size,
@@ -87,8 +158,14 @@ async def product_detail(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:product:view"))],
 ) -> object:
-    """产品详情（含产品说明）。"""
-    return ok(_out(await service.get_product(session, product_id)))
+    """产品详情（含产品说明与当前用户可见的关联项目）。"""
+    product = await service.get_product(session, product_id)
+    return ok(
+        {
+            **_out(product),
+            "projects": await _product_projects(session, context, product_id),
+        }
+    )
 
 
 @router.post("", summary="新增产品")

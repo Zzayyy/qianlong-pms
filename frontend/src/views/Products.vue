@@ -7,10 +7,12 @@ import {
   createProduct,
   deleteProduct,
   listProducts,
+  productDetail,
   updateProduct,
   type ProductItem
 } from '@/api'
 import { useUserStore } from '@/stores/user'
+import { PROJECT_STATUS, dictOf } from '@/utils/dict'
 
 defineOptions({ name: 'ProductsPage' })
 
@@ -83,14 +85,34 @@ const editForm = ref<any>({
 
 /** 只读详情：产品说明较长，列表不展开，点击整行查看完整内容。 */
 const detailVisible = ref(false)
+const detailLoading = ref(false)
 const detailRow = ref<any>({})
-const openDetail = (row: any) => {
-  detailRow.value = row
+const detailProjects = ref<any[]>([])
+const openDetail = async (row: any) => {
+  detailRow.value = { ...row }
+  detailProjects.value = []
   detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const data = (await productDetail(String(row.id))) as any
+    detailRow.value = { ...row, ...data }
+    detailProjects.value = data?.projects || []
+  } catch {
+    // 详情接口失败时保留列表行字段，关联项目按空展示
+    detailProjects.value = []
+  } finally {
+    detailLoading.value = false
+  }
+}
+const goProject = (item: any) => {
+  if (!item?.id) return
+  detailVisible.value = false
+  void router.push(`/projects/${String(item.id)}`)
 }
 
 const categoryText = (value: string) => CATEGORY[value] || LEGACY_CATEGORY[value] || value || '—'
 const statusMeta = (value: string) => STATUS[value] || { label: value || '—', type: 'info' as const }
+const projectStatusMeta = (value: string) => dictOf(PROJECT_STATUS, value)
 
 const load = async () => {
   loading.value = true
@@ -317,6 +339,20 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="关联项目" width="96" align="center">
+          <template #default="{ row }">
+            <el-button
+              v-if="Number(row.projectCount || 0) > 0"
+              link
+              type="primary"
+              size="small"
+              @click.stop="openDetail(row)"
+            >
+              {{ row.projectCount }} 个
+            </el-button>
+            <span v-else class="muted-cell">—</span>
+          </template>
+        </el-table-column>
         <el-table-column
           label="备注"
           min-width="180"
@@ -424,9 +460,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </template>
     </el-dialog>
 
-    <!-- 只读详情：产品说明较长，列表不展开，所有人可查看 -->
-    <el-dialog v-model="detailVisible" title="产品详情" width="min(680px, 92vw)">
-      <div class="product-detail">
+    <!-- 只读详情：右侧抽屉，长说明与关联项目纵向滚动，列表保留在左侧便于连续对比 -->
+    <el-drawer v-model="detailVisible" title="产品详情" size="min(720px, 94vw)">
+      <div v-loading="detailLoading" class="product-detail">
         <div class="detail-head">
           <div>
             <h3>{{ detailRow.productName || '未命名产品' }}</h3>
@@ -451,11 +487,32 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <h4 class="detail-title">备注</h4>
           <p class="detail-text">{{ detailRow.remark }}</p>
         </template>
+        <h4 class="detail-title">关联项目（{{ detailProjects.length }}）</h4>
+        <div v-if="detailProjects.length" class="product-projects">
+          <div
+            v-for="item in detailProjects"
+            :key="String(item.id)"
+            class="product-project-row"
+            @click="goProject(item)"
+          >
+            <div class="project-row-main">
+              <span class="project-row-name">{{ item.projectName || '未命名项目' }}</span>
+              <span class="project-row-code">{{ item.projectCode }}</span>
+            </div>
+            <div class="project-row-meta">
+              <el-tag size="small" :type="projectStatusMeta(item.status).type">
+                {{ projectStatusMeta(item.status).label }}
+              </el-tag>
+              <span class="project-row-pm">负责人 {{ item.pmName || '—' }}</span>
+            </div>
+          </div>
+        </div>
+        <p v-else class="detail-empty">暂无关联项目</p>
       </div>
       <template #footer>
         <el-button @click="detailVisible = false">关闭</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
@@ -582,7 +639,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text-3);
 }
 
-/* ---------------- 产品详情（只读） ---------------- */
+/* ---------------- 产品详情（右侧抽屉，全局把 drawer body 内边距归零，这里补回来） ---------------- */
+.product-detail {
+  padding: 16px 24px 24px;
+}
+
 .product-detail .detail-head {
   display: flex;
   align-items: flex-start;
@@ -626,6 +687,77 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   word-break: break-word;
 }
 
+.detail-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--pms-text-3);
+}
+
+.muted-cell {
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.product-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.product-project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #fafbfe;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.product-project-row:hover {
+  border-color: var(--pms-primary);
+  background: #f7faff;
+}
+
+.project-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-row-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row-code {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.project-row-pm {
+  font-size: 12px;
+  color: var(--pms-text-2);
+}
+
 :deep(.el-pagination) {
   margin-top: 16px;
   justify-content: flex-end;
@@ -634,6 +766,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 }
 
 @media (max-width: 768px) {
+  .product-detail {
+    padding: 12px 16px 20px;
+  }
+
   .toolbar-filters {
     flex: 1 1 100%;
   }
