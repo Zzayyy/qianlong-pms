@@ -178,7 +178,7 @@ const navSections: NavSection[] = [
     label: '项目',
     items: [
       { path: '/projects', label: '项目周期', icon: FolderKanban, permission: 'project:view' },
-      { path: '/approvals', label: '项目审批', icon: ClipboardCheck, permission: 'project:view' },
+      { path: '/approvals', label: '项目审批', icon: ClipboardCheck, permission: 'project:approve' },
       // Bug 与生产问题共用一套页面，按类型过滤；高频在前，变更记录是留痕查询，放最后
       { path: '/bugs', label: 'Bug 列表', icon: ClipboardList, permission: 'issue:view' },
       { path: '/prod-issues', label: '生产问题', icon: ShieldAlert, permission: 'issue:view' },

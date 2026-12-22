@@ -22,7 +22,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'depts', name: 'depts', component: () => import('@/views/Depts.vue'), meta: { title: '部门架构', permission: 'org:dept:view' } },
       { path: 'roles', name: 'roles', component: () => import('@/views/Roles.vue'), meta: { title: '角色权限', permission: 'org:role:view' } },
       { path: 'projects', name: 'projects', component: () => import('@/views/Projects.vue'), meta: { title: '项目周期', permission: 'project:view' } },
-      { path: 'approvals', name: 'approvals', component: () => import('@/views/Approvals.vue'), meta: { title: '项目审批', permission: 'project:view' } },
+      { path: 'approvals', name: 'approvals', component: () => import('@/views/Approvals.vue'), meta: { title: '项目审批', permission: 'project:approve' } },
       // 项目详情独立成页：可刷新、可分享、可多标签并存；面包屑回挂到项目周期
       {
         path: 'projects/:id',

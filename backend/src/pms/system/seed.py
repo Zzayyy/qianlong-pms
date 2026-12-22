@@ -234,6 +234,12 @@ ROLE_REVOKES: Final[tuple[tuple[str, str], ...]] = (
     ("PM", "crm:product:manage"),
     # 立项审批人收口到 ADMIN / PMO / 公司领导：部门领导不再参与立项审批
     ("DEPT_HEAD", "project:approve"),
+    # 组织架构 / 人员管理属系统管理页：部门经理与产品总监不需要，看板与下拉选项不受影响
+    ("DEPT_HEAD", "org:dept:view"),
+    ("DEPT_HEAD", "org:user:view"),
+    ("PRODUCT_DIRECTOR", "org:dept:view"),
+    ("PRODUCT_DIRECTOR", "org:user:view"),
+    ("PM", "org:user:view"),
     # 变更审批功能暂停：仅保留变更查看（编辑留痕仍自动记录），
     # 业务角色收回审批变更的发起/审批/执行权限（ADMIN 留作技术兜底）
     ("DEPT_HEAD", "change:approve"),
@@ -432,7 +438,6 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
         "项目经理/产品",
         "PROJECT",
         (
-            "org:user:view",
             # 产品经理要能录客户 / 原始需求 / 商机（可见范围仍按 PROJECT 收敛到本部门）
             "crm:customer:view",
             "crm:customer:manage",

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from 'lucide-vue-next'
+import { Plus, Search } from 'lucide-vue-next'
 import {
   copyWeeklyPrompt,
   createWeeklyPrompt,
@@ -29,6 +29,80 @@ const canManageGlobal = ref(false)
 const myDeptId = ref('')
 const depts = ref<DeptOption[]>([])
 const variables = ref<{ key: string; remark: string }[]>([])
+const varKeyword = ref('')
+const varPanelOpen = ref<string[]>(['vars'])
+
+/** 占位符分组与适用模板范围（未收录的新变量归入「其他」且两种模板都可用）。 */
+const VAR_META: Record<
+  string,
+  { group: 'basic' | 'metrics' | 'project' | 'personal' | 'json'; scope: 'ALL' | 'PROJECT' | 'PERSONAL' }
+> = {
+  weekLabel: { group: 'basic', scope: 'ALL' },
+  dateFrom: { group: 'basic', scope: 'ALL' },
+  dateTo: { group: 'basic', scope: 'ALL' },
+  deptName: { group: 'basic', scope: 'ALL' },
+  totalHours: { group: 'metrics', scope: 'ALL' },
+  logCount: { group: 'metrics', scope: 'ALL' },
+  memberCount: { group: 'metrics', scope: 'ALL' },
+  lateCount: { group: 'metrics', scope: 'ALL' },
+  riskLogCount: { group: 'metrics', scope: 'ALL' },
+  projectName: { group: 'project', scope: 'PROJECT' },
+  projectCode: { group: 'project', scope: 'PROJECT' },
+  projectStatus: { group: 'project', scope: 'PROJECT' },
+  progress: { group: 'project', scope: 'PROJECT' },
+  health: { group: 'project', scope: 'PROJECT' },
+  planStart: { group: 'project', scope: 'PROJECT' },
+  planEnd: { group: 'project', scope: 'PROJECT' },
+  userName: { group: 'personal', scope: 'PERSONAL' },
+  byProject: { group: 'json', scope: 'ALL' },
+  byDay: { group: 'json', scope: 'ALL' },
+  members: { group: 'json', scope: 'ALL' },
+  stats: { group: 'json', scope: 'ALL' },
+  entries: { group: 'json', scope: 'ALL' }
+}
+const VAR_GROUPS = [
+  { key: 'basic', label: '时间与基础' },
+  { key: 'metrics', label: '汇总指标' },
+  { key: 'project', label: '项目信息' },
+  { key: 'personal', label: '人员信息' },
+  { key: 'json', label: '明细数据（JSON）' },
+  { key: 'other', label: '其他' }
+] as const
+const cleanVarRemark = (text: string) =>
+  String(text || '')
+    .replace(/（仅项目周报）|（仅个人周总结）/g, '')
+    .trim()
+const scopedVariables = computed(() => {
+  const scope = form.scope
+  const keyword = varKeyword.value.trim().toLowerCase()
+  return variables.value
+    .map((item) => {
+      const meta = VAR_META[item.key] || { group: 'other' as const, scope: 'ALL' as const }
+      return {
+        key: item.key,
+        remark: cleanVarRemark(item.remark),
+        group: meta.group,
+        scope: meta.scope
+      }
+    })
+    .filter((item) => {
+      if (item.scope !== 'ALL' && item.scope !== scope) return false
+      if (!keyword) return true
+      return (
+        item.key.toLowerCase().includes(keyword) ||
+        item.remark.toLowerCase().includes(keyword)
+      )
+    })
+})
+const groupedVariables = computed(() =>
+  VAR_GROUPS.map((group) => ({
+    ...group,
+    items: scopedVariables.value.filter((item) => item.group === group.key)
+  })).filter((group) => group.items.length > 0)
+)
+const variableScopeLabel = computed(() =>
+  form.scope === 'PROJECT' ? '项目周报' : '个人周总结'
+)
 
 const drawerVisible = ref(false)
 const editing = ref<WeeklyPromptItem | null>(null)
@@ -387,24 +461,46 @@ onMounted(async () => {
             <code>{{ varLabel('entries') }}</code> 时，系统会自动把统计数据与日志明细追加到末尾，不会让 AI 缺数据。
           </div>
         </el-form-item>
-        <el-collapse class="var-collapse">
+        <el-collapse v-model="varPanelOpen" class="var-collapse">
           <el-collapse-item name="vars">
             <template #title>
-              <span class="var-title">可用占位符（点击复制）</span>
+              <span class="var-title">
+                可用占位符
+                <span class="var-count">{{ scopedVariables.length }}</span>
+              </span>
             </template>
-            <div class="var-list">
-              <el-tag
-                v-for="item in variables"
-                :key="item.key"
+            <div class="var-toolbar">
+              <el-input
+                v-model="varKeyword"
                 size="small"
-                effect="plain"
-                class="var-tag"
-                @click="copyVariable(item.key)"
-              >
-                {{ varLabel(item.key) }}
-                <span class="var-remark">{{ item.remark }}</span>
-              </el-tag>
+                clearable
+                placeholder="搜索占位符名称或说明"
+                :prefix-icon="Search"
+                class="var-search"
+              />
+              <span class="var-scope-note">
+                适用范围：{{ variableScopeLabel }}（共 {{ scopedVariables.length }} 个）
+              </span>
             </div>
+            <div v-if="groupedVariables.length" class="var-groups">
+              <section v-for="group in groupedVariables" :key="group.key" class="var-group">
+                <h5 class="var-group-title">{{ group.label }}</h5>
+                <div class="var-list">
+                  <button
+                    v-for="item in group.items"
+                    :key="item.key"
+                    type="button"
+                    class="var-chip"
+                    :title="`点击复制 ${varLabel(item.key)}`"
+                    @click="copyVariable(item.key)"
+                  >
+                    <code class="var-code">{{ varLabel(item.key) }}</code>
+                    <span class="var-remark">{{ item.remark }}</span>
+                  </button>
+                </div>
+              </section>
+            </div>
+            <el-empty v-else description="没有匹配的占位符" :image-size="48" />
           </el-collapse-item>
         </el-collapse>
         <div class="form-row">
@@ -604,22 +700,97 @@ onMounted(async () => {
 }
 
 .var-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12.5px;
+  font-weight: 600;
+}
+
+.var-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--pms-primary-weak, #edf3ff);
+  color: var(--pms-primary-deep, #1d4ed8);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.var-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.var-search {
+  width: 220px;
+}
+
+.var-scope-note {
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.var-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+
+.var-group-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pms-text-2, #4b5563);
 }
 
 .var-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-bottom: 8px;
 }
 
-.var-tag {
+.var-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--pms-line, #e3e9f2);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--pms-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
   cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.var-chip:hover {
+  border-color: var(--pms-brand-line, #c7d7ff);
+  background: var(--pms-primary-weak, #f2f7ff);
+}
+
+.var-code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #f2f4f8;
+  color: var(--pms-primary-deep, #1d4ed8);
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 11.5px;
 }
 
 .var-remark {
-  margin-left: 4px;
   color: var(--pms-text-3);
 }
 

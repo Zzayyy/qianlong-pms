@@ -643,7 +643,7 @@ def _time_text(value: object) -> str:
 @router.get("/approvals", summary="项目审批列表")
 async def project_approvals(
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("project:view"))],
+    context: Annotated[AuthContext, Depends(require_permissions("project:approve"))],
     pagination: Annotated[Pagination, Depends(get_pagination)],
     keyword: Annotated[str, Query(max_length=128)] = "",
     approvalStatus: Annotated[

@@ -118,6 +118,15 @@ const EMPTY_STATS = {
 
 const summary = computed(() => data.value?.summary || EMPTY_STATS)
 const departments = computed(() => data.value?.departments || [])
+const deptIds = computed(() => departments.value.map((dept) => String(dept.deptId)))
+const allDeptsExpanded = computed(
+  () =>
+    deptIds.value.length > 0 &&
+    deptIds.value.every((deptId) => openDepts.value.includes(deptId))
+)
+const toggleAllDepts = () => {
+  openDepts.value = allDeptsExpanded.value ? [] : [...deptIds.value]
+}
 /** 部门视图补充：本部门成员参与、归属其他部门的项目（只读，不计入应报统计）。 */
 const participation = computed<WeeklyParticipationRow[]>(
   () => data.value?.participation || []
@@ -623,10 +632,21 @@ onMounted(async () => {
             共 {{ data?.allProjectCount ?? summary.projectCount }} 个项目
           </span>
         </h3>
-        <span class="list-filter-note">
-          显示 {{ data?.filteredCount ?? 0 }} /
-          {{ data?.allProjectCount ?? summary.projectCount }} 个项目
-        </span>
+        <div class="list-head-right">
+          <span class="list-filter-note">
+            显示 {{ data?.filteredCount ?? 0 }} /
+            {{ data?.allProjectCount ?? summary.projectCount }} 个项目
+          </span>
+          <el-button
+            v-if="departments.length"
+            link
+            type="primary"
+            size="small"
+            @click="toggleAllDepts"
+          >
+            {{ allDeptsExpanded ? '一键收起' : '一键展开' }}
+          </el-button>
+        </div>
       </div>
 
       <el-collapse
@@ -1075,6 +1095,18 @@ onMounted(async () => {
 .list-filter-note {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+
+.list-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.list-head-right .list-filter-note {
+  margin-left: 0;
 }
 
 .list-link {
