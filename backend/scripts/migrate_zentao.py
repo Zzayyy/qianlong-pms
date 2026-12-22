@@ -1095,13 +1095,14 @@ def main() -> None:
             (
                 new_id, code, text(p["name"], 200), "TRADITIONAL", "", "", 0,
                 "ACTIVE" if active else "INACTIVE", text(p["desc"]), f"禅道产品ID:{old_id}",
+                "ZENTAO",
                 0, dt(p["createdDate"]) or now, 0, now, 0, 1,
             )
         )
     insert_many(
         target, "t_crm_product",
         ["id", "product_code", "product_name", "category", "spec", "unit", "price",
-         "status", "description", "remark", "create_by", "create_time", "update_by",
+         "status", "description", "remark", "source", "create_by", "create_time", "update_by",
          "update_time", "deleted", "tenant_id"],
         product_rows,
     )

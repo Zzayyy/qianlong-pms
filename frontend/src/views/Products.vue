@@ -57,6 +57,8 @@ const loading = ref(false)
 const keyword = ref('')
 const filterCategory = ref('')
 const filterStatus = ref('')
+/** 产品列表默认只看自建新品；打开后展示禅道迁移的历史产品。 */
+const showLegacy = ref(false)
 
 const isNarrow = ref(false)
 const syncWidth = () => {
@@ -98,7 +100,8 @@ const load = async () => {
       pageSize: page.value.pageSize,
       keyword: keyword.value.trim() || undefined,
       category: filterCategory.value || undefined,
-      status: filterStatus.value || undefined
+      status: filterStatus.value || undefined,
+      source: showLegacy.value ? undefined : 'LOCAL'
     })
     rows.value = (data.list || []) as ProductItem[]
     total.value = Number(data.total || 0)
@@ -117,6 +120,7 @@ const resetFilters = () => {
   keyword.value = ''
   filterCategory.value = ''
   filterStatus.value = ''
+  showLegacy.value = false
   onSearch()
 }
 
@@ -254,6 +258,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             @keyup.enter="onSearch"
             @clear="onSearch"
           />
+          <div class="legacy-switch">
+            <el-switch v-model="showLegacy" @change="onSearch" />
+            <span>显示禅道迁移</span>
+          </div>
           <div class="filter-actions">
             <el-button type="primary" @click="onSearch">查询</el-button>
             <el-button @click="resetFilters">重置</el-button>
@@ -277,12 +285,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         row-key="id"
         size="small"
         class="product-table"
-        empty-text="暂无产品"
+        empty-text="暂无自建产品，打开「显示禅道迁移」可查看历史产品"
         @row-click="openDetail"
       >
         <el-table-column label="产品" min-width="220">
           <template #default="{ row }">
-            <div class="cell-main">{{ row.productName }}</div>
+            <div class="product-cell">
+              <span class="cell-main" :title="row.productName">{{ row.productName }}</span>
+              <el-tag v-if="row.source === 'ZENTAO'" size="small" type="info" effect="plain">
+                禅道迁移
+              </el-tag>
+            </div>
             <div class="cell-sub">{{ row.productCode }}</div>
           </template>
         </el-table-column>
@@ -424,6 +437,9 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <el-tag size="small" :type="statusMeta(detailRow.status).type">
               {{ statusMeta(detailRow.status).label }}
             </el-tag>
+            <el-tag v-if="detailRow.source === 'ZENTAO'" size="small" type="info" effect="plain">
+              禅道迁移
+            </el-tag>
           </div>
         </div>
         <p class="detail-meta">
@@ -473,6 +489,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   width: 140px;
 }
 
+.legacy-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  color: var(--pms-text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .filter-actions {
   display: flex;
   align-items: center;
@@ -482,6 +509,17 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .toolbar-actions {
   margin-left: auto;
+}
+
+.product-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.product-cell .cell-main {
+  min-width: 0;
 }
 
 .cell-main {
@@ -606,6 +644,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     flex: 1 1 100%;
     width: 100%;
     max-width: none;
+  }
+
+  .legacy-switch {
+    flex: 1 1 100%;
   }
 
   .filter-actions {

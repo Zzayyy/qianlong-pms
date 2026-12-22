@@ -6,7 +6,7 @@ from datetime import date
 from typing import Final
 
 from fastapi import UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import BizRuleError, ConflictError, NotFoundError
@@ -23,6 +23,7 @@ from pms.crm.models import (
     CustomerStatus,
     OpportunityStage,
     OpportunityStatus,
+    ProductSource,
     ProductStatus,
     RequirementPriority,
     RequirementStatus,
@@ -1448,6 +1449,9 @@ _PRODUCT_CATEGORIES: Final[frozenset[str]] = frozenset(
 _PRODUCT_STATUS_VALUES: Final[frozenset[str]] = frozenset(
     item.value for item in ProductStatus
 )
+_PRODUCT_SOURCE_VALUES: Final[frozenset[str]] = frozenset(
+    item.value for item in ProductSource
+)
 #: 产品说明字数下限 / 上限：太短的说明对报价与方案没有参考价值
 _PRODUCT_DESC_MIN: Final[int] = 500
 _PRODUCT_DESC_MAX: Final[int] = 5000
@@ -1468,7 +1472,9 @@ async def next_product_code(session: AsyncSession) -> str:
     return f"{_PRODUCT_PREFIX}-{max(used, default=0) + 1:04d}"
 
 
-def _product_filters(keyword: str = "", category: str = "", status: str = "") -> list[object]:
+def _product_filters(
+    keyword: str = "", category: str = "", status: str = "", source: str = ""
+) -> list[object]:
     """产品查询条件（列表与计数共用）。"""
     clauses: list[object] = [CrmProduct.deleted == 0]
     if keyword:
@@ -1488,6 +1494,10 @@ def _product_filters(keyword: str = "", category: str = "", status: str = "") ->
         clauses.append(
             CrmProduct.status == _enum_value(status, _PRODUCT_STATUS_VALUES, "产品状态")
         )
+    if source:
+        clauses.append(
+            CrmProduct.source == _enum_value(source, _PRODUCT_SOURCE_VALUES, "产品来源")
+        )
     return clauses
 
 
@@ -1496,14 +1506,18 @@ async def list_products(
     keyword: str = "",
     category: str = "",
     status: str = "",
+    source: str = "",
     offset: int = 0,
     limit: int = 20,
 ) -> list[CrmProduct]:
-    """产品列表（关键字 / 类别 / 状态筛选）。"""
+    """产品列表（关键字 / 类别 / 状态 / 来源筛选；新品优先，其次按时间倒序）。"""
     stmt = (
         select(CrmProduct)
-        .where(*_product_filters(keyword, category, status))
-        .order_by(CrmProduct.id.desc())
+        .where(*_product_filters(keyword, category, status, source))
+        .order_by(
+            case((CrmProduct.source == ProductSource.LOCAL.value, 0), else_=1),
+            CrmProduct.id.desc(),
+        )
         .offset(offset)
         .limit(limit)
     )
@@ -1516,10 +1530,11 @@ async def count_products(
     keyword: str = "",
     category: str = "",
     status: str = "",
+    source: str = "",
 ) -> int:
     """产品总数（筛选条件与列表一致）。"""
     stmt = select(func.count(CrmProduct.id)).where(
-        *_product_filters(keyword, category, status)
+        *_product_filters(keyword, category, status, source)
     )
     result = await session.execute(stmt)
     return int(result.scalar_one())

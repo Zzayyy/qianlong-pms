@@ -1320,6 +1320,8 @@ export interface ProductItem {
   /** 产品说明（不少于 500 字） */
   description: string
   status: string
+  /** 产品来源：LOCAL 自建新品 / ZENTAO 禅道迁移 */
+  source: string
   remark: string
   createTime: string
 }

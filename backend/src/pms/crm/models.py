@@ -185,6 +185,13 @@ class ProductStatus(StrEnum):
     INACTIVE = "INACTIVE"
 
 
+class ProductSource(StrEnum):
+    """产品来源：自建新品 / 禅道迁移。"""
+
+    LOCAL = "LOCAL"
+    ZENTAO = "ZENTAO"
+
+
 class CrmProduct(Base, CommonMixin):
     """产品档案 `t_crm_product`（报价与方案的基础资料）。
 
@@ -205,6 +212,8 @@ class CrmProduct(Base, CommonMixin):
     #: 参考价已停用：列保留用于历史数据，新数据不再采集
     price: Mapped[float] = mapped_column(Numeric(18, 2), default=0)
     status: Mapped[str] = mapped_column(String(16), default=ProductStatus.ACTIVE)
+    #: 产品来源：LOCAL 自建新品 / ZENTAO 禅道迁移（列表默认隐藏迁移数据）
+    source: Mapped[str] = mapped_column(String(16), default=ProductSource.LOCAL)
     #: 产品说明（新增/编辑时必填，至少 500 字）
     description: Mapped[str] = mapped_column(Text, default="")
     remark: Mapped[str] = mapped_column(Text, default="")

@@ -46,6 +46,7 @@ def _out(item: CrmProduct) -> dict[str, object]:
         "unit": item.unit,
         "description": item.description or "",
         "status": item.status,
+        "source": item.source or "LOCAL",
         "remark": item.remark,
         "createTime": item.create_time.isoformat() if item.create_time else "",
     }
@@ -59,14 +60,16 @@ async def list_products(
     keyword: Annotated[str, Query()] = "",
     category: Annotated[str, Query()] = "",
     status: Annotated[str, Query()] = "",
+    source: Annotated[str, Query()] = "",
 ) -> object:
-    """分页查询产品档案（`crm:product:view`，默认对所有角色开放）。"""
-    total = await service.count_products(session, keyword, category, status)
+    """分页查询产品档案（`crm:product:view`，默认返回全部；`source` 可筛自建/禅道迁移）。"""
+    total = await service.count_products(session, keyword, category, status, source)
     items = await service.list_products(
         session,
         keyword,
         category,
         status,
+        source,
         offset=pagination.offset,
         limit=pagination.page_size,
     )
