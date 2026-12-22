@@ -23,7 +23,7 @@ from pms.core.deps import (
 from pms.org.models import SysDept, SysUser
 from pms.project import alerts as alert_service
 from pms.project import service
-from pms.project.models import PrjApprovalLog, PrjProject, PrjStage
+from pms.project.models import PrjApprovalLog, PrjMember, PrjProject, PrjStage
 from pms.project.progress import overdue_days, plan_stage_progress, plan_stage_status
 from pms.project.visibility import (
     can_manage_project,
@@ -44,6 +44,41 @@ router = APIRouter(prefix="/api/v1/projects", tags=["项目周期"])
 async def _can_view(session: AsyncSession, context: AuthContext, project: PrjProject) -> bool:
     """项目可见性判定（设计稿 03 §4.1，参数可在后台调整）。"""
     return await can_view_project(session, context, project)
+
+
+async def _project_relations(
+    session: AsyncSession, context: AuthContext, projects: list[PrjProject]
+) -> dict[int, str]:
+    """当前用户与项目的归属关系（列表打标用，不改可见性）。
+
+    PM=我负责 / MEMBER=我参与 / DEPT=同部门可见 / PUBLIC=公开可见；
+    全量数据范围角色（PMO、公司领导）对非本人项目返回空串，不逐行标注。
+    """
+    if not projects:
+        return {}
+    project_ids = [int(item.id) for item in projects]
+    rows = await session.execute(
+        select(PrjMember.project_id).where(
+            PrjMember.user_id == context.user_id,
+            PrjMember.project_id.in_(project_ids),
+            PrjMember.deleted == 0,
+        )
+    )
+    member_ids = {int(row[0]) for row in rows.all()}
+    relations: dict[int, str] = {}
+    for item in projects:
+        pid = int(item.id)
+        if int(item.pm_id or 0) == context.user_id:
+            relations[pid] = "PM"
+        elif pid in member_ids:
+            relations[pid] = "MEMBER"
+        elif context.is_all_scope:
+            relations[pid] = ""
+        elif int(item.dept_id or 0) == context.dept_id or item.secret_level != "PUBLIC":
+            relations[pid] = "DEPT"
+        else:
+            relations[pid] = "PUBLIC"
+    return relations
 
 
 def require_project_permission(code: str):
@@ -577,6 +612,7 @@ async def list_projects(
         sort=sort,
     )
     visible_items = [item for item in items if await _can_view(session, context, item)]
+    relations = await _project_relations(session, context, visible_items)
     names = await _user_names(session, {item.pm_id for item in visible_items})
     show_amount = _can_view_amount(context)
     # 进度按计划时间即时计算（不依赖库里的旧值），当前页一次批量算完
@@ -605,6 +641,7 @@ async def list_projects(
                     item.id,
                     {"currentStage": "", "currentStageStatus": "", "currentStageProgress": None},
                 ),
+                "relation": relations.get(int(item.id), ""),
             }
             for item in visible_items
         ],

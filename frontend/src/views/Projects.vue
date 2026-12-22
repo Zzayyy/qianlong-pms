@@ -141,6 +141,18 @@ const SCOPE_OPTIONS: { key: ProjectScope; label: string }[] = [
 ]
 const scopeFilter = ref<ProjectScope>('all')
 
+/**
+ * 项目与当前用户的关系（后端 listProjects 随行下发 relation）：
+ * 本部门可见/公开项目也会进列表，打标区分，避免误以为是自己的项目。
+ */
+const RELATION_META: Record<string, { label: string; type: 'primary' | 'success' | 'info' }> = {
+  PM: { label: '我负责', type: 'primary' },
+  MEMBER: { label: '我参与', type: 'success' },
+  DEPT: { label: '同部门', type: 'info' },
+  PUBLIC: { label: '公开', type: 'info' }
+}
+const relationMeta = (value: unknown) => RELATION_META[String(value || '')] || null
+
 /* 组织基础数据：部门与人员（用于下拉选择） */
 const depts = ref<any[]>([])
 const users = ref<any[]>([])
@@ -3642,7 +3654,18 @@ onUnmounted(() => {
       >
         <el-table-column label="项目" min-width="200">
           <template #default="{ row }">
-            <div class="cell-main">{{ row.projectName }}</div>
+            <div class="cell-main">
+              {{ row.projectName }}
+              <el-tag
+                v-if="relationMeta(row.relation)"
+                size="small"
+                effect="plain"
+                class="relation-tag"
+                :type="relationMeta(row.relation)?.type"
+              >
+                {{ relationMeta(row.relation)?.label }}
+              </el-tag>
+            </div>
             <div class="cell-sub">{{ row.projectCode }}</div>
           </template>
         </el-table-column>
@@ -6262,6 +6285,11 @@ onUnmounted(() => {
 .cell-main {
   font-weight: 500;
   color: var(--pms-text);
+}
+
+.relation-tag {
+  margin-left: 6px;
+  vertical-align: 1px;
 }
 
 /* 日期后面的时刻：弱化成次级信息，不影响日期本身的辨识 */

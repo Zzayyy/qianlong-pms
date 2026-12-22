@@ -6,17 +6,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.change import service
 from pms.change.rules import ChangeType, ImpactDimension
 from pms.change.state import ChangeStatus
+from pms.common.exceptions import DataForbiddenError
 from pms.common.response import ok, paged
 from pms.core.context import AuthContext
 from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
 from pms.org.models import SysUser
-from pms.project.models import PrjProject
+from pms.project import service as project_service
+from pms.project.models import PrjMember, PrjProject
 from pms.system.config_service import ConfigService
 
 router = APIRouter(prefix="/api/v1/changes", tags=["变更记录"])
@@ -165,6 +167,38 @@ async def _project_names(session: AsyncSession, project_ids: set[int]) -> dict[i
     return {row[0]: row[1] for row in rows.all()}
 
 
+def _change_scope_clause(context: AuthContext) -> object | None:
+    """变更记录可见范围：全量数据范围看全部，普通用户仅本人负责/参与的项目。
+
+    与「项目可见性」不同：本部门可见/公开项目只允许看项目概况，
+    变更记录含金额、成员等敏感调整，不向未参与人员开放。
+    """
+    if context.is_all_scope:
+        return None
+    return or_(
+        PrjProject.pm_id == context.user_id,
+        PrjProject.id.in_(
+            select(PrjMember.project_id).where(
+                PrjMember.user_id == context.user_id,
+                PrjMember.deleted == 0,
+            )
+        ),
+    )
+
+
+async def _ensure_change_access(
+    session: AsyncSession, context: AuthContext, project: PrjProject | None
+) -> None:
+    """变更详情访问校验：与列表口径一致（本人负责/参与或全量数据范围）。"""
+    if project is None or context.is_all_scope:
+        return
+    if int(project.pm_id or 0) == context.user_id:
+        return
+    if await project_service.is_member(session, int(project.id), context.user_id):
+        return
+    raise DataForbiddenError("无该项目变更记录访问权限")
+
+
 @router.post("", summary="创建变更申请")
 async def create_change(
     body: ChangeIn,
@@ -208,13 +242,18 @@ async def list_changes(
     emergency: Annotated[bool, Query()] = False,
     origin: Annotated[str, Query(pattern="^(APPROVAL|INLINE)$")] = "",
 ) -> object:
-    """分页查询变更记录；支持项目 / 状态 / 类型 / 级别 / 关键字 / 紧急 / 来源筛选。"""
+    """分页查询变更记录；支持项目 / 状态 / 类型 / 级别 / 关键字 / 紧急 / 来源筛选。
+
+    普通用户只返回本人负责或参与项目的变更；PMO / 公司领导等全量数据范围用户看全部。
+    """
+    visibility = _change_scope_clause(context)
     filters = {
         "change_type": changeType,
         "level": level,
         "keyword": keyword,
         "only_emergency": emergency,
         "origin": origin,
+        "visibility": visibility,
     }
     total = await service.count_requests(session, projectId, status, **filters)
     items = await service.list_requests(
@@ -272,6 +311,8 @@ async def change_detail(
 ) -> object:
     """变更详情：含周期排期、评估、影响项与审批链。"""
     request = await service.get_request(session, request_id)
+    project = await session.get(PrjProject, request.project_id)
+    await _ensure_change_access(session, context, project)
     approvals = await service.list_approvals(session, request_id)
     impacts = await service.list_impacts(session, request_id)
     change_items = await service.list_items(session, request_id)

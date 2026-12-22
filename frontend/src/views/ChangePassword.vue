@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { changePassword, logout as apiLogout } from '@/api'
+import { firstAccessiblePath } from '@/router'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
@@ -49,6 +50,18 @@ const onSubmit = () => {
     loading.value = true
     try {
       await changePassword(form.oldPassword, form.newPassword)
+      const username = store.profile?.username || ''
+      if (username) {
+        // 改密后旧令牌已失效，直接用新密码重新登录，免去用户再输一遍
+        try {
+          await store.login(username, form.newPassword)
+          ElMessage.success('密码已修改')
+          router.replace(firstAccessiblePath((code) => store.has(code)))
+          return
+        } catch {
+          /* 自动登录失败时退回登录页，由用户手动用新密码登录 */
+        }
+      }
       ElMessage.success('密码已修改，请使用新密码登录')
       store.logout()
       router.replace('/login')
@@ -135,7 +148,7 @@ const onQuit = async () => {
       </el-form>
 
       <footer class="cp-foot">
-        <span class="cp-hint">修改成功后需要重新登录，其他设备的登录也会失效</span>
+        <span class="cp-hint">修改成功后将自动重新登录，其他设备的登录也会失效</span>
         <el-button link type="primary" @click="onQuit">退出登录</el-button>
       </footer>
     </section>

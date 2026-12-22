@@ -79,7 +79,7 @@ const editForm = ref<any>({
   remark: ''
 })
 
-/** 只读详情：产品说明较长，列表不展开，点「查看」看完整内容。 */
+/** 只读详情：产品说明较长，列表不展开，点击整行查看完整内容。 */
 const detailVisible = ref(false)
 const detailRow = ref<any>({})
 const openDetail = (row: any) => {
@@ -261,11 +261,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
         <div class="toolbar-actions">
           <el-button
+            v-if="canManage"
             type="primary"
             :icon="Plus"
             class="pms-create-btn"
-            :disabled="!canManage"
-            :title="canManage ? '' : '仅产品总监（或系统管理员）可新增产品'"
             @click="openCreate"
           >
             新增产品
@@ -273,7 +272,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
       </div>
 
-      <el-table :data="rows" row-key="id" size="small" empty-text="暂无产品">
+      <el-table
+        :data="rows"
+        row-key="id"
+        size="small"
+        class="product-table"
+        empty-text="暂无产品"
+        @row-click="openDetail"
+      >
         <el-table-column label="产品" min-width="220">
           <template #default="{ row }">
             <div class="cell-main">{{ row.productName }}</div>
@@ -306,13 +312,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         >
           <template #default="{ row }">{{ row.remark || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" :width="canManage ? 150 : 80">
+        <el-table-column v-if="canManage" label="操作" width="130">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">查看</el-button>
-            <template v-if="canManage">
-              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="remove(row)">删除</el-button>
-            </template>
+            <div class="row-actions" @click.stop>
+              <el-button link type="primary" @click.stop="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click.stop="remove(row)">删除</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -485,6 +490,25 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   color: var(--pms-text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 整行可点进产品详情：光标 + 悬停高亮，替代单独的「查看」按钮 */
+.product-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.product-table .cell-main {
+  transition: color 0.15s ease;
+}
+
+.product-table :deep(.el-table__body tr:hover) .cell-main {
+  color: var(--pms-primary-deep);
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .cell-sub {

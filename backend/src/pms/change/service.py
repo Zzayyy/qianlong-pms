@@ -556,11 +556,18 @@ def _request_filters(
     keyword: str = "",
     only_emergency: bool = False,
     origin: str = "",
+    visibility: object | None = None,
 ) -> list[object]:
     """变更台账查询条件（列表与计数共用，避免口径不一致）。"""
     clauses: list[object] = []
     if project_id:
         clauses.append(ChgRequest.project_id == project_id)
+    if visibility is not None:
+        # 与项目列表同口径：普通用户只看可见项目的变更（PMO/公司领导全量）
+        visible_projects = select(PrjProject.id).where(
+            PrjProject.deleted == 0, visibility
+        )
+        clauses.append(ChgRequest.project_id.in_(visible_projects))
     if origin:
         clauses.append(ChgRequest.origin == origin)
     if status:
@@ -594,12 +601,20 @@ async def list_requests(
     keyword: str = "",
     only_emergency: bool = False,
     origin: str = "",
+    visibility: object | None = None,
 ) -> list[ChgRequest]:
     """变更台账列表（可按项目/状态/类型/级别/关键字/来源过滤）。"""
     stmt = select(ChgRequest).where(
         ChgRequest.deleted == 0,
         *_request_filters(
-            project_id, status, change_type, level, keyword, only_emergency, origin
+            project_id,
+            status,
+            change_type,
+            level,
+            keyword,
+            only_emergency,
+            origin,
+            visibility,
         ),
     )
     stmt = stmt.order_by(ChgRequest.id.desc()).offset(offset).limit(limit)
@@ -617,12 +632,20 @@ async def count_requests(
     keyword: str = "",
     only_emergency: bool = False,
     origin: str = "",
+    visibility: object | None = None,
 ) -> int:
     """变更台账总数（过滤条件与列表一致）。"""
     stmt = select(func.count(ChgRequest.id)).where(
         ChgRequest.deleted == 0,
         *_request_filters(
-            project_id, status, change_type, level, keyword, only_emergency, origin
+            project_id,
+            status,
+            change_type,
+            level,
+            keyword,
+            only_emergency,
+            origin,
+            visibility,
         ),
     )
     result = await session.execute(stmt)
