@@ -71,7 +71,9 @@ async def ensure_opportunity_access(
 
 
 def can_view_requirement(context: AuthContext, requirement: CrmRequirement) -> bool:
-    """原始需求可见性：本人负责，或负责人部门在数据范围内。"""
+    """原始需求可见性：部门经理可看全公司，其余本人负责或负责人部门在数据范围内。"""
+    if context.is_dept_head:
+        return True
     if int(requirement.owner_user_id or 0) == context.user_id:
         return True
     return context.can_see_dept(int(requirement.owner_dept_id or 0))
@@ -86,9 +88,29 @@ def ensure_requirement_visible(context: AuthContext, requirement: CrmRequirement
 async def ensure_requirement_access(
     session: AsyncSession, context: AuthContext, requirement_id: int
 ) -> CrmRequirement:
-    """按 ID 取原始需求并校验可见性（详情/写接口统一入口）。"""
+    """按 ID 取原始需求并校验查看范围（详情/附件等只读接口入口）。"""
     requirement = await service.get_requirement(session, requirement_id)
     ensure_requirement_visible(context, requirement)
+    return requirement
+
+
+def can_manage_requirement(context: AuthContext, requirement: CrmRequirement) -> bool:
+    """原始需求写操作范围：本人负责，或负责人部门在数据范围内。
+
+    部门经理只放开只读查看全公司；编辑、删除、转商机等写操作仍按部门范围控制。
+    """
+    if int(requirement.owner_user_id or 0) == context.user_id:
+        return True
+    return context.can_see_dept(int(requirement.owner_dept_id or 0))
+
+
+async def ensure_requirement_manage_access(
+    session: AsyncSession, context: AuthContext, requirement_id: int
+) -> CrmRequirement:
+    """按 ID 取原始需求并校验写操作范围（编辑/删除/转商机/附件维护统一入口）。"""
+    requirement = await service.get_requirement(session, requirement_id)
+    if not can_manage_requirement(context, requirement):
+        raise DataForbiddenError("无该需求操作权限")
     return requirement
 
 

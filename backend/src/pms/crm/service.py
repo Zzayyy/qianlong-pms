@@ -1051,7 +1051,10 @@ def _requirement_filters(
     priority: str = "",
     owner_id: int = 0,
 ):
-    """原始需求列表/计数共用的过滤条件（口径必须一致）。"""
+    """原始需求列表/计数共用的过滤条件（口径必须一致）。
+
+    `visible` 为 `None` 表示全公司可见（部门经理），否则仅返回负责人部门在范围内的需求。
+    """
     stmt = stmt.where(CrmRequirement.deleted == 0)
     if visible is not None:
         stmt = stmt.where(CrmRequirement.owner_dept_id.in_(visible))
@@ -1086,7 +1089,7 @@ async def list_requirements(
     priority: str = "",
     owner_id: int = 0,
 ) -> list[CrmRequirement]:
-    """原始需求列表（受数据范围约束）。"""
+    """原始需求列表（`visible` 为 `None` 时全公司可见，否则受数据范围约束）。"""
     stmt = _requirement_filters(
         select(CrmRequirement),
         visible,

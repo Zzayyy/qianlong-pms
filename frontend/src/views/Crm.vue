@@ -76,6 +76,8 @@ const canOpp = computed(() => store.has('crm:opp:manage'))
 const canConvertOpp = computed(() => store.has('crm:opp:convert') || store.has('crm:opp:manage'))
 /** 原始需求与商机共用一套权限点。 */
 const canReq = canOpp
+/** 原始需求全员可查看；编辑/删除/转商机等写操作看后端下发的 canManage。 */
+const canManageReqRow = (row: any) => canReq.value && Boolean(row?.canManage)
 
 const customerLoading = ref(false)
 const oppLoading = ref(false)
@@ -911,6 +913,7 @@ const loadReqFiles = async () => {
 }
 
 const openReq = async (row?: any) => {
+  if (row && !canManageReqRow(row)) return
   reqEditingId.value = row ? String(row.id) : ''
   reqFiles.value = []
   reqPendingFiles.value = []
@@ -957,19 +960,19 @@ const openReqDetail = async (row: any) => {
 }
 
 const editReqFromDetail = () => {
-  const id = reqDetail.value?.id
-  if (!id) return
+  const detail = reqDetail.value
+  if (!detail?.id || !canManageReqRow(detail)) return
   reqDetailVisible.value = false
-  openReq({ id })
+  openReq(detail)
 }
 
 const isReqConverted = (row: any) => Boolean(row?.oppId) || row?.status === 'CONVERTED'
 const canConvertReq = (row: any) =>
-  canReq.value && Boolean(row) && !isReqConverted(row) && row.status !== 'CLOSED'
+  canManageReqRow(row) && !isReqConverted(row) && row.status !== 'CLOSED'
 
 /** 原始需求转商机：复用商机弹窗预填需求信息，保存时调用转商机接口。 */
 const openConvertReq = (row: any) => {
-  if (!row?.id) return
+  if (!row?.id || !canConvertReq(row)) return
   oppEditingId.value = ''
   oppFromReqId.value = String(row.id)
   oppFromReq.value = { ...row }
@@ -1764,7 +1767,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="view">查看详情</el-dropdown-item>
-                    <el-dropdown-item command="edit" :disabled="!canReq">编辑需求</el-dropdown-item>
+                    <el-dropdown-item command="edit" :disabled="!canManageReqRow(row)">编辑需求</el-dropdown-item>
                     <el-dropdown-item
                       v-if="canReq && row.status !== 'CLOSED'"
                       command="convert"
@@ -1772,7 +1775,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     >
                       {{ isReqConverted(row) ? '已转商机' : '转商机' }}
                     </el-dropdown-item>
-                    <el-dropdown-item v-if="canReq" command="delete" divided>
+                    <el-dropdown-item v-if="canManageReqRow(row)" command="delete" divided>
                       删除需求
                     </el-dropdown-item>
                   </el-dropdown-menu>
@@ -1782,7 +1785,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 <el-button link type="primary" size="small" @click="openReqDetail(row)">
                   查看
                 </el-button>
-                <el-button link type="primary" size="small" :disabled="!canReq" @click="openReq(row)">编辑</el-button>
+                <el-button link type="primary" size="small" :disabled="!canManageReqRow(row)" @click="openReq(row)">编辑</el-button>
                 <el-button
                   v-if="canReq && row.status !== 'CLOSED'"
                   link
@@ -1793,7 +1796,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 >
                   {{ isReqConverted(row) ? '已转商机' : '转商机' }}
                 </el-button>
-                <el-button v-if="canReq" link type="danger" size="small" @click="removeReq(row)">
+                <el-button v-if="canManageReqRow(row)" link type="danger" size="small" @click="removeReq(row)">
                   删除
                 </el-button>
               </template>
@@ -2531,7 +2534,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <p v-else class="detail-empty">暂无附件</p>
         </section>
       </div>
-      <template v-if="canReq" #footer>
+      <template v-if="canManageReqRow(reqDetail)" #footer>
         <el-button @click="editReqFromDetail">编辑</el-button>
         <el-button v-if="canConvertReq(reqDetail)" type="primary" @click="openConvertReq(reqDetail)">
           转商机

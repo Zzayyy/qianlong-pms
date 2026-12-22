@@ -6,10 +6,12 @@ import pytest
 
 from pms.common.exceptions import DataForbiddenError
 from pms.core.context import AuthContext
-from pms.crm.models import CrmCustomer, CrmOpportunity
+from pms.crm.models import CrmCustomer, CrmOpportunity, CrmRequirement
 from pms.crm.visibility import (
+    can_manage_requirement,
     can_view_customer,
     can_view_opportunity,
+    can_view_requirement,
     ensure_customer_visible,
     ensure_dept_assignable,
     ensure_opportunity_visible,
@@ -20,7 +22,11 @@ OTHER_DEPT = 20
 
 
 def _context(
-    *, user_id: int = 1, dept_id: int = DEPT_ID, visible: set[int] | None = None
+    *,
+    user_id: int = 1,
+    dept_id: int = DEPT_ID,
+    visible: set[int] | None = None,
+    roles: frozenset[str] = frozenset(),
 ) -> AuthContext:
     """构造身份上下文；`visible` 为 None 表示全公司范围。"""
     return AuthContext(
@@ -29,7 +35,7 @@ def _context(
         real_name=f"用户{user_id}",
         dept_id=dept_id,
         dept_path=f"/{dept_id}/",
-        roles=frozenset(),
+        roles=roles,
         permissions=frozenset(),
         visible_dept_ids=None if visible is None else frozenset(visible),
     )
@@ -81,3 +87,33 @@ def test_dept_assignable_blocks_out_of_scope() -> None:
     ensure_dept_assignable(context, DEPT_ID)
     with pytest.raises(DataForbiddenError):
         ensure_dept_assignable(context, OTHER_DEPT)
+
+
+def test_requirement_view_scope_and_dept_head_full_company() -> None:
+    """原始需求按负责人部门过滤；部门经理可查看全公司原始需求。"""
+    requirement = CrmRequirement(owner_user_id=9, owner_dept_id=OTHER_DEPT)
+    member = _context(user_id=5, visible={DEPT_ID})
+    dept_head = _context(user_id=5, visible={DEPT_ID}, roles=frozenset({"DEPT_HEAD"}))
+    assert not can_view_requirement(member, requirement)
+    assert can_view_requirement(dept_head, requirement)
+    assert can_view_requirement(
+        member, CrmRequirement(owner_user_id=9, owner_dept_id=DEPT_ID)
+    )
+
+
+def test_requirement_manage_scope_matches_owner_dept() -> None:
+    """原始需求写操作仍按本人负责或负责人部门在数据范围内判定。"""
+    context = _context(user_id=5, visible={DEPT_ID})
+    assert can_manage_requirement(
+        context, CrmRequirement(owner_user_id=5, owner_dept_id=OTHER_DEPT)
+    )
+    assert can_manage_requirement(
+        context, CrmRequirement(owner_user_id=9, owner_dept_id=DEPT_ID)
+    )
+    assert not can_manage_requirement(
+        context, CrmRequirement(owner_user_id=9, owner_dept_id=OTHER_DEPT)
+    )
+    dept_head = _context(user_id=5, visible={DEPT_ID}, roles=frozenset({"DEPT_HEAD"}))
+    assert not can_manage_requirement(
+        dept_head, CrmRequirement(owner_user_id=9, owner_dept_id=OTHER_DEPT)
+    )

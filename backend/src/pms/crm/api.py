@@ -21,12 +21,14 @@ from pms.core.deps import Pagination, get_pagination, require_any_permission, re
 from pms.crm import service
 from pms.crm.models import CrmContact, CrmCustomer, CrmFollow, CrmOpportunity, CrmRequirement
 from pms.crm.visibility import (
+    can_manage_requirement,
     ensure_contact_access,
     ensure_customer_access,
     ensure_dept_assignable,
     ensure_follow_access,
     ensure_opportunity_access,
     ensure_requirement_access,
+    ensure_requirement_manage_access,
 )
 from pms.org.models import SysUser
 
@@ -968,8 +970,8 @@ async def requirements(
     priority: Annotated[str, Query()] = "",
     ownerId: Annotated[int, Query()] = 0,
 ) -> object:
-    """分页查询原始需求，**按数据范围过滤**。"""
-    visible = _scope(context)
+    """分页查询原始需求，部门经理可看全公司，其余按数据范围过滤。"""
+    visible = None if context.is_dept_head else _scope(context)
     total = await service.count_requirements(
         session,
         visible,
@@ -1002,6 +1004,7 @@ async def requirements(
                     customer_names.get(item.customer_id, ""),
                 ),
                 "fileCount": counts.get(int(item.id), 0),
+                "canManage": can_manage_requirement(context, item),
             }
             for item in items
         ],
@@ -1047,7 +1050,7 @@ async def upload_requirement_file(
     requirementId: Annotated[int, Form(description="原始需求 ID")],
 ) -> object:
     """上传需求附件：先保存需求再传文件，文件落在 `data/uploads/requirements/`。"""
-    await ensure_requirement_access(session, context, requirementId)
+    await ensure_requirement_manage_access(session, context, requirementId)
     data = await service.add_requirement_file(session, context, requirementId, file)
     await session.commit()
     return ok(data)
@@ -1059,7 +1062,7 @@ async def requirement_detail(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:view"))],
 ) -> object:
-    """原始需求详情（按数据范围校验可见性）。"""
+    """原始需求详情（部门经理可看全公司，其余按数据范围校验）。"""
     item = await ensure_requirement_access(session, context, requirement_id)
     names = await _user_names(session, {item.owner_user_id})
     customer_names = await _customer_names(session, {item.customer_id})
@@ -1072,6 +1075,7 @@ async def requirement_detail(
                 customer_names.get(item.customer_id, ""),
             ),
             "fileCount": counts.get(int(item.id), 0),
+            "canManage": can_manage_requirement(context, item),
         }
     )
 
@@ -1083,8 +1087,8 @@ async def update_requirement(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
 ) -> object:
-    """编辑原始需求（换客户需新客户可见）。"""
-    await ensure_requirement_access(session, context, requirement_id)
+    """编辑原始需求（需在写操作范围内，换客户需新客户可见）。"""
+    await ensure_requirement_manage_access(session, context, requirement_id)
     if body.customerId:
         await ensure_customer_access(session, context, body.customerId)
     ensure_dept_assignable(context, body.ownerDeptId or 0)
@@ -1115,8 +1119,8 @@ async def convert_requirement(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
 ) -> object:
-    """原始需求转商机：生成商机并把需求状态改为「已转商机」。"""
-    requirement = await ensure_requirement_access(session, context, requirement_id)
+    """原始需求转商机：生成商机并把需求状态改为「已转商机」（需在写操作范围内）。"""
+    requirement = await ensure_requirement_manage_access(session, context, requirement_id)
     await ensure_customer_access(session, context, body.customerId)
     ensure_dept_assignable(context, body.ownerDeptId or 0)
     opportunity = await service.convert_requirement(
@@ -1157,8 +1161,8 @@ async def delete_requirement(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
 ) -> object:
-    """逻辑删除原始需求（附件一并逻辑删除）。"""
-    await ensure_requirement_access(session, context, requirement_id)
+    """逻辑删除原始需求（附件一并逻辑删除；需在写操作范围内）。"""
+    await ensure_requirement_manage_access(session, context, requirement_id)
     await service.delete_requirement(session, context, requirement_id)
     await session.commit()
     return ok({"id": requirement_id})
@@ -1170,7 +1174,7 @@ async def requirement_files(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:view"))],
 ) -> object:
-    """需求附件列表（需可见该需求）。"""
+    """需求附件列表（部门经理可看全公司，其余需可见该需求）。"""
     await ensure_requirement_access(session, context, requirement_id)
     return ok(await service.list_requirement_files(session, requirement_id))
 
@@ -1181,7 +1185,7 @@ async def download_requirement_file(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:view"))],
 ) -> FileResponse:
-    """下载需求附件（浏览器按原文件名保存）。"""
+    """下载需求附件（浏览器按原文件名保存；部门经理可看全公司，其余按查看范围校验）。"""
     link, file, path = await service.requirement_file_path(session, file_id)
     await ensure_requirement_access(session, context, int(link.requirement_id))
     if not path.is_file():
@@ -1195,9 +1199,9 @@ async def delete_requirement_file(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
 ) -> object:
-    """逻辑删除需求附件（需可见所属需求）。"""
+    """逻辑删除需求附件（需在写操作范围内）。"""
     link, _file = await service.get_requirement_file(session, file_id)
-    await ensure_requirement_access(session, context, int(link.requirement_id))
+    await ensure_requirement_manage_access(session, context, int(link.requirement_id))
     await service.delete_requirement_file(session, context, file_id)
     await session.commit()
     return ok({"id": file_id})
