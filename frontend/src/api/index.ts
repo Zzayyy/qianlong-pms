@@ -24,6 +24,8 @@ export interface Profile {
   mobile?: string
   email?: string
   roles: string[]
+  /** 角色中文名（后端按角色排序返回，兼容旧接口缺失时前端回退显示编码） */
+  roleNames?: string[]
   permissions: string[]
   allScope: boolean
   mustChangePassword?: boolean

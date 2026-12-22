@@ -240,6 +240,9 @@ async def profile(
     if user is not None and user.dept_id:
         dept = await session.get(SysDept, user.dept_id)
         dept_name = dept.dept_name if dept is not None else ""
+    role_names = (await service.list_user_role_names(session, [context.user_id])).get(
+        context.user_id, []
+    )
     return ok(
         {
             "id": context.user_id,
@@ -250,6 +253,7 @@ async def profile(
             "mobile": user.mobile if user is not None else "",
             "email": user.email if user is not None else "",
             "roles": sorted(context.roles),
+            "roleNames": role_names,
             "permissions": sorted(context.permissions),
             "allScope": context.is_all_scope,
             "mustChangePassword": bool(user.must_change_password) if user is not None else False,

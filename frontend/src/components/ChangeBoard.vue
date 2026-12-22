@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, TriangleAlert, Undo2 } from 'lucide-vue-next'
+import { Plus, RefreshCw, TriangleAlert, Undo2 } from 'lucide-vue-next'
 import {
   approveChange,
   assessChange,
@@ -168,29 +168,6 @@ const spanDays = (row: any) => {
   return `${Math.round(days) + 1} 天`
 }
 
-/* 来源页签：默认只留痕不审批，按来源分组比按状态分组更贴近日常使用；
-   审批入口关闭时不再展示「审批变更」页签，历史记录仍混在「全部」里可查。 */
-const TABS = computed(() => {
-  const list = [
-    { key: 'ALL', label: '全部', origin: '' },
-    { key: 'INLINE', label: '编辑留痕', origin: 'INLINE' }
-  ]
-  if (approvalEnabled.value) {
-    list.push({ key: 'APPROVAL', label: '审批变更', origin: 'APPROVAL' })
-  }
-  return list
-})
-const tab = ref('ALL')
-const activeOrigin = computed(() => TABS.value.find((item) => item.key === tab.value)?.origin || '')
-
-/** 时间列：编辑留痕是实际变更时间，审批变更是提交时间。 */
-const timeColumnLabel = computed(() =>
-  activeOrigin.value === 'INLINE'
-    ? '变更时间'
-    : activeOrigin.value === 'APPROVAL'
-      ? '提交时间'
-      : '时间'
-)
 const rowTime = (row: any) =>
   row.origin === 'INLINE'
     ? row.createTime || row.submitTime || '—'
@@ -218,13 +195,6 @@ const loadOptions = async () => {
     scheduleRoles.value = data.scheduleRoles?.length ? data.scheduleRoles : scheduleRoles.value
     if (data.projectStatuses?.length) projectStatuses.value = data.projectStatuses
     approvalEnabled.value = data.approvalEnabled === true
-    // 审批入口关闭后「审批变更」页签消失，若之前停在该页签上则退回「全部」
-    if (!approvalEnabled.value && tab.value === 'APPROVAL') {
-      tab.value = 'ALL'
-      filters.value.status = ''
-      filters.value.level = ''
-      filters.value.emergency = false
-    }
   } catch {
     /* 选项失败不阻断主流程，保留默认角色 */
   }
@@ -263,7 +233,6 @@ const load = async () => {
       projectId: projectId || undefined,
       keyword: filters.value.keyword.trim() || undefined,
       changeType: filters.value.changeType || undefined,
-      origin: activeOrigin.value || undefined,
       status: filters.value.status || undefined,
       level: filters.value.level || undefined,
       emergency: filters.value.emergency || undefined
@@ -283,18 +252,6 @@ const search = () => {
   load()
 }
 
-const switchTab = (key: string) => {
-  if (tab.value === key) return
-  tab.value = key
-  // 编辑留痕没有级别 / 状态 / 紧急标记，切过去时把审批专用筛选清掉，避免组合出空列表
-  if (key === 'INLINE') {
-    filters.value.status = ''
-    filters.value.level = ''
-    filters.value.emergency = false
-  }
-  search()
-}
-
 const resetFilters = () => {
   filters.value = {
     keyword: '',
@@ -304,7 +261,6 @@ const resetFilters = () => {
     status: '',
     emergency: false
   }
-  tab.value = 'ALL'
   search()
 }
 
@@ -758,51 +714,6 @@ watch(
 <template>
   <div v-loading="loading" :class="{ 'is-embedded': embedded }">
     <div :class="embedded ? 'list-plain' : 'pms-card list-card'">
-      <div class="list-head">
-        <div class="chip-tabs">
-          <button
-            v-for="item in TABS"
-            :key="item.key"
-            type="button"
-            class="chip"
-            :class="[`is-${item.key}`, { 'is-active': tab === item.key }]"
-            :aria-pressed="tab === item.key"
-            @click="switchTab(item.key)"
-          >
-            <i class="chip-dot"></i>
-            {{ item.label }}
-          </button>
-        </div>
-        <div class="list-side">
-          <span class="list-total">
-            <template v-if="embedded && projectName">{{ projectName }} · </template>共 {{ total }} 条
-          </span>
-          <span v-if="!approvalEnabled" class="list-total">审批入口未启用 · 新记录以编辑留痕为主</span>
-          <el-button :size="embedded ? 'small' : 'default'" :loading="loading" @click="load">
-            刷新
-          </el-button>
-          <el-button
-            v-if="approvalEnabled && canCreate && !embedded"
-            type="primary"
-            :icon="Plus"
-            class="pms-create-btn"
-            @click="openCreate"
-          >
-            发起审批变更
-          </el-button>
-          <el-button
-            v-if="approvalEnabled && canCreate && embedded"
-            type="primary"
-            :icon="Plus"
-            class="pms-create-btn"
-            size="small"
-            @click="goCreateInChanges"
-          >
-            去项目变更记录发起
-          </el-button>
-        </div>
-      </div>
-
       <div class="filter-row">
         <!-- 项目筛选最常用，放首位；关键字搜索放在所有筛选项之后 -->
         <el-select
@@ -830,7 +741,7 @@ watch(
           <el-option v-for="(label, value) in typeLabels" :key="value" :label="label" :value="value" />
         </el-select>
         <el-select
-          v-if="approvalEnabled && activeOrigin !== 'INLINE'"
+          v-if="approvalEnabled"
           v-model="filters.level"
           class="f-level"
           :size="embedded ? 'small' : 'default'"
@@ -840,7 +751,7 @@ watch(
           <el-option v-for="(label, value) in levelLabels" :key="value" :label="label" :value="value" />
         </el-select>
         <el-select
-          v-if="approvalEnabled && activeOrigin !== 'INLINE'"
+          v-if="approvalEnabled"
           v-model="filters.status"
           class="f-status"
           :size="embedded ? 'small' : 'default'"
@@ -855,7 +766,7 @@ watch(
           />
         </el-select>
         <el-checkbox
-          v-if="approvalEnabled && activeOrigin !== 'INLINE'"
+          v-if="approvalEnabled"
           v-model="filters.emergency"
           class="f-emergency"
         >
@@ -880,6 +791,38 @@ watch(
             查询
           </el-button>
           <el-button :size="embedded ? 'small' : 'default'" @click="resetFilters">重置</el-button>
+        </div>
+        <div class="filter-meta">
+          <span class="list-total">
+            <template v-if="embedded && projectName">{{ projectName }} · </template>共 {{ total }} 条
+          </span>
+          <el-button
+            :size="embedded ? 'small' : 'default'"
+            :icon="RefreshCw"
+            :loading="loading"
+            circle
+            title="刷新列表"
+            @click="load"
+          />
+          <el-button
+            v-if="approvalEnabled && canCreate && !embedded"
+            type="primary"
+            :icon="Plus"
+            class="pms-create-btn"
+            @click="openCreate"
+          >
+            发起审批变更
+          </el-button>
+          <el-button
+            v-if="approvalEnabled && canCreate && embedded"
+            type="primary"
+            :icon="Plus"
+            class="pms-create-btn"
+            size="small"
+            @click="goCreateInChanges"
+          >
+            去项目变更记录发起
+          </el-button>
         </div>
       </div>
 
@@ -933,7 +876,7 @@ watch(
             <span class="num-cell">{{ Number(row.scheduleImpactDays || 0) }} 天</span>
           </template>
         </el-table-column>
-        <el-table-column :label="timeColumnLabel" width="150" class-name="pms-mobile-hide">
+        <el-table-column label="时间" width="150" class-name="pms-mobile-hide">
           <template #default="{ row }">
             <span class="muted">{{ rowTime(row) }}</span>
           </template>
@@ -952,7 +895,7 @@ watch(
         <template #empty>
           <el-empty
             :description="
-              embedded ? '本项目还没有变更记录；详情页编辑会自动留痕，重大变更可发起审批' : '当前筛选下没有项目变更记录'
+              embedded ? '本项目还没有变更记录；详情页编辑会自动留痕' : '当前筛选下没有项目变更记录'
             "
             :image-size="76"
           >
@@ -1515,87 +1458,12 @@ watch(
   padding: 0;
 }
 
-.list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.list-side {
+.filter-meta {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
-}
-
-/* 来源筛选：药丸胶囊 + 来源色点，编辑留痕（绿）与审批变更（蓝）一眼区分 */
-.chip-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--pms-text-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease;
-}
-
-.chip:hover {
-  background: #f3f6fb;
-  color: var(--pms-text);
-}
-
-.chip.is-active {
-  border-color: #d5e3ff;
-  background: var(--pms-primary-weak);
-  color: var(--pms-primary-deep);
-}
-
-.chip-dot {
-  flex: none;
-  display: block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #b9c4d6;
-}
-
-.chip.is-INLINE .chip-dot {
-  background: var(--pms-ok);
-}
-
-.chip.is-APPROVAL .chip-dot {
-  background: var(--pms-primary);
-}
-
-/* 内嵌项目详情时跟随该页其他页签的小尺寸控件（24px），避免同页高低不一 */
-.is-embedded .chip {
-  height: 24px;
-  padding: 0 9px;
-  font-size: 12px;
-}
-
-.is-embedded .chip-dot {
-  width: 5px;
-  height: 5px;
+  white-space: nowrap;
 }
 
 .list-total {
@@ -1955,10 +1823,10 @@ watch(
 }
 
 @media (max-width: 768px) {
-  .list-side {
+  .filter-meta {
     width: 100%;
     margin-left: 0;
-    justify-content: space-between;
+    justify-content: flex-end;
   }
 
   .filter-row > * {

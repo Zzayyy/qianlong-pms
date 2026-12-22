@@ -519,6 +519,10 @@ const userSubtitle = computed(() => {
   const parts = [username.value, store.profile?.deptName].filter(Boolean)
   return parts.length ? parts.join(' · ') : '系统用户'
 })
+const profileRoleNames = computed(() => {
+  const names = store.profile?.roleNames || []
+  return names.length ? names : store.profile?.roles || []
+})
 
 /* ---------------- 标签右键菜单 ---------------- */
 type TabCtxAction = 'refresh' | 'close' | 'others' | 'left' | 'right' | 'all'
@@ -1126,6 +1130,19 @@ const markAllNotices = async () => {
       <el-descriptions class="profile-readonly" :column="1" size="small" border>
         <el-descriptions-item label="姓名">{{ store.profile?.realName || '—' }}</el-descriptions-item>
         <el-descriptions-item label="账号">{{ store.profile?.username || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="角色">
+          <div v-if="profileRoleNames.length" class="profile-roles">
+            <el-tag
+              v-for="name in profileRoleNames"
+              :key="name"
+              size="small"
+              effect="plain"
+            >
+              {{ name }}
+            </el-tag>
+          </div>
+          <span v-else>—</span>
+        </el-descriptions-item>
         <el-descriptions-item label="部门">{{ store.profile?.deptName || '—' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -1148,7 +1165,6 @@ const markAllNotices = async () => {
           />
         </el-form-item>
       </el-form>
-      <p class="profile-tip">邮箱保存后立即生效，并用于接收系统通知和「我的邮件」。</p>
 
       <template #footer>
         <el-button @click="profileVisible = false">取消</el-button>
@@ -2056,15 +2072,14 @@ const markAllNotices = async () => {
   margin-top: 14px;
 }
 
-.profile-form {
-  margin-top: 14px;
+.profile-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.profile-tip {
-  margin: 2px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--pms-text-3);
+.profile-form {
+  margin-top: 14px;
 }
 
 .pwd-tip {
