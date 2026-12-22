@@ -6,7 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import and_, case, delete, exists, func, or_, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import (
@@ -2537,28 +2537,11 @@ def _project_filters(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
-    approved_by: int = 0,
 ) -> list[object]:
-    """项目列表查询条件（列表与计数共用）。
-
-    `visibility` 为可见性条件，None 表示不过滤；
-    `approved_by` 为「我审批过」视角：保留该用户审批处理过（通过 APPROVE 或驳回 REJECT）
-    的立项，驳回的项目同样要能在列表里查到。
-    """
+    """项目列表查询条件（列表与计数共用）；`visibility` 为 None 表示不过滤。"""
     clauses: list[object] = []
     if visibility is not None:
         clauses.append(visibility)
-    if approved_by:
-        clauses.append(
-            exists(
-                select(PrjApprovalLog.id).where(
-                    PrjApprovalLog.project_id == PrjProject.id,
-                    PrjApprovalLog.action.in_(("APPROVE", "REJECT")),
-                    PrjApprovalLog.operator_id == approved_by,
-                    PrjApprovalLog.deleted == 0,
-                )
-            )
-        )
     if keyword:
         like = f"%{keyword}%"
         clauses.append(PrjProject.project_name.like(like) | PrjProject.project_code.like(like))
@@ -2594,9 +2577,8 @@ async def count_projects(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
-    approved_by: int = 0,
 ) -> int:
-    """项目总数（`member_id` 用于「我参与」视角，`approved_by` 用于「我审批过」，`visibility` 为可见性条件）。"""
+    """项目总数（`member_id` 用于「我参与」视角，`visibility` 为可见性条件）。"""
     stmt = select(func.count(PrjProject.id)).where(
         PrjProject.deleted == 0,
         *_project_filters(
@@ -2607,7 +2589,6 @@ async def count_projects(
             health,
             member_id=member_id,
             visibility=visibility,
-            approved_by=approved_by,
         ),
     )
     result = await session.execute(stmt)
@@ -2626,7 +2607,6 @@ async def list_projects(
     health: str = "",
     member_id: int = 0,
     visibility: object | None = None,
-    approved_by: int = 0,
     sort: str = "default",
 ) -> list[PrjProject]:
     """项目分页列表；`visibility` 由 API 层按当前用户算出，分页前就在库里过滤。
@@ -2634,7 +2614,6 @@ async def list_projects(
     排序：未结束优先（终态沉底）固定为第一档；`sort` 控制档内顺序——
     `default` 风险优先（健康度 → 状态 → 计划结束日）、`updated` 最近更新、
     `deadline` 计划结束日最近、`created` 创建时间最新；同条件用 id 兜底。
-    「我审批过」视角（`approved_by`）默认按最近审批通过时间倒序，便于回看。
     """
     sort_mode = sort if sort in _PROJECT_SORT_MODES else "default"
     stmt = select(PrjProject).where(
@@ -2647,25 +2626,8 @@ async def list_projects(
             health,
             member_id=member_id,
             visibility=visibility,
-            approved_by=approved_by,
         ),
     )
-    if approved_by and sort_mode == "default":
-        approval_time = (
-            select(func.max(PrjApprovalLog.create_time))
-            .where(
-                PrjApprovalLog.project_id == PrjProject.id,
-                PrjApprovalLog.action.in_(("APPROVE", "REJECT")),
-                PrjApprovalLog.operator_id == approved_by,
-                PrjApprovalLog.deleted == 0,
-            )
-            .correlate(PrjProject)
-            .scalar_subquery()
-        )
-        order: list[object] = [approval_time.desc(), PrjProject.id.desc()]
-        stmt = stmt.order_by(*order).offset(offset).limit(limit)
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
     # 未结束在前（终态沉底）对所有排序方式都成立，避免历史项目挤占第一屏
     terminal_condition = PrjProject.status.in_(_TERMINAL_PROJECT_STATUSES)
     order = [case((terminal_condition, 1), else_=0)]

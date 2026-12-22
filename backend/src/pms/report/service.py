@@ -312,7 +312,7 @@ async def my_todo(session: AsyncSession, context: AuthContext) -> list[dict[str,
                     "label": "待我审批立项",
                     "desc": "项目立项审批中，等待你审批",
                     "count": pending_projects,
-                    "path": "/projects?status=APPROVING",
+                    "path": "/approvals?approvalStatus=PENDING",
                     "tone": "warning",
                 }
             )

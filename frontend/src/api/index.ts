@@ -63,6 +63,27 @@ export interface ProjectFormOptions {
 
 export const projectOptions = () => get<ProjectFormOptions>('/projects/options')
 
+/** 立项审批列表行：每个项目取最新一条审批记录。 */
+export interface ProjectApprovalItem {
+  projectId: string
+  projectCode: string
+  projectName: string
+  projectStatus: string
+  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED'
+  action: string
+  submitterId: string
+  submitterName: string
+  submitTime: string
+  approverId: string
+  approverName: string
+  approveTime: string
+  reason: string
+  canApprove: boolean
+}
+
+export const listProjectApprovals = (params: Record<string, unknown> = {}) =>
+  get<Page<ProjectApprovalItem>>('/projects/approvals', params)
+
 export const projectDetail = (id: string) => get<Record<string, unknown>>(`/projects/${id}`)
 
 /** 立项后维护基础信息（所属部门 / 合同金额），只传要改的字段。 */

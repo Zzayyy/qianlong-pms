@@ -133,7 +133,7 @@ const loading = ref(false)
  * 项目范围视角：全部 / 我负责 / 我参与。
  * 只影响列表筛选，可见性仍由后端四维权限（成员、本部门、公开项目）决定。
  */
-type ProjectScope = 'all' | 'pm' | 'member' | 'approved'
+type ProjectScope = 'all' | 'pm' | 'member'
 const SCOPE_OPTIONS: { key: ProjectScope; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'pm', label: '我负责' },
@@ -1757,11 +1757,6 @@ const clearStatusFilter = () => {
 const switchScope = (key: ProjectScope) => {
   if (scopeFilter.value === key) return
   scopeFilter.value = key
-  if (key === 'approved' && tab.value === 'APPROVING') {
-    // 「我审批过」含审批通过与驳回过的项目，不会仍在审批中；直接切到「进行中」
-    tab.value = 'RUNNING'
-    statusFilter.value = ''
-  }
   search()
 }
 
@@ -3469,11 +3464,7 @@ const hoursText = (plan: unknown, actual: unknown) => {
 const applyEntryQuery = () => {
   const rawScope = route.query.scope
   const scope = Array.isArray(rawScope) ? rawScope[0] : rawScope
-  if (
-    scope === 'pm' ||
-    scope === 'member' ||
-    (scope === 'approved' && canApproveProject.value)
-  ) {
+  if (scope === 'pm' || scope === 'member') {
     scopeFilter.value = scope as ProjectScope
   }
   const rawCreate = route.query.create
@@ -3512,8 +3503,7 @@ watch(
   () => route.query.scope,
   (value) => {
     const code = Array.isArray(value) ? value[0] : value
-    if (code !== 'pm' && code !== 'member' && code !== 'approved') return
-    if (code === 'approved' && !canApproveProject.value) return
+    if (code !== 'pm' && code !== 'member') return
     scopeFilter.value = code
     search()
   }
@@ -3599,16 +3589,6 @@ onUnmounted(() => {
             @click="switchScope(item.key)"
           >
             {{ item.label }}
-          </button>
-          <button
-            v-if="canApproveProject"
-            type="button"
-            title="含我审批通过与驳回过的立项"
-            :class="{ 'is-active': scopeFilter === 'approved' }"
-            :aria-pressed="scopeFilter === 'approved'"
-            @click="switchScope('approved')"
-          >
-            我审批过
           </button>
         </div>
         <el-select v-model="deptFilter" class="f-dept" placeholder="全部部门" clearable filterable>

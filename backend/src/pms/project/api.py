@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.exceptions import BizRuleError, ForbiddenError
@@ -532,25 +532,20 @@ async def list_projects(
     deptId: Annotated[int | None, Query()] = None,
     pmId: Annotated[int | None, Query()] = None,
     health: Annotated[str, Query()] = "",
-    scope: Annotated[str, Query(pattern="^(all|pm|member|approved)$")] = "all",
+    scope: Annotated[str, Query(pattern="^(all|pm|member)$")] = "all",
     sort: Annotated[str, Query(pattern="^(default|updated|deadline|created)$")] = "default",
 ) -> object:
     """分页查询项目，**逐条按四维权限过滤**（维度 ③）。
 
     `status` 支持逗号分组；`deptId` / `pmId` / `health` 为可选的精确筛选。
     `scope` 提供「我的项目」视角：`all` 全部可见（默认）、`pm` 我负责、
-    `member` 我参与（负责人 + 项目组成员）、`approved` 我审批过
-    （该用户审批处理过的立项，通过与驳回都算；仅 `project:approve` 审批人可用）；
-    可见性仍受四维权限约束。
+    `member` 我参与（负责人 + 项目组成员）；可见性仍受四维权限约束。
     `sort` 选择列表排序：`default` 风险优先、`updated` 最近更新、
     `deadline` 计划结束日最近、`created` 创建时间最新；终态项目始终沉底。
     """
     current_user = context.user_id
-    if scope == "approved" and not context.has_permission("project:approve"):
-        raise ForbiddenError("无立项审批权限，不能查看「我审批过」")
     effective_pm = pmId or (current_user if scope == "pm" else 0)
     member_id = current_user if scope == "member" else 0
-    approved_by = current_user if scope == "approved" else 0
     # 健康度/进度存的是库里的缓存值：先批量校准活跃项目，避免列表显示旧值
     from pms.report import service as report_service
 
@@ -567,7 +562,6 @@ async def list_projects(
         health=health,
         member_id=member_id,
         visibility=visibility,
-        approved_by=approved_by,
     )
     items = await service.list_projects(
         session,
@@ -580,7 +574,6 @@ async def list_projects(
         health=health,
         member_id=member_id,
         visibility=visibility,
-        approved_by=approved_by,
         sort=sort,
     )
     visible_items = [item for item in items if await _can_view(session, context, item)]
@@ -640,6 +633,141 @@ async def project_options(
             "defaultDeptId": default_dept.scalar_one_or_none() or 0,
         }
     )
+
+
+def _time_text(value: object) -> str:
+    """审批列表时间统一到分钟文本。"""
+    return value.strftime("%Y-%m-%d %H:%M") if hasattr(value, "strftime") else ""
+
+
+@router.get("/approvals", summary="项目审批列表")
+async def project_approvals(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("project:view"))],
+    pagination: Annotated[Pagination, Depends(get_pagination)],
+    keyword: Annotated[str, Query(max_length=128)] = "",
+    approvalStatus: Annotated[
+        str, Query(pattern="^(PENDING|APPROVED|REJECTED)?$")
+    ] = "",
+    mineApproved: Annotated[bool, Query()] = False,
+) -> object:
+    """立项审批记录列表（每个项目取最新一条审批记录），按可见性过滤。
+
+    `approvalStatus`：PENDING=待审批（最新为提交）/ APPROVED=已通过 / REJECTED=已驳回。
+    有 `project:approve` 的审批人看可见范围内全部；其他人只看自己可见项目。
+    """
+    latest = (
+        select(
+            PrjApprovalLog.project_id.label("project_id"),
+            func.max(PrjApprovalLog.id).label("log_id"),
+        )
+        .where(PrjApprovalLog.deleted == 0)
+        .group_by(PrjApprovalLog.project_id)
+        .subquery()
+    )
+    base = (
+        select(PrjProject, PrjApprovalLog)
+        .join(latest, latest.c.project_id == PrjProject.id)
+        .join(PrjApprovalLog, PrjApprovalLog.id == latest.c.log_id)
+        .where(PrjProject.deleted == 0)
+    )
+    visibility = await project_visibility_filter(session, context)
+    if visibility is not None:
+        base = base.where(visibility)
+    text = (keyword or "").strip()
+    if text:
+        like = f"%{text}%"
+        base = base.where(
+            or_(PrjProject.project_name.like(like), PrjProject.project_code.like(like))
+        )
+    status_key = (approvalStatus or "").strip().upper()
+    action_map = {"PENDING": "SUBMIT", "APPROVED": "APPROVE", "REJECTED": "REJECT"}
+    if status_key in action_map:
+        base = base.where(PrjApprovalLog.action == action_map[status_key])
+    if mineApproved:
+        handled = select(PrjApprovalLog.project_id).where(
+            PrjApprovalLog.action.in_(("APPROVE", "REJECT")),
+            PrjApprovalLog.operator_id == context.user_id,
+            PrjApprovalLog.deleted == 0,
+        )
+        base = base.where(PrjProject.id.in_(handled))
+
+    total = int(
+        (
+            await session.execute(select(func.count()).select_from(base.subquery()))
+        ).scalar_one()
+        or 0
+    )
+    result = await session.execute(
+        base.order_by(PrjApprovalLog.id.desc())
+        .offset(pagination.offset)
+        .limit(pagination.limit)
+    )
+    records = list(result.all())
+
+    project_ids = [int(project.id) for project, _ in records]
+    logs_by_project: dict[int, list[PrjApprovalLog]] = {}
+    if project_ids:
+        rows = (
+            await session.execute(
+                select(PrjApprovalLog)
+                .where(
+                    PrjApprovalLog.project_id.in_(project_ids),
+                    PrjApprovalLog.deleted == 0,
+                )
+                .order_by(PrjApprovalLog.id.asc())
+            )
+        ).scalars().all()
+        for log in rows:
+            logs_by_project.setdefault(int(log.project_id), []).append(log)
+
+    user_ids: set[int] = set()
+    for project, latest_log in records:
+        user_ids.add(int(latest_log.operator_id or 0))
+        user_ids.add(int(project.submit_by or 0))
+        for log in logs_by_project.get(int(project.id), []):
+            user_ids.add(int(log.operator_id or 0))
+    names = await _user_names(session, {uid for uid in user_ids if uid})
+
+    status_to_label = {"SUBMIT": "PENDING", "APPROVE": "APPROVED", "REJECT": "REJECTED"}
+    items: list[dict[str, object]] = []
+    for project, latest_log in records:
+        project_logs = logs_by_project.get(int(project.id), [])
+        submit_log: PrjApprovalLog | None = None
+        for log in project_logs:
+            if int(log.id) > int(latest_log.id):
+                break
+            if log.action == "SUBMIT":
+                submit_log = log
+        submitter_id = int(
+            (submit_log.operator_id if submit_log else 0) or project.submit_by or 0
+        )
+        approver_id = int(latest_log.operator_id or 0) if latest_log.action != "SUBMIT" else 0
+        pending = latest_log.action == "SUBMIT"
+        can_approve = (
+            bool(pending)
+            and context.has_permission("project:approve")
+            and int(project.submit_by or 0) != context.user_id
+        )
+        items.append(
+            {
+                "projectId": project.id,
+                "projectCode": project.project_code,
+                "projectName": project.project_name,
+                "projectStatus": project.status,
+                "approvalStatus": status_to_label.get(latest_log.action, "PENDING"),
+                "action": latest_log.action,
+                "submitterId": submitter_id,
+                "submitterName": names.get(submitter_id, "") or "—",
+                "submitTime": _time_text(submit_log.create_time if submit_log else project.create_time),
+                "approverId": approver_id,
+                "approverName": names.get(approver_id, "") if approver_id else "",
+                "approveTime": _time_text(latest_log.create_time) if not pending else "",
+                "reason": (latest_log.reason or "").strip(),
+                "canApprove": can_approve,
+            }
+        )
+    return paged(items, total, pagination.page_num, pagination.page_size)
 
 
 @router.get("/{project_id}", summary="项目详情")

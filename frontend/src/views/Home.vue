@@ -292,7 +292,7 @@ const ACTIONS: Record<string, QuickAction> = {
   'project-approve': {
     key: 'project-approve',
     label: '待审批项目',
-    to: '/projects?status=APPROVING',
+    to: '/approvals?approvalStatus=PENDING',
     icon: ClipboardCheck,
     // 立项审批人：当前仅 PMO / 公司领导 / 系统管理员持有 project:approve
     permission: 'project:approve',
