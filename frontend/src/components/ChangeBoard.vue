@@ -73,9 +73,16 @@ const approvalEnabled = ref(false)
 
 /** 可发起变更的项目状态（后端下发 R-CHG-02 口径，前端只用于过滤下拉）。 */
 const projectStatuses = ref<string[]>(['APPROVED', 'IN_PROGRESS', 'SUSPENDED'])
-/** 变更台账只返回本人负责/参与的项目；同部门/公开的他人项目不进筛选与新建下拉 */
+/** 新建/发起可选项目：仅本人负责/参与；同部门/公开他人项目不进新建下拉 */
 const relatedProjects = computed(() =>
   projects.value.filter((item) => item.relation !== 'DEPT' && item.relation !== 'PUBLIC')
+)
+/** 部门领导可按本部门及下级查看变更，项目筛选额外保留「同部门」项目。 */
+const isDeptHead = computed(() => store.roles.includes('DEPT_HEAD'))
+const filterProjects = computed(() =>
+  isDeptHead.value
+    ? projects.value.filter((item) => item.relation !== 'PUBLIC')
+    : relatedProjects.value
 )
 const changeableProjects = computed(() =>
   relatedProjects.value.filter((item) => projectStatuses.value.includes(String(item.status || '')))
@@ -729,7 +736,7 @@ watch(
           filterable
         >
           <el-option
-            v-for="item in relatedProjects"
+            v-for="item in filterProjects"
             :key="item.id"
             :label="`${item.projectName}（${item.projectCode}）`"
             :value="item.id"

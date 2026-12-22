@@ -167,15 +167,9 @@ async def _project_names(session: AsyncSession, project_ids: set[int]) -> dict[i
     return {row[0]: row[1] for row in rows.all()}
 
 
-def _change_scope_clause(context: AuthContext) -> object | None:
-    """变更记录可见范围：全量数据范围看全部，普通用户仅本人负责/参与的项目。
-
-    与「项目可见性」不同：本部门可见/公开项目只允许看项目概况，
-    变更记录含金额、成员等敏感调整，不向未参与人员开放。
-    """
-    if context.is_all_scope:
-        return None
-    return or_(
+def _change_visibility_clauses(context: AuthContext) -> list[object]:
+    """变更记录可见条件：本人负责/参与；部门领导额外含本部门及下级项目。"""
+    clauses: list[object] = [
         PrjProject.pm_id == context.user_id,
         PrjProject.id.in_(
             select(PrjMember.project_id).where(
@@ -183,18 +177,41 @@ def _change_scope_clause(context: AuthContext) -> object | None:
                 PrjMember.deleted == 0,
             )
         ),
-    )
+    ]
+    if context.is_dept_head and context.visible_dept_ids:
+        clauses.append(PrjProject.dept_id.in_(context.visible_dept_ids))
+    return clauses
+
+
+def _can_view_dept_change(context: AuthContext, project: PrjProject) -> bool:
+    """部门领导是否可按部门范围查看该项目的变更记录。"""
+    return context.is_dept_head and context.can_see_dept(int(project.dept_id or 0))
+
+
+def _change_scope_clause(context: AuthContext) -> object | None:
+    """变更记录可见范围：全量数据范围看全部；部门领导看本部门及下级；其余仅本人负责/参与项目。
+
+    与「项目可见性」不同：本部门普通成员只允许看项目概况，不开放部门内他人项目的
+    变更记录；部门领导按部门数据范围只读查看，不受 `project.dept.visible` 开关限制
+    （该开关只控制本部门普通成员互看项目进展）。
+    """
+    if context.is_all_scope:
+        return None
+    clauses = _change_visibility_clauses(context)
+    return clauses[0] if len(clauses) == 1 else or_(*clauses)
 
 
 async def _ensure_change_access(
     session: AsyncSession, context: AuthContext, project: PrjProject | None
 ) -> None:
-    """变更详情访问校验：与列表口径一致（本人负责/参与或全量数据范围）。"""
+    """变更详情访问校验：与列表口径一致（全量范围、本人负责/参与或部门领导本部门及下级）。"""
     if project is None or context.is_all_scope:
         return
     if int(project.pm_id or 0) == context.user_id:
         return
     if await project_service.is_member(session, int(project.id), context.user_id):
+        return
+    if _can_view_dept_change(context, project):
         return
     raise DataForbiddenError("无该项目变更记录访问权限")
 
@@ -244,7 +261,8 @@ async def list_changes(
 ) -> object:
     """分页查询变更记录；支持项目 / 状态 / 类型 / 级别 / 关键字 / 紧急 / 来源筛选。
 
-    普通用户只返回本人负责或参与项目的变更；PMO / 公司领导等全量数据范围用户看全部。
+    普通用户只返回本人负责或参与项目的变更；部门领导额外包含本部门及下级项目；
+    PMO / 公司领导等全量数据范围用户看全部。
     """
     visibility = _change_scope_clause(context)
     filters = {

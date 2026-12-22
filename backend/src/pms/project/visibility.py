@@ -25,7 +25,8 @@ async def can_view_project(
         secret_level=project.secret_level,
         is_member=await service.is_member(session, project.id, context.user_id),
         is_pm=project.pm_id == context.user_id,
-        is_dept_visible=dept_visible,
+        # 部门领导的数据范围是「本部门及下级」，不受普通成员互看开关影响
+        is_dept_visible=dept_visible or context.is_dept_head,
         is_owner_dept_visible=context.can_see_dept(project.dept_id),
         is_all_scope=context.is_all_scope,
         public_visible=public_visible,
@@ -62,7 +63,7 @@ async def project_visibility_filter(
         PrjProject.pm_id == context.user_id,
         PrjProject.id.in_(member_projects),
     ]
-    if dept_visible and context.visible_dept_ids:
+    if (dept_visible or context.is_dept_head) and context.visible_dept_ids:
         clauses.append(PrjProject.dept_id.in_(context.visible_dept_ids))
     if public_visible:
         clauses.append(PrjProject.secret_level == "PUBLIC")

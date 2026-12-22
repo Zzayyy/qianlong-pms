@@ -74,7 +74,7 @@ async def _project_relations(
             relations[pid] = "MEMBER"
         elif context.is_all_scope:
             relations[pid] = ""
-        elif int(item.dept_id or 0) == context.dept_id or item.secret_level != "PUBLIC":
+        elif context.can_see_dept(int(item.dept_id or 0)) or item.secret_level != "PUBLIC":
             relations[pid] = "DEPT"
         else:
             relations[pid] = "PUBLIC"
