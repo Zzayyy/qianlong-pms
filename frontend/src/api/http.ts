@@ -5,6 +5,13 @@ import axios, {
 } from 'axios'
 import { ElMessage } from 'element-plus'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /** 后台静默请求：失败时不弹全局错误提示，由调用方自行兜底 */
+    silent?: boolean
+  }
+}
+
 /** 统一响应体（设计稿 09 §1.1）。 */
 export interface ApiEnvelope<T> {
   code: number
@@ -38,7 +45,7 @@ http.interceptors.response.use(
     const body = response.data as ApiEnvelope<unknown>
     if (body && body.code !== 0) {
       // 登录接口的错误由页面内联展示，避免 toast 与表单提示重复
-      if (!response.config.url?.includes('/auth/login')) {
+      if (!response.config.silent && !response.config.url?.includes('/auth/login')) {
         ElMessage.error(`${body.code} ${body.message}`)
       }
       return Promise.reject(new Error(body.message))
@@ -49,6 +56,7 @@ http.interceptors.response.use(
     const status = error.response?.status ?? 0
     const body = error.response?.data
     const isLogin = error.config?.url?.includes('/auth/login') ?? false
+    const isSilent = error.config?.silent === true
     // 初始密码未修改：保留登录态，引导到改密页
     if (body?.code === 40303) {
       if (!location.hash.startsWith('#/change-password')) {
@@ -69,7 +77,7 @@ http.interceptors.response.use(
         return Promise.reject(error)
       }
     }
-    if (!isLogin) {
+    if (!isLogin && !isSilent) {
       ElMessage.error(body?.message || error.message)
     }
     return Promise.reject(error)
@@ -77,8 +85,12 @@ http.interceptors.response.use(
 )
 
 /** GET 并返回 `data`。 */
-export async function get<T>(url: string, params?: Record<string, unknown>): Promise<T> {
-  const response = await http.get<ApiEnvelope<T>>(url, { params })
+export async function get<T>(
+  url: string,
+  params?: Record<string, unknown>,
+  config?: AxiosRequestConfig
+): Promise<T> {
+  const response = await http.get<ApiEnvelope<T>>(url, { ...config, params })
   return response.data.data
 }
 

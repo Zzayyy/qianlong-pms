@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, type Component } from 'vue'
+import { computed, onMounted, onUnmounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -52,6 +52,11 @@ const todos = ref<TodoItem[]>([])
 const todoLoading = ref(false)
 const issueTab = ref<'BUG' | 'PROD'>('BUG')
 
+/** 页面内时钟：问候语/日期/「今天·昨天」依赖它才能在跨时段时自动重算 */
+const now = ref(new Date())
+/** 本地标记已读等操作会让服务端结果短暂滞后，刷新返回时据此丢弃过期覆盖 */
+let mutationSeq = 0
+
 const stats = computed(() => data.value?.stats)
 const projects = computed(() => data.value?.projects ?? [])
 const bugs = computed(() => data.value?.bugs ?? [])
@@ -71,16 +76,18 @@ const activities = computed(() =>
   (activityScope.value === 'company' ? companyActivities.value : mineActivities.value).slice(0, 8)
 )
 
-const loadCompanyActivities = async () => {
+const loadCompanyActivities = async (silent = false) => {
   if (feedLoading.value) return
-  feedLoading.value = true
+  if (!silent) feedLoading.value = true
   try {
-    companyActivities.value = (await workbenchActivities('company')) || []
+    companyActivities.value =
+      (await workbenchActivities('company', undefined, silent ? { silent: true } : undefined)) ||
+      []
   } catch {
-    companyActivities.value = []
+    if (!silent) companyActivities.value = []
   } finally {
     companyLoaded.value = true
-    feedLoading.value = false
+    if (!silent) feedLoading.value = false
   }
 }
 
@@ -124,15 +131,25 @@ const goFromFeedMore = (activity: WorkbenchActivity) => {
   go(activityPath(activity))
 }
 
-const loadWorkbench = async () => {
-  if (loading.value) return
-  loading.value = true
+let workbenchInFlight = false
+/** 最近一次工作台请求结束时间，用于从后台标签切回时判断是否需要补刷 */
+let lastLoadedAt = Date.now()
+
+/** `silent` 用于后台定时刷新：不显示整页 loading、失败不把已有内容清空 */
+const loadWorkbench = async (silent = false) => {
+  if (workbenchInFlight) return
+  workbenchInFlight = true
+  if (!silent) loading.value = true
+  const seq = mutationSeq
   try {
-    data.value = await workbench()
+    const next = await workbench(silent ? { silent: true } : undefined)
+    if (!silent || seq === mutationSeq) data.value = next
   } catch {
-    data.value = null
+    if (!silent) data.value = null
   } finally {
-    loading.value = false
+    workbenchInFlight = false
+    if (!silent) loading.value = false
+    lastLoadedAt = Date.now()
   }
 }
 
@@ -153,16 +170,68 @@ const TODO_ICONS: Record<string, Component> = {
 }
 const todoIcon = (key: string) => TODO_ICONS[key] ?? Zap
 
-const loadTodos = async () => {
-  if (!store.has('report:view') || todoLoading.value) return
-  todoLoading.value = true
+let todosInFlight = false
+const loadTodos = async (silent = false) => {
+  if (!store.has('report:view') || todosInFlight) return
+  todosInFlight = true
+  if (!silent) todoLoading.value = true
   try {
-    todos.value = (await myTodo()) || []
+    todos.value = (await myTodo(silent ? { silent: true } : undefined)) || []
   } catch {
-    todos.value = []
+    if (!silent) todos.value = []
   } finally {
-    todoLoading.value = false
+    todosInFlight = false
+    if (!silent) todoLoading.value = false
   }
+}
+
+/* ------------------------------ 定时器与静默刷新 ------------------------------ */
+
+/** 工作台是后端多表聚合接口，后台刷新不宜太密；5 分钟足够感知他人变更 */
+const BACKGROUND_REFRESH_MS = 5 * 60 * 1000
+/** 问候语与日期只需本地重算，1 分钟更新一次时钟即可，不额外请求后端 */
+const CLOCK_TICK_MS = 60 * 1000
+
+let clockTimer: number | undefined
+let refreshTimer: number | undefined
+let silentRefreshing = false
+
+const silentRefresh = async () => {
+  if (silentRefreshing || workbenchInFlight) return
+  if (document.visibilityState === 'hidden') return
+  silentRefreshing = true
+  try {
+    await Promise.all([
+      loadWorkbench(true),
+      loadTodos(true),
+      loadChangeCapability(true),
+      activityScope.value === 'company' ? loadCompanyActivities(true) : Promise.resolve()
+    ])
+  } finally {
+    silentRefreshing = false
+  }
+}
+
+const syncClock = () => {
+  now.value = new Date()
+}
+
+const onVisibilityChange = () => {
+  if (document.visibilityState !== 'visible') return
+  syncClock()
+  if (Date.now() - lastLoadedAt >= BACKGROUND_REFRESH_MS) void silentRefresh()
+}
+
+const startTimers = () => {
+  clockTimer = window.setInterval(syncClock, CLOCK_TICK_MS)
+  refreshTimer = window.setInterval(() => void silentRefresh(), BACKGROUND_REFRESH_MS)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+}
+
+const stopTimers = () => {
+  if (clockTimer) window.clearInterval(clockTimer)
+  if (refreshTimer) window.clearInterval(refreshTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 }
 
 onMounted(() => {
@@ -173,9 +242,13 @@ onMounted(() => {
   if (activityScope.value === 'company') {
     void loadCompanyActivities()
   }
+  startTimers()
 })
 
+onUnmounted(stopTimers)
+
 const refresh = () => {
+  syncClock()
   void loadWorkbench()
   void loadTodos()
   void loadChangeCapability()
@@ -187,7 +260,7 @@ const refresh = () => {
 /* ------------------------------ 问候与身份 ------------------------------ */
 
 const greeting = computed(() => {
-  const hour = new Date().getHours()
+  const hour = now.value.getHours()
   if (hour < 6) return '夜深了'
   if (hour < 12) return '早上好'
   if (hour < 14) return '中午好'
@@ -200,9 +273,9 @@ const isoOf = (value: Date) =>
   `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`
 
 const todayText = computed(() => {
-  const now = new Date()
-  const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
-  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${week}`
+  const current = now.value
+  const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][current.getDay()]
+  return `${current.getFullYear()}年${current.getMonth() + 1}月${current.getDate()}日 ${week}`
 })
 
 const ROLE_LABEL: Record<string, string> = {
@@ -389,13 +462,13 @@ const QUICK_DEFAULT_LIMIT = 4
 
 /** 变更审批入口是否开启；未开启时快捷操作里不出现「发起变更」。 */
 const changeApprovalEnabled = ref(false)
-const loadChangeCapability = async () => {
+const loadChangeCapability = async (silent = false) => {
   if (!store.has('change:view')) return
   try {
-    const data = await changeOptions()
+    const data = await changeOptions(silent ? { silent: true } : undefined)
     changeApprovalEnabled.value = data.approvalEnabled === true
   } catch {
-    changeApprovalEnabled.value = false
+    if (!silent) changeApprovalEnabled.value = false
   }
 }
 
@@ -581,6 +654,7 @@ const openProject = (project: WorkbenchProject) => {
       /* 已读失败不阻断跳转 */
     })
     project.noticeId = ''
+    mutationSeq += 1
   }
   go(`/projects/${project.id}`)
 }
@@ -591,6 +665,7 @@ const openIssue = (issue: WorkbenchIssue) => {
       /* 已读失败不阻断跳转 */
     })
     issue.noticeId = ''
+    mutationSeq += 1
   }
   go(issuePath(issue))
 }
@@ -612,10 +687,10 @@ const activityPath = (activity: { issueType: string; issueId: string }) =>
 const shortTime = (value: string) => {
   if (!value) return ''
   const [day, clock = ''] = value.split(' ')
-  const now = new Date()
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  if (day === isoOf(now)) return `今天 ${clock.slice(0, 5)}`
+  const current = now.value
+  const yesterday = new Date(current)
+  yesterday.setDate(current.getDate() - 1)
+  if (day === isoOf(current)) return `今天 ${clock.slice(0, 5)}`
   if (day === isoOf(yesterday)) return `昨天 ${clock.slice(0, 5)}`
   const [, month, date] = day.split('-')
   return `${month}-${date} ${clock.slice(0, 5)}`
@@ -628,16 +703,17 @@ const monthDay = (value: string) => {
 
 /** 催办行标题：当天的催办说「今日未提交」，往期的才是「待补填」 */
 const reminderTitle = (item: WorkbenchReminder) =>
-  item.logDate === isoOf(new Date()) ? '今日日志未提交' : '日志待补填'
+  item.logDate === isoOf(now.value) ? '今日日志未提交' : '日志待补填'
 
 /** 卡里有当天催办时，底部按钮从「去补填」换成「去填报」 */
 const hasTodayReminder = computed(() =>
-  reminders.value.some((row) => row.logDate === isoOf(new Date()))
+  reminders.value.some((row) => row.logDate === isoOf(now.value))
 )
 
 const readOne = async (item: WorkbenchReminder) => {
   try {
     await readWorklogReminder(item.id)
+    mutationSeq += 1
     if (!data.value) return
     data.value.reminders = data.value.reminders.filter((row) => row.id !== item.id)
     data.value.reminderTotal = Math.max(0, data.value.reminderTotal - 1)
@@ -649,6 +725,7 @@ const readOne = async (item: WorkbenchReminder) => {
 const readAll = async () => {
   try {
     await readAllWorklogReminders()
+    mutationSeq += 1
     if (data.value) {
       data.value.reminders = []
       data.value.reminderTotal = 0

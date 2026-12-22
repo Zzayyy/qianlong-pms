@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios'
 import { del, download, fileObjectUrl, get, post, put, upload, type Page } from './http'
 
 export type { Page }
@@ -326,7 +327,8 @@ export const listChanges = (params: Record<string, unknown>) =>
   get<Page<Record<string, unknown>>>('/changes', params)
 
 /** 变更页面选项（排期角色、类型/状态枚举，后台可调）。 */
-export const changeOptions = () => get<ChangeOptions>('/changes/options')
+export const changeOptions = (config?: AxiosRequestConfig) =>
+  get<ChangeOptions>('/changes/options', undefined, config)
 
 export const changeDetail = (id: string) => get<Record<string, unknown>>(`/changes/${id}`)
 
@@ -1077,7 +1079,8 @@ export interface TodoItem {
   tone: 'primary' | 'warning' | 'danger'
 }
 
-export const myTodo = () => get<TodoItem[]>('/reports/my-todo')
+export const myTodo = (config?: AxiosRequestConfig) =>
+  get<TodoItem[]>('/reports/my-todo', undefined, config)
 
 /* ------------------------------ 工作台 ------------------------------ */
 
@@ -1168,11 +1171,20 @@ export interface WorkbenchData {
 }
 
 /** 工作台聚合：统计、我的项目、我负责的问题、催办与相关动态。 */
-export const workbench = () => get<WorkbenchData>('/reports/workbench')
+export const workbench = (config?: AxiosRequestConfig) =>
+  get<WorkbenchData>('/reports/workbench', undefined, config)
 
 /** 最新动态：`mine` 与我相关，`company` 全公司；`limit` 后端最大 30。 */
-export const workbenchActivities = (scope: 'mine' | 'company', limit?: number) =>
-  get<WorkbenchActivity[]>('/reports/activities', limit ? { scope, limit } : { scope })
+export const workbenchActivities = (
+  scope: 'mine' | 'company',
+  limit?: number,
+  config?: AxiosRequestConfig
+) =>
+  get<WorkbenchActivity[]>(
+    '/reports/activities',
+    limit ? { scope, limit } : { scope },
+    config
+  )
 
 /** 公司看板；`days` 仅影响趋势区间（KPI 与表格为实时指标）。 */
 export const companyBoard = (days = 30) =>
