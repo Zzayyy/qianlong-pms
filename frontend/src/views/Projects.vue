@@ -40,6 +40,7 @@ import {
   listCustomers,
   listMembers,
   listProjectAlerts,
+  listProducts,
   listProjects,
   listRequirements,
   listRisks,
@@ -178,6 +179,7 @@ const canApproveProject = computed(() => store.has('project:approve'))
 const canSetupProject = computed(() => canApproveProject.value && canEdit.value)
 const canViewCustomers = computed(() => store.has('crm:customer:view'))
 const canViewRequirements = computed(() => store.has('crm:opp:view'))
+const canViewProducts = computed(() => store.has('crm:product:view'))
 const canUploadDoc = computed(() => store.has('project:doc:upload'))
 const canManageDoc = computed(() => store.has('project:doc:manage'))
 
@@ -293,6 +295,7 @@ const createForm = ref<any>({
   customerId: '',
   summary: '',
   requirementIds: [] as string[],
+  productIds: [] as string[],
   contractAmount: 0,
   planHours: 0,
   planStart: '',
@@ -408,6 +411,56 @@ watch(
       const name = selected.map((id) => next[id]?.customerName).find(Boolean)
       customerOptions.value.unshift({ id: customerId, label: name || `客户 ${customerId}` })
     }
+  },
+  { deep: true }
+)
+
+/** 关联产品：远程搜索多选（可选多条，含禅道迁移/停用产品均标注）。 */
+interface ProductOption {
+  id: string
+  label: string
+}
+const productOptions = ref<ProductOption[]>([])
+const productPicked = ref<Record<string, ProductOption>>({})
+const productLoading = ref(false)
+const productOptionLabel = (item: any) =>
+  `${item.productName || '未命名产品'}${item.productCode ? `（${item.productCode}）` : ''}${
+    String(item.status || '') === 'INACTIVE' ? ' · 停用' : ''
+  }`
+const searchProducts = async (keyword = '') => {
+  productLoading.value = true
+  const picked = Object.values(productPicked.value)
+  try {
+    const data = await listProducts({
+      pageNum: 1,
+      pageSize: 20,
+      keyword: String(keyword || '').trim() || undefined
+    })
+    const options = ((data?.list || []) as any[]).map((item) => ({
+      id: String(item.id),
+      label: productOptionLabel(item)
+    }))
+    productOptions.value = [
+      ...picked.filter((item) => !options.some((row) => row.id === item.id)),
+      ...options
+    ]
+  } catch {
+    productOptions.value = picked
+  } finally {
+    productLoading.value = false
+  }
+}
+watch(
+  () => createForm.value.productIds,
+  (ids: string[]) => {
+    const next: Record<string, ProductOption> = {}
+    for (const raw of ids || []) {
+      const id = String(raw)
+      next[id] =
+        productOptions.value.find((item) => item.id === id) ||
+        productPicked.value[id] || { id, label: id }
+    }
+    productPicked.value = next
   },
   { deep: true }
 )
@@ -653,10 +706,39 @@ const extraDetailRequirementNames = computed(() =>
     .map((item) => `${item.reqName || '未命名需求'}（${item.reqCode || '—'}）`)
     .join('、')
 )
-const requirementTagText = (item: any) => {
-  const text = String(item.reqName || item.reqCode || item.id || '')
-  return text.length > 16 ? `${text.slice(0, 16)}…` : text
-}
+const requirementTagText = (item: any) =>
+  String(item.reqName || item.reqCode || item.id || '')
+
+/** 详情头部展示的关联产品：最多 3 条，超出用 +N 收起 */
+const detailProducts = computed(() => (detail.value?.products || []) as any[])
+const visibleDetailProducts = computed(() => detailProducts.value.slice(0, 3))
+const extraDetailProducts = computed(() => detailProducts.value.slice(3))
+const extraDetailProductNames = computed(() =>
+  extraDetailProducts.value
+    .map(
+      (item) =>
+        `${item.productName || '未命名产品'}${item.productCode ? `（${item.productCode}）` : ''}`
+    )
+    .join('、')
+)
+const productTagText = (item: any) =>
+  String(item.productName || item.productCode || item.id || '')
+
+/** 详情头部的关联信息：客户与需求、产品统一收拢到同一区域展示。 */
+const detailCustomer = computed(() => {
+  const id = String(detail.value?.customerId || '')
+  if (!id || id === '0') return null
+  return {
+    name: String(detail.value?.customerName || '未命名客户'),
+    code: String(detail.value?.customerCode || '')
+  }
+})
+const hasDetailRelations = computed(
+  () =>
+    Boolean(detailCustomer.value) ||
+    detailRequirements.value.length > 0 ||
+    detailProducts.value.length > 0
+)
 
 /* ------------------------------ 健康度明细 ------------------------------ */
 const healthDetailVisible = ref(false)
@@ -1829,6 +1911,7 @@ const openCreate = () => {
     customerId: '',
     summary: '',
     requirementIds: [],
+    productIds: [],
     contractAmount: 0,
     planHours: 0,
     planStart: '',
@@ -1851,9 +1934,12 @@ const openCreate = () => {
   requirementOptions.value = []
   requirementPicked.value = {}
   requirementCustomerLocked.value = false
+  productOptions.value = []
+  productPicked.value = {}
   // 普通业务角色没有客户/商机查看权限：不请求客户与原始需求下拉，避免开窗即报 403
   if (canViewCustomers.value) void loadCustomers()
   if (canViewRequirements.value) void searchRequirements()
+  if (canViewProducts.value) void searchProducts()
   createVisible.value = true
 }
 
@@ -1875,6 +1961,13 @@ const openSetup = async () => {
   )
   requirementOptions.value = [...requirementBriefs]
   const requirementIds = requirementBriefs.map((item) => item.id)
+  const productBriefs = ((detail.value?.products || []) as any[]).map((item) => ({
+    id: String(item.id),
+    label: productOptionLabel(item)
+  }))
+  productPicked.value = Object.fromEntries(productBriefs.map((item) => [item.id, item]))
+  productOptions.value = [...productBriefs]
+  const productIds = productBriefs.map((item) => item.id)
 
   const customerId = String(detail.value.customerId || '')
   if (customerId && !customerOptions.value.some((item) => item.id === customerId)) {
@@ -1932,6 +2025,7 @@ const openSetup = async () => {
     customerId,
     summary: String(detail.value.summary || ''),
     requirementIds,
+    productIds,
     contractAmount: Number(detail.value.contractAmount || 0),
     planHours: Number(detail.value.planHours || 0),
     planStart: String(detail.value.planStart || ''),
@@ -2028,6 +2122,7 @@ const saveSetup = async (approve: boolean) => {
       summary: String(createForm.value.summary || '').trim(),
       customerId: createForm.value.customerId || 0,
       requirementIds: (createForm.value.requirementIds || []).map(String),
+      productIds: (createForm.value.productIds || []).map(String),
       deptId: createForm.value.deptId || 0,
       contractAmount: Number(createForm.value.contractAmount || 0),
       planHours: Number(createForm.value.planHours || 0),
@@ -2143,6 +2238,7 @@ const doCreate = async () => {
     customerId: createForm.value.customerId || null,
     summary: String(createForm.value.summary || '').trim(),
     requirementIds: (createForm.value.requirementIds || []).map(String),
+    productIds: (createForm.value.productIds || []).map(String),
     contractAmount: Number(createForm.value.contractAmount || 0),
     planHours: Number(createForm.value.planHours || 0),
     planStart: createForm.value.planStart || null,
@@ -2414,6 +2510,7 @@ const basicForm = ref<{
   summary: string
   customerId: string
   requirementIds: string[]
+  productIds: string[]
   deptId: string | number
   contractAmount: number
   planHours: number
@@ -2424,6 +2521,7 @@ const basicForm = ref<{
   summary: '',
   customerId: '',
   requirementIds: [],
+  productIds: [],
   deptId: '',
   contractAmount: 0,
   planHours: 0,
@@ -2504,6 +2602,49 @@ watch(
   },
   { deep: true }
 )
+/** 编辑弹窗的关联产品：与新建项目同一套远程搜索，保存时仅提交变更项。 */
+const basicProductOptions = ref<ProductOption[]>([])
+const basicProductPicked = ref<Record<string, ProductOption>>({})
+const basicProductLoading = ref(false)
+const basicInitialProductIds = ref<string[]>([])
+const searchBasicProducts = async (keyword = '') => {
+  basicProductLoading.value = true
+  const picked = Object.values(basicProductPicked.value)
+  try {
+    const data = await listProducts({
+      pageNum: 1,
+      pageSize: 20,
+      keyword: String(keyword || '').trim() || undefined
+    })
+    const options = ((data?.list || []) as any[]).map((item) => ({
+      id: String(item.id),
+      label: productOptionLabel(item)
+    }))
+    basicProductOptions.value = [
+      ...picked.filter((item) => !options.some((row) => row.id === item.id)),
+      ...options
+    ]
+  } catch {
+    basicProductOptions.value = picked
+  } finally {
+    basicProductLoading.value = false
+  }
+}
+watch(
+  () => basicForm.value.productIds,
+  (ids: string[]) => {
+    const next: Record<string, ProductOption> = {}
+    for (const raw of ids || []) {
+      const id = String(raw)
+      next[id] =
+        basicProductOptions.value.find((item) => item.id === id) ||
+        basicProductPicked.value[id] || { id, label: id }
+    }
+    basicProductPicked.value = next
+  },
+  { deep: true }
+)
+
 /* 项目级「自动通知」开关：关闭后该项目不再排队立项/审批/状态变更等邮件 */
 const notifySaving = ref(false)
 const toggleNotify = async (value: any) => {
@@ -2542,11 +2683,22 @@ const openBasic = async () => {
     resolvedRequirementIds.length === storedRequirementIds.length
       ? resolvedRequirementIds
       : storedRequirementIds
+  const productBriefs = ((detail.value?.products || []) as any[]).map((item) => ({
+    id: String(item.id),
+    label: productOptionLabel(item)
+  }))
+  basicProductPicked.value = Object.fromEntries(productBriefs.map((item) => [item.id, item]))
+  basicProductOptions.value = [...productBriefs]
+  const storedProductIds = ((detail.value?.productIds || []) as unknown[]).map(String)
+  const resolvedProductIds = productBriefs.map((item) => item.id)
+  const productIds =
+    resolvedProductIds.length === storedProductIds.length ? resolvedProductIds : storedProductIds
   basicForm.value = {
     projectName: String(detail.value.projectName || ''),
     summary: String(detail.value.summary || ''),
     customerId: String(detail.value.customerId || ''),
     requirementIds,
+    productIds,
     deptId: String(detail.value.deptId || ''),
     contractAmount: Number(detail.value.contractAmount || 0),
     planHours: Number(detail.value.planHours || 0),
@@ -2554,10 +2706,12 @@ const openBasic = async () => {
     planEnd: String(detail.value.planEnd || '')
   }
   basicInitialRequirementIds.value = requirementIds.slice()
+  basicInitialProductIds.value = productIds.slice()
   basicInitialCustomerId.value = basicForm.value.customerId
   basicVisible.value = true
   // 先拉一次默认列表：否则未输入关键词时远程下拉只有「无数据」
   void searchBasicRequirements()
+  if (canViewProducts.value) void searchBasicProducts()
   // 客户列表可能分页截断或当前账号无 CRM 权限：补一条占位，避免把已关联客户显示成裸 ID
   const customerId = basicForm.value.customerId
   if (customerId && !customerOptions.value.some((item) => item.id === customerId)) {
@@ -2578,6 +2732,7 @@ const saveBasic = async () => {
     summary,
     customerId,
     requirementIds,
+    productIds,
     deptId,
     contractAmount,
     planHours,
@@ -2608,6 +2763,10 @@ const saveBasic = async () => {
     // 需求和客户只在真的改过时提交：ID 是雪花号，按字符串传，避免历史脏数据被再次回写
     if (nextRequirements.join(',') !== basicInitialRequirementIds.value.join(',')) {
       payload.requirementIds = nextRequirements
+    }
+    const nextProducts = (productIds || []).map(String)
+    if (nextProducts.join(',') !== basicInitialProductIds.value.join(',')) {
+      payload.productIds = nextProducts
     }
     if (String(customerId || '') !== basicInitialCustomerId.value) {
       payload.customerId = customerId || 0
@@ -3865,6 +4024,29 @@ onUnmounted(() => {
                 />
               </el-select>
             </div>
+            <div v-if="canViewProducts" class="field">
+              <label>关联产品<span class="optional">可多选</span></label>
+              <el-select
+                v-model="createForm.productIds"
+                multiple
+                filterable
+                remote
+                reserve-keyword
+                collapse-tags
+                collapse-tags-tooltip
+                :remote-method="searchProducts"
+                :loading="productLoading"
+                placeholder="输入产品名称 / 编码搜索"
+                @visible-change="(visible: boolean) => visible && searchProducts()"
+              >
+                <el-option
+                  v-for="item in productOptions"
+                  :key="item.id"
+                  :label="item.label"
+                  :value="item.id"
+                />
+              </el-select>
+            </div>
             <div v-if="canViewCustomers" class="field">
               <label>
                 关联客户
@@ -4201,6 +4383,29 @@ onUnmounted(() => {
             />
           </el-select>
         </div>
+        <div v-if="canViewProducts" class="field">
+          <label>关联产品<span class="optional">可多选</span></label>
+          <el-select
+            v-model="basicForm.productIds"
+            multiple
+            filterable
+            remote
+            reserve-keyword
+            collapse-tags
+            collapse-tags-tooltip
+            :remote-method="searchBasicProducts"
+            :loading="basicProductLoading"
+            placeholder="输入产品名称 / 编码搜索"
+            @visible-change="(visible: boolean) => visible && searchBasicProducts()"
+          >
+            <el-option
+              v-for="item in basicProductOptions"
+              :key="item.id"
+              :label="item.label"
+              :value="item.id"
+            />
+          </el-select>
+        </div>
         <div class="field">
           <label>
             关联客户
@@ -4511,10 +4716,6 @@ onUnmounted(() => {
               >
                 已停用
               </el-tag>
-              <template v-if="detail.customerId">
-                · 客户 {{ detail.customerName || '未命名客户'
-                }}<template v-if="detail.customerCode">（{{ detail.customerCode }}）</template>
-              </template>
               <template v-if="latestApprovalLog">
                 ·
                 <el-popover placement="bottom-start" :width="360" trigger="hover">
@@ -4546,20 +4747,69 @@ onUnmounted(() => {
               </template>
             </p>
             <p v-if="detail.summary" class="detail-summary">{{ detail.summary }}</p>
-            <div v-if="detailRequirements.length" class="detail-requirements">
-              <span class="req-label">关联需求</span>
-              <el-tag
-                v-for="item in visibleDetailRequirements"
-                :key="String(item.id)"
-                size="small"
-                type="info"
-                :title="`${item.reqName || '未命名需求'}（${item.reqCode || '—'}）· 客户 ${item.customerName || '—'}`"
-              >
-                {{ requirementTagText(item) }}
-              </el-tag>
-              <el-tooltip v-if="extraDetailRequirements.length" :content="extraDetailRequirementNames">
-                <el-tag size="small" type="info">+{{ extraDetailRequirements.length }}</el-tag>
-              </el-tooltip>
+            <div v-if="hasDetailRelations" class="detail-relations">
+              <div v-if="detailCustomer" class="detail-relation-row">
+                <span class="relation-label">关联客户</span>
+                <div class="relation-tags">
+                  <el-tag
+                    size="small"
+                    type="info"
+                    effect="plain"
+                    class="relation-tag"
+                    :title="`${detailCustomer.name}${detailCustomer.code ? `（${detailCustomer.code}）` : ''}`"
+                  >
+                    {{ detailCustomer.name
+                    }}<template v-if="detailCustomer.code">（{{ detailCustomer.code }}）</template>
+                  </el-tag>
+                </div>
+              </div>
+              <div v-if="detailRequirements.length" class="detail-relation-row">
+                <span class="relation-label">关联需求</span>
+                <div class="relation-tags">
+                  <el-tag
+                    v-for="item in visibleDetailRequirements"
+                    :key="String(item.id)"
+                    size="small"
+                    type="info"
+                    effect="plain"
+                    class="relation-tag"
+                    :title="`${item.reqName || '未命名需求'}（${item.reqCode || '—'}）· 客户 ${item.customerName || '—'}`"
+                  >
+                    {{ requirementTagText(item) }}
+                  </el-tag>
+                  <el-tooltip
+                    v-if="extraDetailRequirements.length"
+                    :content="extraDetailRequirementNames"
+                  >
+                    <el-tag size="small" type="info" effect="plain">
+                      +{{ extraDetailRequirements.length }}
+                    </el-tag>
+                  </el-tooltip>
+                </div>
+              </div>
+              <div v-if="detailProducts.length" class="detail-relation-row">
+                <span class="relation-label">关联产品</span>
+                <div class="relation-tags">
+                  <el-tag
+                    v-for="item in visibleDetailProducts"
+                    :key="String(item.id)"
+                    size="small"
+                    type="info"
+                    effect="plain"
+                    class="relation-tag"
+                    :title="`${item.productName || '未命名产品'}（${item.productCode || '—'}）${
+                      item.status === 'INACTIVE' ? ' · 停用' : ''
+                    }`"
+                  >
+                    {{ productTagText(item) }}
+                  </el-tag>
+                  <el-tooltip v-if="extraDetailProducts.length" :content="extraDetailProductNames">
+                    <el-tag size="small" type="info" effect="plain">
+                      +{{ extraDetailProducts.length }}
+                    </el-tag>
+                  </el-tooltip>
+                </div>
+              </div>
             </div>
           </div>
           <!-- 第一行：项目设置（编辑信息 / 自动通知）；第二行：状态流转按钮（用 ops-break 强制换行） -->
@@ -7834,18 +8084,53 @@ onUnmounted(() => {
   color: var(--pms-text-2);
 }
 
-/* 关联需求标签行：最多 3 条 + N，避免头部被长名称撑开 */
-.detail-requirements {
+/* 关联信息统一区域：客户 / 需求 / 产品同一标签样式，最多 3 条 + N */
+.detail-relations {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 6px;
   margin-top: 8px;
   font-size: 12px;
 }
 
-.detail-requirements .req-label {
+.detail-relation-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detail-relations .relation-label {
+  flex: 0 0 56px;
+  line-height: 22px;
   color: var(--pms-text-3);
+  white-space: nowrap;
+}
+
+.detail-relations .relation-tags {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.detail-relations :deep(.relation-tag) {
+  max-width: 480px;
+}
+
+.detail-relations :deep(.relation-tag .el-tag__content) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .detail-relations :deep(.relation-tag) {
+    max-width: 220px;
+  }
 }
 
 .metrics {

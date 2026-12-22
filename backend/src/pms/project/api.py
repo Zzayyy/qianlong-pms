@@ -295,6 +295,8 @@ class ProjectIn(BaseModel):
     remark: str = ""
     #: 关联的原始需求（CRM `t_crm_requirement`），可选、可多条
     requirementIds: list[int] = Field(default_factory=list)
+    #: 关联的产品档案（CRM `t_crm_product`），可选、可多条
+    productIds: list[int] = Field(default_factory=list)
     members: list[MemberIn] = Field(default_factory=list)
     stages: list[ProjectStageIn] = Field(default_factory=list)
     directorIds: list[int] = Field(default_factory=list)
@@ -321,6 +323,8 @@ class ProjectBasicIn(BaseModel):
     customerId: int | None = Field(default=None, ge=0)
     #: 关联原始需求；不传表示不修改，传空列表表示清空
     requirementIds: list[int] | None = None
+    #: 关联产品；不传表示不修改，传空列表表示清空
+    productIds: list[int] | None = None
     deptId: int | None = Field(default=None, ge=0)
     contractAmount: float | None = Field(default=None, ge=0)
     # 项目级预计工时（小时）：填了就用它，详情卡片按「预计 / 实际」展示
@@ -363,6 +367,7 @@ class ProjectSetupIn(BaseModel):
     summary: str = Field(default="", max_length=200)
     customerId: int | None = Field(default=None, ge=0)
     requirementIds: list[int] = Field(default_factory=list)
+    productIds: list[int] = Field(default_factory=list)
     deptId: int = Field(default=0, ge=0)
     contractAmount: float = Field(default=0, ge=0)
     planHours: float = Field(default=0, ge=0)
@@ -545,6 +550,7 @@ async def create_project(
         plan_end=body.planEnd,
         remark=body.remark,
         requirement_ids=body.requirementIds,
+        product_ids=body.productIds,
         members=[item.model_dump() for item in body.members],
         stages=[item.model_dump() for item in body.stages],
         director_ids=body.directorIds,
@@ -842,6 +848,9 @@ async def project_detail(
     requirement_ids = await service.requirement_ids_of(session, project_id)
     data["requirementIds"] = requirement_ids
     data["requirements"] = await service.requirement_briefs(session, requirement_ids)
+    product_ids = await service.product_ids_of(session, project_id)
+    data["productIds"] = product_ids
+    data["products"] = await service.product_briefs(session, product_ids)
     # 客户名称直接下发，避免前端依赖 CRM 客户列表（分页截断 / 无权限时显示裸 ID）
     customer_name = ""
     customer_code = ""
@@ -947,6 +956,7 @@ async def update_project(
         summary=body.summary,
         customer_id=body.customerId,
         requirement_ids=body.requirementIds,
+        product_ids=body.productIds,
         dept_id=body.deptId,
         contract_amount=body.contractAmount,
         plan_hours=body.planHours,
@@ -978,6 +988,7 @@ async def setup_project(
         summary=body.summary,
         customer_id=body.customerId,
         requirement_ids=body.requirementIds,
+        product_ids=body.productIds,
         dept_id=body.deptId,
         contract_amount=body.contractAmount,
         plan_hours=body.planHours,

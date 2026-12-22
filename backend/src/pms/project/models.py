@@ -114,6 +114,19 @@ class PrjRequirement(Base, CommonMixin):
     requirement_id: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class PrjProduct(Base, CommonMixin):
+    """项目关联的产品档案 `t_prj_product`。
+
+    一个项目可关联多个产品（交付范围），关联在立项/编辑时维护；
+    产品档案在 CRM（`t_crm_product`）。
+    """
+
+    __tablename__ = "t_prj_product"
+
+    project_id: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
+    product_id: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class PrjStage(Base, CommonMixin):
     """项目阶段 `t_prj_stage`。"""
 

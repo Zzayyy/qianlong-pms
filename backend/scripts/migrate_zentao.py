@@ -87,6 +87,7 @@ CLEAR_TABLES = [
     "t_prj_director",
     "t_prj_member",
     "t_prj_milestone",
+    "t_prj_product",
     "t_prj_project",
     "t_prj_requirement",
     "t_prj_risk",

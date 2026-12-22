@@ -28,6 +28,7 @@ from pms.project.models import (
     PrjDirector,
     PrjMember,
     PrjMilestone,
+    PrjProduct,
     PrjProject,
     PrjRequirement,
     PrjRisk,
@@ -529,6 +530,88 @@ async def requirement_customer_id(
     return customers.pop() if customers else 0
 
 
+async def replace_products(
+    session: AsyncSession, project_id: int, product_ids: list[int] | None
+) -> list[int]:
+    """整体覆盖项目的关联产品（去重、忽略非正数 id）。"""
+    ids: list[int] = []
+    for item in product_ids or []:
+        value = int(item or 0)
+        if value > 0 and value not in ids:
+            ids.append(value)
+    if ids:
+        from pms.crm.models import CrmProduct
+
+        existing = set(
+            (
+                await session.execute(
+                    select(CrmProduct.id).where(
+                        CrmProduct.id.in_(ids), CrmProduct.deleted == 0
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        missing = [item for item in ids if item not in existing]
+        if missing:
+            raise BizRuleError("关联的产品不存在，请重新选择")
+    await session.execute(delete(PrjProduct).where(PrjProduct.project_id == project_id))
+    for product_id in ids:
+        session.add(PrjProduct(project_id=project_id, product_id=product_id))
+    await session.flush()
+    return ids
+
+
+async def product_ids_of(session: AsyncSession, project_id: int) -> list[int]:
+    """项目已关联的产品 id 列表。"""
+    rows = await session.execute(
+        select(PrjProduct.product_id).where(PrjProduct.project_id == project_id)
+    )
+    return [int(value) for value in rows.scalars().all()]
+
+
+async def product_briefs(
+    session: AsyncSession, product_ids: list[int] | None
+) -> list[dict[str, object]]:
+    """产品简要信息（编码 / 名称 / 状态 / 来源），按传入 id 顺序返回。"""
+    ids = [int(item) for item in product_ids or [] if int(item or 0) > 0]
+    if not ids:
+        return []
+    from pms.crm.models import CrmProduct
+
+    rows = await session.execute(
+        select(
+            CrmProduct.id,
+            CrmProduct.product_code,
+            CrmProduct.product_name,
+            CrmProduct.status,
+            CrmProduct.source,
+        ).where(CrmProduct.id.in_(ids), CrmProduct.deleted == 0)
+    )
+    briefs = {
+        int(product_id): {
+            "id": int(product_id),
+            "productCode": str(code or ""),
+            "productName": str(name or ""),
+            "status": str(status or ""),
+            "source": str(source or "LOCAL"),
+        }
+        for product_id, code, name, status, source in rows.all()
+    }
+    return [briefs[item] for item in ids if item in briefs]
+
+
+def product_text(briefs: list[dict[str, object]]) -> str:
+    """产品列表转变更留痕文案（编码优先，缺编码用名称）。"""
+    if not briefs:
+        return "—"
+    return "、".join(
+        str(item.get("productCode") or item.get("productName") or item.get("id"))
+        for item in briefs
+    )
+
+
 async def create_project(
     session: AsyncSession,
     context: AuthContext,
@@ -548,6 +631,7 @@ async def create_project(
     plan_end: str | None = None,
     remark: str = "",
     requirement_ids: list[int] | None = None,
+    product_ids: list[int] | None = None,
     members: list[dict[str, object]] | None = None,
     stages: list[dict[str, object]] | None = None,
     director_ids: list[int] | None = None,
@@ -601,6 +685,8 @@ async def create_project(
     await session.flush()
     if requirement_ids:
         await replace_requirements(session, project.id, requirement_ids)
+    if product_ids:
+        await replace_products(session, project.id, product_ids)
     if pm_id:
         await ensure_member(session, project.id, pm_id, 0, role_in_project="PM")
         await notice_service.create_assignment_notice(
@@ -664,6 +750,7 @@ async def update_project_basic(
     summary: str | None = None,
     customer_id: int | None = None,
     requirement_ids: list[int] | None = None,
+    product_ids: list[int] | None = None,
     dept_id: int | None = None,
     contract_amount: float | None = None,
     plan_hours: float | None = None,
@@ -690,6 +777,9 @@ async def update_project_basic(
     before_customer = await _customer_label(session, project.customer_id)
     before_requirements = await requirement_briefs(
         session, await requirement_ids_of(session, project_id)
+    )
+    before_products = await product_briefs(
+        session, await product_ids_of(session, project_id)
     )
     before_dept = await _dept_label(session, project.dept_id)
     before_amount = _money_text(project.contract_amount)
@@ -723,6 +813,8 @@ async def update_project_basic(
         if customer_id:
             await _ensure_customer(session, customer_id)
         project.customer_id = customer_id or None
+    if product_ids is not None:
+        await replace_products(session, project_id, product_ids)
     if dept_id is not None:
         project.dept_id = dept_id or await default_dept_id(session)
     if contract_amount is not None:
@@ -740,6 +832,9 @@ async def update_project_basic(
     after_requirements = await requirement_briefs(
         session, await requirement_ids_of(session, project_id)
     )
+    after_products = await product_briefs(
+        session, await product_ids_of(session, project_id)
+    )
     await _log_inline(
         session,
         project_id=project_id,
@@ -753,6 +848,11 @@ async def update_project_basic(
                 "关联需求",
                 requirement_text(before_requirements),
                 requirement_text(after_requirements),
+            ),
+            (
+                "关联产品",
+                product_text(before_products),
+                product_text(after_products),
             ),
             ("关联客户", before_customer, await _customer_label(session, project.customer_id)),
             ("所属部门", before_dept, await _dept_label(session, project.dept_id)),
@@ -771,6 +871,9 @@ async def _setup_snapshot(session: AsyncSession, project_id: int) -> dict[str, s
     project = await _get_project(session, project_id)
     requirement_items = await requirement_briefs(
         session, await requirement_ids_of(session, project_id)
+    )
+    product_items = await product_briefs(
+        session, await product_ids_of(session, project_id)
     )
     members = await list_members(session, project_id)
     member_texts: list[str] = []
@@ -791,6 +894,7 @@ async def _setup_snapshot(session: AsyncSession, project_id: int) -> dict[str, s
         "项目名称": project.project_name,
         "简要说明": project.summary or "",
         "关联需求": requirement_text(requirement_items),
+        "关联产品": product_text(product_items),
         "关联客户": await _customer_label(session, project.customer_id),
         "所属部门": await _dept_label(session, project.dept_id),
         "合同金额": _money_text(project.contract_amount),
@@ -812,6 +916,7 @@ async def setup_project(
     summary: str,
     customer_id: int | None,
     requirement_ids: list[int],
+    product_ids: list[int] | None = None,
     dept_id: int,
     contract_amount: float,
     plan_hours: float,
@@ -863,6 +968,7 @@ async def setup_project(
             summary=summary,
             customer_id=customer_id or 0,
             requirement_ids=requirement_ids,
+            product_ids=product_ids,
             dept_id=dept_id,
             contract_amount=contract_amount,
             plan_hours=plan_hours,
@@ -986,6 +1092,7 @@ async def setup_project(
         "项目名称",
         "简要说明",
         "关联需求",
+        "关联产品",
         "关联客户",
         "所属部门",
         "合同金额",
