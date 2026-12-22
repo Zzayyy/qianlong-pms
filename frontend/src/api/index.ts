@@ -854,7 +854,7 @@ export const deleteWeeklyPrompt = (id: string) =>
 export const copyWeeklyPrompt = (id: string, data: { deptId: string | number; name?: string }) =>
   post<{ id: string }>(`/weekly-prompts/${id}/copy`, data)
 
-/* ------------------------------ 消息通知 ------------------------------ */
+/* ------------------------------ 我的消息 ------------------------------ */
 
 export interface NoticeItem {
   id: string

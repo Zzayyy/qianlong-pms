@@ -204,8 +204,16 @@ const navSections: NavSection[] = [
       { path: '/weeklies', label: '周报总结', icon: FileText, permission: 'weekly:view', allPermissions: ['worklog:create'] },
       { path: '/weekly-summary', label: '周报统计', icon: ClipboardList, permission: 'weekly:summary:view' },
       // 提示词配置：管理员/PMO 管全公司默认，部门领导管本部门
-      { path: '/weekly-prompts', label: '周报提示词', icon: Settings2, permission: 'weekly:prompt:manage' },
-      { path: '/messages', label: '消息通知', icon: Bell }
+      { path: '/weekly-prompts', label: '周报提示词', icon: Settings2, permission: 'weekly:prompt:manage' }
+    ]
+  },
+  {
+    key: 'message',
+    label: '消息',
+    items: [
+      // 个人收件箱统一放一组：站内消息与系统邮件常显，无需配置权限
+      { path: '/messages', label: '我的消息', icon: Bell },
+      { path: '/my-mails', label: '我的邮件', icon: Mail }
     ]
   },
   {
@@ -217,20 +225,13 @@ const navSections: NavSection[] = [
     ]
   },
   {
-    key: 'mail',
-    label: '邮件',
-    items: [
-      // 个人邮件箱：每人只看发给自己的系统邮件，与管理员「邮件中心」分离
-      { path: '/my-mails', label: '我的邮件', icon: Mail },
-      { path: '/mail', label: '邮件中心', icon: Mail, permission: 'sys:config' }
-    ]
-  },
-  {
     key: 'system',
     label: '系统',
     items: [
       { path: '/roles', label: '角色权限', icon: ShieldCheck, permission: 'org:role:view' },
       { path: '/configs', label: '规则参数', icon: SlidersHorizontal, permission: 'sys:config' },
+      // 邮件中心是系统级配置（模板 / 发送记录 / 自动邮件），与个人「我的邮件」分开归类
+      { path: '/mail', label: '邮件中心', icon: Mail, permission: 'sys:config' },
       { path: '/audit', label: '审计留痕', icon: ScrollText, permission: 'sys:log:view' }
     ]
   }
@@ -935,14 +936,14 @@ const markAllNotices = async () => {
                 :hidden="unreadCount === 0"
                 class="notice-badge"
               >
-                <button type="button" class="icon-btn" aria-label="消息通知">
+                <button type="button" class="icon-btn" aria-label="我的消息">
                   <Bell :size="18" :stroke-width="1.75" />
                 </button>
               </el-badge>
             </template>
             <div class="notice-panel">
               <div class="notice-head">
-                <b>消息通知</b>
+                <b>我的消息</b>
                 <span v-if="unreadCount" class="notice-unread">未读 {{ unreadCount }}</span>
                 <el-button
                   v-if="unreadCount"
