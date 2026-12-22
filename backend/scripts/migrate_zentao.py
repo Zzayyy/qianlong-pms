@@ -81,6 +81,7 @@ CLEAR_TABLES = [
     "t_iss_issue_log",
     "t_iss_overdue_mail",
     "t_prj_alert_mute",
+    "t_prj_approval_log",
     "t_prj_attachment",
     "t_prj_baseline",
     "t_prj_director",
@@ -255,7 +256,7 @@ def map_project_status(raw: str | None) -> str:
         "suspended": "SUSPENDED",
         "wait": "APPROVED",
         "closed": "CLOSED",
-    }.get((raw or "").strip(), "DRAFT")
+    }.get((raw or "").strip(), "APPROVED")
 
 
 def map_bug_severity(raw: object) -> str:
@@ -822,7 +823,7 @@ def main() -> None:
                 (staff_role_id, now, now),
             )
         perm_codes = (
-            "org:dept:view", "org:user:view", "crm:customer:view", "crm:opp:view",
+            "crm:customer:view", "crm:opp:view",
             "crm:product:view", "project:create", "project:view", "change:view", "issue:view",
             "worklog:create", "worklog:view", "weekly:view", "report:view",
         )
@@ -840,6 +841,20 @@ def main() -> None:
                 )
         role_by_code["STAFF"] = staff_role_id
         target.commit()
+
+    # 组织管理菜单已从业务角色收回：兜底 STAFF 角色（含历史已存在）也同步清理查看权限
+    with target.cursor() as cur:
+        cur.execute(
+            """UPDATE t_sys_role_permission rp
+               JOIN t_sys_role r ON r.id=rp.role_id AND r.deleted=0
+               JOIN t_sys_permission p ON p.id=rp.perm_id AND p.deleted=0
+               SET rp.deleted=1, rp.update_time=%s
+               WHERE r.role_code='STAFF'
+                 AND p.perm_code IN ('org:dept:view','org:user:view')
+                 AND rp.deleted=0""",
+            (now,),
+        )
+    target.commit()
 
     print("[3/11] 迁移部门 ...", flush=True)
     dept_map: dict[int, int] = {}
