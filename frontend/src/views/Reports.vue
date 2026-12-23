@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Building2,
   CalendarClock,
   CirclePlay,
+  Filter as FilterIcon,
   FolderKanban,
   Gauge,
   NotebookPen,
@@ -168,9 +169,17 @@ const filteredProjects = computed(() => {
     return String(row.projectName || '').toLowerCase().includes(kw)
   })
 })
+const projectListRef = ref<HTMLElement | null>(null)
 const toggleFilter = (key?: string) => {
   if (!key) return
-  filterKey.value = filterKey.value === key ? '' : key
+  const active = filterKey.value === key
+  filterKey.value = active ? '' : key
+  // 项目明细在页面下方，切到筛选后滚动过去，避免点了看起来没反应
+  if (!active) {
+    nextTick(() => {
+      projectListRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
 }
 
 /** 项目明细分页：部门下项目多时避免一屏拉太长，筛选后回到第一页。 */
@@ -486,10 +495,24 @@ const kpis = computed<KpiItem[]>(() => [
     filter: 'DELAYED'
   },
   {
+    key: 'riskOpen',
+    label: '开放风险',
+    icon: ShieldAlert,
+    tone: 'danger',
+    value: num(summary.value.riskOpen),
+    filter: 'RISK'
+  },
+  {
     key: 'avgProgress',
     label: '平均进度',
     icon: Gauge,
     value: `${num(summary.value.avgProgress, 1)}%`
+  },
+  {
+    key: 'avgLogFillRate',
+    label: '日志填写率',
+    icon: NotebookPen,
+    value: `${num(summary.value.avgLogFillRate, 1)}%`
   },
   {
     key: 'meetingLogCount',
@@ -503,20 +526,6 @@ const kpis = computed<KpiItem[]>(() => [
     label: '会议工时',
     icon: Timer,
     value: `${num(meeting.value.hours, 1)}h`
-  },
-  {
-    key: 'riskOpen',
-    label: '开放风险',
-    icon: ShieldAlert,
-    tone: 'danger',
-    value: num(summary.value.riskOpen),
-    filter: 'RISK'
-  },
-  {
-    key: 'avgLogFillRate',
-    label: '日志填写率',
-    icon: NotebookPen,
-    value: `${num(summary.value.avgLogFillRate, 1)}%`
   }
 ])
 
@@ -696,8 +705,19 @@ onMounted(async () => {
           `tone-${item.tone || 'default'}`,
           { 'is-clickable': Boolean(item.filter), 'is-active': item.filter && filterKey === item.filter }
         ]"
+        :title="
+          item.filter
+            ? filterKey === item.filter
+              ? '点击取消筛选'
+              : '点击筛选下方项目明细'
+            : undefined
+        "
         @click="toggleFilter(item.filter)"
       >
+        <span v-if="item.filter" class="kpi-hint">
+          <FilterIcon :size="11" :stroke-width="2" />
+          {{ filterKey === item.filter ? '已筛选' : '筛选' }}
+        </span>
         <span class="kpi-icon">
           <component :is="item.icon" :size="16" :stroke-width="1.75" />
         </span>
@@ -882,7 +902,7 @@ onMounted(async () => {
       </article>
     </div>
 
-    <div class="pms-card">
+    <div ref="projectListRef" class="pms-card project-detail-card">
       <h3>
         项目明细
         <span class="card-note">风险优先排序，点击查看项目看板</span>
@@ -1284,7 +1304,8 @@ onMounted(async () => {
   transition:
     border-color 0.18s ease,
     box-shadow 0.18s ease,
-    background-color 0.18s ease;
+    background-color 0.18s ease,
+    transform 0.18s ease;
 }
 
 .kpi:hover {
@@ -1294,7 +1315,36 @@ onMounted(async () => {
 
 /* 可点击的 KPI（进行中 / 延期 / 开放风险）→ 联动下方项目明细 */
 .kpi.is-clickable {
+  position: relative;
   cursor: pointer;
+  border-color: #d8e4fb;
+  background: linear-gradient(180deg, #f7faff 0%, #ffffff 72%);
+}
+
+.kpi.is-clickable:hover {
+  border-color: #a9c2fb;
+  background: #f5f9ff;
+  box-shadow: 0 6px 16px rgba(53, 109, 243, 0.1);
+  transform: translateY(-1px);
+}
+
+.kpi-hint {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
 }
 
 .kpi.is-active {
@@ -1303,7 +1353,23 @@ onMounted(async () => {
   box-shadow: inset 0 0 0 1px var(--pms-primary);
 }
 
+.kpi.is-clickable.is-active:hover {
+  border-color: var(--pms-primary);
+  background: #f2f7ff;
+  box-shadow: inset 0 0 0 1px var(--pms-primary);
+  transform: none;
+}
+
+.kpi.is-active .kpi-hint {
+  background: var(--pms-primary);
+  color: #fff;
+}
+
 /* ---------------- 项目明细工具栏 ---------------- */
+.project-detail-card {
+  scroll-margin-top: 72px;
+}
+
 .table-toolbar {
   display: flex;
   align-items: center;

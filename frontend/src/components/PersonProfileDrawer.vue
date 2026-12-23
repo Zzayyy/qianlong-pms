@@ -59,7 +59,6 @@ const openFull = () => {
     </div>
     <template #footer>
       <el-button type="primary" plain @click="openFull">打开完整画像</el-button>
-      <el-button @click="visible = false">关闭</el-button>
     </template>
   </el-drawer>
 </template>

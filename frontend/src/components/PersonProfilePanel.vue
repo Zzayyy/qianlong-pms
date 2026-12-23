@@ -442,6 +442,11 @@ const recentIssues = computed<RecentIssue[]>(() => {
     .slice(0, 5)
 })
 
+/** 抽屉摘要：最近 5 条可见工作日志。 */
+const recentWorklogs = computed<PersonWorklog[]>(() =>
+  (data.value?.worklogs?.items ?? []).slice(0, 5)
+)
+
 type TrendRow = PersonProfile['trend'][number]
 
 const trendSeries = computed(() => {
@@ -744,11 +749,9 @@ const projectOption = computed(() => {
               </template>
             </el-table-column>
             <el-table-column label="问题" min-width="170" show-overflow-tooltip>
-              <template #default="{ row }">
-                <div class="profile-issue-title">{{ row.title }}</div>
-                <div class="profile-project-meta">{{ row.issueNo }}</div>
-              </template>
+              <template #default="{ row }">{{ row.title }}</template>
             </el-table-column>
+            <el-table-column prop="issueNo" label="编号" width="112" />
             <el-table-column label="状态" width="82">
               <template #default="{ row }">
                 <el-tag :type="issueStatusMeta(row.status).type" size="small">
@@ -763,8 +766,46 @@ const projectOption = computed(() => {
           <el-empty v-else description="区间内没有负责的问题" :image-size="50" />
         </section>
 
+        <section v-if="data.worklogs" class="pd-section">
+          <h4>
+            最近日志
+            <span class="card-note">
+              区间内共 {{ data.worklogs.total }} 条{{
+                data.worklogs.effectiveOnly ? ' · 仅展示已生效' : ''
+              }}
+            </span>
+          </h4>
+          <el-table
+            v-if="recentWorklogs.length"
+            :data="recentWorklogs"
+            size="small"
+            max-height="230"
+          >
+            <el-table-column label="日期" width="78">
+              <template #default="{ row }">{{ shortDate(row.logDate) }}</template>
+            </el-table-column>
+            <el-table-column label="项目 / 类型" min-width="96" show-overflow-tooltip>
+              <template #default="{ row }">{{ logProjectText(row as PersonWorklog) }}</template>
+            </el-table-column>
+            <el-table-column label="工作内容" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.content || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="工时" width="60" align="right">
+              <template #default="{ row }">{{ num(row.totalHours, 1) }}h</template>
+            </el-table-column>
+            <el-table-column label="状态" width="92">
+              <template #default="{ row }">
+                <span class="log-badge" :class="worklogStatusMeta(row.status).tone">
+                  <i aria-hidden="true"></i>{{ worklogStatusMeta(row.status).label }}
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else description="区间内没有可见的工作日志" :image-size="50" />
+        </section>
+
         <p class="profile-note">
-          完整项目和负责 / 解决明细请在独立画像页查看。
+          完整项目、问题与日志明细请在独立画像页查看。
         </p>
       </template>
 
