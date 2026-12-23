@@ -15,6 +15,7 @@ import {
 import { htmlToText } from '@/utils/richText'
 import { ISSUE_REJECT_OPTIONS, ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
 import { useUserStore } from '@/stores/user'
+import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
 import IssueExpectDateDialog from '@/components/IssueExpectDateDialog.vue'
 
@@ -25,7 +26,8 @@ const router = useRouter()
 const store = useUserStore()
 
 /** 类型由路由 meta 决定：/bugs 与 /prod-issues 共用这一个页面。 */
-const issueType = computed(() => String(route.meta.issueType || 'BUG').toUpperCase())
+const mountedIssueType = String(route.meta.issueType || 'BUG').toUpperCase()
+const issueType = computed(() => mountedIssueType)
 const isProd = computed(() => issueType.value === 'PROD')
 const listPath = computed(() => (isProd.value ? '/prod-issues' : '/bugs'))
 const pageTitle = computed(() => (isProd.value ? '生产问题' : 'Bug 列表'))
@@ -220,6 +222,7 @@ const load = async () => {
     })
     rows.value = (data.list || []) as IssueItem[]
     total.value = Number(data.total || 0)
+    markLoaded()
   } finally {
     loading.value = false
   }
@@ -257,6 +260,53 @@ const onSearch = () => {
   page.value.pageNum = 1
   load()
 }
+
+/**
+ * 从工作台 / 工作画像等带参数进入时同步下钻条件（keep-alive 缓存命中也生效）。
+ * 无参数返回（如详情点返回）保持原有筛选与分页不变。
+ */
+const applyRouteQuery = () => {
+  const rawScopeValue = String(route.query.scope || '')
+  scope.value = ['MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScopeValue)
+    ? (rawScopeValue as typeof scope.value)
+    : 'MINE_OWNER'
+  const statusValue = String(route.query.status || '').toUpperCase()
+  filterStatus.value = ['OPEN', 'CLOSED'].includes(statusValue) ? statusValue : ''
+  const personId = String(route.query.personId || '').trim()
+  personFilter.value = personId
+    ? {
+        id: personId,
+        name: String(route.query.personName || ''),
+        mode: route.query.personMode === 'resolved' ? 'resolved' : 'owner'
+      }
+    : null
+}
+
+watch(
+  () => [
+    route.query.scope,
+    route.query.status,
+    route.query.personId,
+    route.query.personName,
+    route.query.personMode
+  ],
+  () => {
+    if (route.path !== listPath.value) return
+    if (!route.query.scope && !route.query.status && !route.query.personId) return
+    keyword.value = ''
+    filterProject.value = ''
+    filterProduct.value = ''
+    filterSeverity.value = ''
+    filterExpect.value = ''
+    sortMode.value = 'default'
+    applyRouteQuery()
+    page.value.pageNum = 1
+    load()
+  }
+)
+
+/** 列表页被 keep-alive 缓存：从详情返回保留筛选分页；超过 60 秒再静默重拉。 */
+const { markLoaded } = useKeepAliveRefresh(load)
 
 /** 切换视角：由我解决时锁定状态为已关闭，切走时把锁定值还原。 */
 const onScopeChange = () => {
@@ -472,16 +522,6 @@ const isNarrow = ref(false)
 const syncWidth = () => {
   isNarrow.value = window.innerWidth <= 768
 }
-
-/** 同一个组件在两个菜单下复用，切换路由时按新类型重查。 */
-watch(issueType, () => {
-  // 驳回来源按类型区分：Bug 的「测试驳回」在生产问题里不存在，先清掉
-  if (!STATUS_FILTERS.value.some((item) => item.value === filterStatus.value)) {
-    filterStatus.value = ''
-  }
-  page.value.pageNum = 1
-  load()
-})
 
 onMounted(async () => {
   syncWidth()

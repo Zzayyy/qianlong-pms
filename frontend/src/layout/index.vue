@@ -335,6 +335,8 @@ const KEEP_ALIVE_VIEWS: Record<string, string> = {
   '/dashboard': 'DashboardPage',
   '/dept-board': 'ReportsPage',
   '/projects': 'ProjectsPage',
+  '/bugs': 'IssuesPage',
+  '/prod-issues': 'IssuesPage',
   '/approvals': 'ApprovalsPage',
   '/changes': 'ChangesPage',
   '/worklogs': 'WorklogsPage',

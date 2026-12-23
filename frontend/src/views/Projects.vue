@@ -81,6 +81,7 @@ import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
 import { setPageTitle } from '@/utils/pageTitle'
+import { goBackOr, notifyPageStale, previousPagePath } from '@/utils/navigation'
 import { bumpProjectData, projectDataVersion } from '@/utils/projectData'
 import { confirmWeeklyOverwrite, mondayOf, toWeekStart, weekLabelOf } from '@/utils/weekly'
 import {
@@ -2328,14 +2329,16 @@ const openDetail = async (row: any, tab?: unknown) => {
   })
 }
 
-/** 返回列表：列表页被 keep-alive 缓存，筛选与分页原样保留；状态流转后先刷新列表行数据。 */
+/** 返回上一页（列表 / 工作台 / 审批等）；直接打开详情时回落项目列表。 */
 const backToList = async () => {
   try {
     await load()
   } catch {
     /* 刷新失败不阻断返回，保留缓存列表，错误提示由请求拦截器统一弹出 */
   }
-  await router.push('/projects')
+  // 从审批列表进入并完成审批后，通知缓存的审批页重新加载
+  if (previousPagePath().split('?')[0] === '/approvals') notifyPageStale('/approvals')
+  goBackOr(router, '/projects')
 }
 
 const pageEl = ref<HTMLElement | null>(null)
@@ -4716,7 +4719,7 @@ onUnmounted(() => {
 
     <div v-if="isDetailView" class="detail-page">
       <div class="detail-bar">
-        <el-button link :icon="ArrowLeft" @click="backToList">返回项目列表</el-button>
+        <el-button link :icon="ArrowLeft" @click="backToList">返回</el-button>
       </div>
 
       <div

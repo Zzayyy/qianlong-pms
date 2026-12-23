@@ -1,11 +1,12 @@
 <script setup lang="ts">
 defineOptions({ name: 'ApprovalsPage' })
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw, Search } from 'lucide-vue-next'
 import { listProjectApprovals, type ProjectApprovalItem } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
+import { PAGE_STALE_EVENT } from '@/utils/navigation'
 
 const route = useRoute()
 const router = useRouter()
@@ -114,7 +115,27 @@ watch(
   }
 )
 
-onMounted(load)
+let stalePending = false
+const onPageStale = (event: Event) => {
+  const target = String((event as CustomEvent<{ path?: string }>).detail?.path || '')
+  if (target !== '/approvals') return
+  if (route.path === '/approvals') {
+    void load()
+    return
+  }
+  stalePending = true
+}
+
+onMounted(() => {
+  window.addEventListener(PAGE_STALE_EVENT, onPageStale)
+  void load()
+})
+onActivated(() => {
+  if (!stalePending) return
+  stalePending = false
+  void load()
+})
+onUnmounted(() => window.removeEventListener(PAGE_STALE_EVENT, onPageStale))
 </script>
 
 <template>

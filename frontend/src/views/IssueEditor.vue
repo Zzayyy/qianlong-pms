@@ -25,6 +25,7 @@ import {
   sanitizeHtml
 } from '@/utils/richText'
 import { useUserStore } from '@/stores/user'
+import { goBackOr } from '@/utils/navigation'
 
 defineOptions({ name: 'IssueEditor' })
 
@@ -541,8 +542,8 @@ watch(
 )
 
 const goBack = () => {
-  if (isEdit.value) router.replace(detailPath(issueId.value))
-  else router.push(listPath.value)
+  // 编辑从详情进入：返回上一页（详情）；新建从列表/工作台进入：返回上一页，直接打开时回落列表
+  goBackOr(router, isEdit.value ? detailPath(issueId.value) : listPath.value)
 }
 
 const closeCurrentTab = inject<() => void>('closeCurrentTab', goBack)
@@ -628,7 +629,12 @@ const save = async () => {
           ? '已提交，稍后会邮件通知负责人'
           : '已提交'
     )
-    router.replace(detailPath(targetId))
+    if (isEdit.value) {
+      // 编辑从详情进入：返回详情页（避免历史栈里留下重复的详情记录）
+      goBackOr(router, detailPath(targetId))
+    } else {
+      router.replace(detailPath(targetId))
+    }
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
   } finally {

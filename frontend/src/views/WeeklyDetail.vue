@@ -14,6 +14,7 @@ import { confirmWeekly, generateWeekly, updateWeekly, weeklyDetail, type WeeklyI
 import WeeklyEditor from '@/components/WeeklyEditor.vue'
 import { useUserStore } from '@/stores/user'
 import { setPageTitle } from '@/utils/pageTitle'
+import { goBackOr } from '@/utils/navigation'
 import { renderMarkdown, stripLeadingTitle } from '@/utils/markdown'
 import { confirmWeeklyOverwrite } from '@/utils/weekly'
 
@@ -104,7 +105,7 @@ const load = async () => {
   }
 }
 
-const backToList = () => router.push(listPath.value)
+const backToList = () => goBackOr(router, listPath.value)
 
 const toggleEdit = () => {
   if (!editing.value) {

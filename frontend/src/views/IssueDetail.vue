@@ -18,6 +18,7 @@ import {
 import { applyImageUrls, inlineImageIds, plainToHtml } from '@/utils/richText'
 import { ISSUE_REJECT_SOURCE, ISSUE_RESOLUTION, dictOf, type DictItem } from '@/utils/dict'
 import { setPageTitle } from '@/utils/pageTitle'
+import { goBackOr } from '@/utils/navigation'
 import { useUserStore } from '@/stores/user'
 import IssueRejectDialog from '@/components/IssueRejectDialog.vue'
 import IssueExpectDateDialog from '@/components/IssueExpectDateDialog.vue'
@@ -222,7 +223,8 @@ const load = async () => {
   }
 }
 
-const backToList = () => router.push(listPath.value)
+/** 返回上一页（列表 / 工作台 / 看板等）；直接打开详情时回落到对应问题列表。 */
+const backToList = () => goBackOr(router, listPath.value)
 /** 编辑走独立页面：描述要能放大贴图标注 */
 const goEdit = () => router.push(`${listPath.value}/${issueId.value}/edit`)
 

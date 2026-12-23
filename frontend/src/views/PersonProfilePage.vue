@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, RefreshCw, UserRound } from 'lucide-vue-next'
 import PersonProfilePanel from '@/components/PersonProfilePanel.vue'
 import { setPageTitle } from '@/utils/pageTitle'
+import { goBackOr } from '@/utils/navigation'
 
 const route = useRoute()
 const router = useRouter()
@@ -61,8 +62,7 @@ const onLoaded = (name: string) => {
 }
 
 const goBack = () => {
-  if (window.history.length > 1) router.back()
-  else router.push('/person-board')
+  goBackOr(router, '/person-board')
 }
 </script>
 
