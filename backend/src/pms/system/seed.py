@@ -232,6 +232,9 @@ ROLE_REVOKES: Final[tuple[tuple[str, str], ...]] = (
     ("DEPT_HEAD", "crm:product:manage"),
     ("SALES", "crm:product:manage"),
     ("PM", "crm:product:manage"),
+    # 客户查看收口到业务角色：纯技术部门领导不需要空客户页签，
+    # 销售部/产品部经理仍通过 SALES / PM 角色保留客户查看权限
+    ("DEPT_HEAD", "crm:customer:view"),
     # 立项审批人收口到 ADMIN / PMO / 公司领导：部门领导不再参与立项审批
     ("DEPT_HEAD", "project:approve"),
     # 组织架构 / 人员管理属系统管理页：部门经理与产品总监不需要，看板与下拉选项不受影响

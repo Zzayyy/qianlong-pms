@@ -84,6 +84,10 @@ const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
 
+/** 客户中心按权限动态命名：无客户查看权限时实际只有原始需求，菜单/页签统一显示「原始需求」。 */
+const navLabel = (path: string, label: string) =>
+  path === '/crm' && !store.has('crm:customer:view') ? '原始需求' : label
+
 /* ---------------- 顶栏氛围特效 ---------------- */
 const FX_THEMES = ['stars', 'snow', 'rain', 'aurora', 'ambient', 'christmas', 'off'] as const
 type FxTheme = (typeof FX_THEMES)[number]
@@ -241,11 +245,13 @@ const visibleSections = computed(() =>
   navSections
     .map((section) => ({
       ...section,
-      items: section.items.filter(
-        (item) =>
-          (!item.permission || store.has(item.permission)) &&
-          (!item.allPermissions || item.allPermissions.every((code) => store.has(code)))
-      )
+      items: section.items
+        .filter(
+          (item) =>
+            (!item.permission || store.has(item.permission)) &&
+            (!item.allPermissions || item.allPermissions.every((code) => store.has(code)))
+        )
+        .map((item) => ({ ...item, label: navLabel(item.path, item.label) }))
     }))
     .filter((section) => section.items.length > 0)
 )
@@ -311,7 +317,8 @@ const crumbs = computed(() => {
   }
   // 详情页多推一层列表页，标题由页面加载数据后通过 setPageTitle 改成项目名
   if (hit && !hit.exact) items.push({ label: hit.item.label, path: hit.item.path })
-  const title = pageTitleOf(route.path) || (route.meta.title as string) || ''
+  const title =
+    pageTitleOf(route.path) || navLabel(route.path, (route.meta.title as string) || '')
   if (title) items.push({ label: title })
   return items
 })
@@ -470,7 +477,7 @@ const addTab = () => {
   if (!tabs.value.some((tab) => tab.path === route.path)) {
     tabs.value.push({
       path: route.path,
-      label: route.meta.title as string,
+      label: navLabel(route.path, route.meta.title as string),
       icon: iconOf(route.path)
     })
   }
@@ -487,7 +494,7 @@ watch(() => route.path, addTab, { immediate: true })
  * 标签文案：页面若通过 `setPageTitle` 注册了标题（如项目详情用项目名），优先用它，
  * 这样同时打开多个项目标签时靠名字区分，而不是一排「项目详情」。
  */
-const tabLabel = (tab: TabItem) => pageTitleOf(tab.path) || tab.label
+const tabLabel = (tab: TabItem) => pageTitleOf(tab.path) || navLabel(tab.path, tab.label)
 
 // 标签增删、关闭或页面自定义标题变化时，同步写入当前账号的会话缓存
 watch(
