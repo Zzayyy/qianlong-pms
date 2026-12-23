@@ -45,6 +45,7 @@ import {
   pushOppStage,
   requirementDetail,
   requirementFiles,
+  requirementProjectSummary,
   updateContact,
   updateCustomer,
   updateOpportunity,
@@ -52,6 +53,7 @@ import {
   uploadRequirementFile
 } from '@/api'
 import { useUserStore } from '@/stores/user'
+import { HEALTH_STATUS, PROJECT_STATUS, dictOf } from '@/utils/dict'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
 type TabKey = 'requirements' | 'opportunities' | 'customers'
@@ -73,6 +75,7 @@ const router = useRouter()
 const SHOW_OPPORTUNITY = false
 /** 默认落在「原始需求」：需求一定要录，商机只是评估后的结果。 */
 const tab = ref<TabKey>('requirements')
+const canViewCustomer = computed(() => store.has('crm:customer:view'))
 const canCustomer = computed(() => store.has('crm:customer:manage'))
 const canOpp = computed(() => store.has('crm:opp:manage'))
 /** 转项目单独授权：PMO 可转项目但不必拥有商机编辑/删除权限。 */
@@ -235,6 +238,7 @@ const userName = (id: any) => {
 }
 
 const kpis = computed<KpiItem[]>(() => {
+  if (!canViewCustomer.value) return []
   const customers = summary.value.customers || {}
   const opps = summary.value.opportunities || {}
   const items: KpiItem[] = [
@@ -331,6 +335,10 @@ const loadDicts = async () => {
 }
 
 const loadStaff = async () => {
+  if (!canViewCustomer.value) {
+    staff.value = []
+    return
+  }
   staff.value = await crmStaff().catch(() => [])
 }
 
@@ -341,6 +349,7 @@ const canConvert = (row: any) =>
   Boolean(row) && !row.convertedProjectId && row.stage !== 'LOST' && row.status !== 'LOST'
 
 const loadOptions = async () => {
+  if (!canViewCustomer.value) return
   try {
     const data = await crmOptions()
     winStage.value = data.winStage || 'WON'
@@ -350,6 +359,7 @@ const loadOptions = async () => {
 }
 
 const loadSummary = async () => {
+  if (!canViewCustomer.value) return
   summaryLoading.value = true
   try {
     summary.value = await crmSummary()
@@ -361,6 +371,10 @@ const loadSummary = async () => {
 }
 
 const loadCustomerOptions = async () => {
+  if (!canViewCustomer.value) {
+    customerOptions.value = []
+    return
+  }
   try {
     const data = await listCustomers({ pageNum: 1, pageSize: 200 })
     customerOptions.value = data.list || []
@@ -387,6 +401,11 @@ const customerPage = ref({ pageNum: 1, pageSize: 10 })
 const customerFilter = ref({ keyword: '', status: '', level: '' })
 
 const loadCustomers = async () => {
+  if (!canViewCustomer.value) {
+    customers.value = []
+    customerTotal.value = 0
+    return
+  }
   customerLoading.value = true
   try {
     const params: Record<string, any> = { ...customerPage.value }
@@ -943,21 +962,50 @@ const reqDetailVisible = ref(false)
 const reqDetailLoading = ref(false)
 const reqDetail = ref<any>({})
 const reqDetailFiles = ref<any[]>([])
+const reqDetailProjects = ref<any[]>([])
 
 /** 只读详情抽屉：点列表行或「查看」打开，编辑入口按权限显示。 */
 const openReqDetail = async (row: any) => {
   if (!row?.id) return
   reqDetail.value = { ...row }
   reqDetailFiles.value = []
+  reqDetailProjects.value = []
   reqDetailVisible.value = true
   reqDetailLoading.value = true
   try {
-    reqDetail.value = { ...row, ...(await requirementDetail(String(row.id))) }
+    const detail = (await requirementDetail(String(row.id))) as any
+    reqDetail.value = { ...row, ...detail }
+    reqDetailProjects.value = detail?.projects || []
     reqDetailFiles.value = (await requirementFiles(String(row.id))) as any[]
   } catch {
     /* 详情接口失败时保留列表行已有字段，避免抽屉空白 */
   } finally {
     reqDetailLoading.value = false
+  }
+}
+
+const projectStatusMeta = (value: string) => dictOf(PROJECT_STATUS, value)
+const healthMeta = (value: string) => dictOf(HEALTH_STATUS, value)
+const clampPercent = (value: any) => Math.min(Math.max(Number(value) || 0, 0), 100)
+
+/* ------------------------------ 关联项目摘要弹窗 ------------------------------ */
+const reqProjectVisible = ref(false)
+const reqProjectLoading = ref(false)
+const reqProjectDetail = ref<any>(null)
+
+const openReqProject = async (item: any) => {
+  const requirementId = idText(reqDetail.value?.id)
+  const projectId = idText(item?.id)
+  if (!requirementId || !projectId) return
+  reqProjectDetail.value = null
+  reqProjectVisible.value = true
+  reqProjectLoading.value = true
+  try {
+    reqProjectDetail.value = await requirementProjectSummary(requirementId, projectId)
+  } catch {
+    reqProjectVisible.value = false
+  } finally {
+    reqProjectLoading.value = false
   }
 }
 
@@ -1262,7 +1310,10 @@ const switchTab = (key: TabKey) => {
 }
 
 const refreshAll = async () => {
-  const tasks = [loadSummary(), loadCustomers(), loadRequirements(), loadCustomerOptions()]
+  const tasks: Promise<unknown>[] = [loadRequirements()]
+  if (canViewCustomer.value) {
+    tasks.push(loadSummary(), loadCustomers(), loadCustomerOptions())
+  }
   if (SHOW_OPPORTUNITY) tasks.push(loadOpps())
   await Promise.all(tasks)
   markLoaded()
@@ -1319,7 +1370,12 @@ watch(
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
-  await Promise.all([loadDicts(), loadStaff(), loadOptions(), loadProductOptions()])
+  await Promise.all([
+    loadDicts(),
+    canViewCustomer.value ? loadStaff() : Promise.resolve(),
+    canViewCustomer.value ? loadOptions() : Promise.resolve(),
+    loadProductOptions()
+  ])
   await refreshAll()
   await openCreateFromQuery()
 })
@@ -1329,7 +1385,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 <template>
   <div class="pms-page">
-    <section class="kpi-board" :class="{ 'is-two': !SHOW_OPPORTUNITY }" v-loading="summaryLoading">
+    <section
+      v-if="kpis.length"
+      class="kpi-board"
+      :class="{ 'is-two': !SHOW_OPPORTUNITY }"
+      v-loading="summaryLoading"
+    >
       <article
         v-for="item in kpis"
         :key="item.key"
@@ -1364,6 +1425,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             商机<i>{{ oppTotal }}</i>
           </button>
           <button
+            v-if="canViewCustomer"
             type="button"
             :class="{ 'is-active': tab === 'customers' }"
             @click="switchTab('customers')"
@@ -1412,7 +1474,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
 
       <!-- 客户筛选 -->
-      <div v-if="tab === 'customers'" class="filter-row">
+      <div v-if="canViewCustomer && tab === 'customers'" class="filter-row">
         <el-select
           v-model="customerFilter.status"
           class="f-status"
@@ -1515,6 +1577,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       <!-- 原始需求筛选 -->
       <div v-else class="filter-row">
         <el-select-v2
+          v-if="canViewCustomer"
           v-model="reqFilter.customerId"
           class="f-customer"
           :options="customerSelectOptions"
@@ -1570,6 +1633,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
       <!-- 客户列表 -->
       <el-table
+        v-if="canViewCustomer"
         v-show="tab === 'customers'"
         ref="customerTableRef"
         v-loading="customerLoading"
@@ -2019,7 +2083,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </el-table>
 
       <el-pagination
-        v-if="tab === 'customers'"
+        v-if="canViewCustomer && tab === 'customers'"
         v-model:current-page="customerPage.pageNum"
         v-model:page-size="customerPage.pageSize"
         :total="customerTotal"
@@ -2508,7 +2572,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <h3>{{ reqDetail.reqName || '未命名需求' }}</h3>
             <p class="detail-meta">
               {{ reqDetail.reqCode || '暂无编码' }}
-              <span class="dot">·</span>{{ userName(reqDetail.ownerUserId) }}
+              <span class="dot">·</span>{{ reqDetail.ownerName || userName(reqDetail.ownerUserId) }}
             </p>
           </div>
           <div class="detail-tags">
@@ -2536,7 +2600,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           </div>
           <div class="metric">
             <span>负责人</span>
-            <b>{{ userName(reqDetail.ownerUserId) }}</b>
+            <b>{{ reqDetail.ownerName || userName(reqDetail.ownerUserId) }}</b>
           </div>
         </div>
 
@@ -2566,6 +2630,30 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </section>
 
         <section class="detail-section">
+          <h4>关联项目（{{ reqDetailProjects.length }}）</h4>
+          <div v-if="reqDetailProjects.length" class="req-projects">
+            <div
+              v-for="item in reqDetailProjects"
+              :key="String(item.id)"
+              class="req-project-row"
+              @click="openReqProject(item)"
+            >
+              <div class="project-row-main">
+                <span class="project-row-name">{{ item.projectName || '未命名项目' }}</span>
+                <span class="project-row-code">{{ item.projectCode }}</span>
+              </div>
+              <div class="project-row-meta">
+                <el-tag size="small" :type="projectStatusMeta(item.status).type">
+                  {{ projectStatusMeta(item.status).label }}
+                </el-tag>
+                <span class="project-row-pm">负责人 {{ item.pmName || '—' }}</span>
+              </div>
+            </div>
+          </div>
+          <p v-else class="detail-empty">暂无关联项目</p>
+        </section>
+
+        <section class="detail-section">
           <h4>附件</h4>
           <ul v-if="reqDetailFiles.length" class="req-file-list">
             <li v-for="item in reqDetailFiles" :key="item.fileId">
@@ -2588,6 +2676,95 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-button>
       </template>
     </el-drawer>
+
+    <!-- 关联项目摘要（只读弹窗：阶段 + 成员） -->
+    <el-dialog
+      v-model="reqProjectVisible"
+      title="项目摘要"
+      width="min(640px, 94vw)"
+      append-to-body
+    >
+      <div v-loading="reqProjectLoading" class="req-project-summary">
+        <template v-if="reqProjectDetail">
+          <div class="rps-head">
+            <div class="rps-head-main">
+              <h3>{{ reqProjectDetail.projectName || '未命名项目' }}</h3>
+              <span class="project-row-code">{{ reqProjectDetail.projectCode }}</span>
+            </div>
+            <div class="rps-tags">
+              <el-tag size="small" :type="projectStatusMeta(reqProjectDetail.status).type">
+                {{ projectStatusMeta(reqProjectDetail.status).label }}
+              </el-tag>
+              <el-tag
+                size="small"
+                :type="healthMeta(reqProjectDetail.health).type"
+                effect="plain"
+              >
+                {{ healthMeta(reqProjectDetail.health).label }}
+              </el-tag>
+            </div>
+          </div>
+          <div class="rps-meta">
+            <span>负责人 {{ reqProjectDetail.pmName || '—' }}</span>
+            <span>整体进度 {{ toNumber(reqProjectDetail.progress).toFixed(1) }}%</span>
+            <span v-if="reqProjectDetail.planStart || reqProjectDetail.planEnd">
+              计划 {{ reqProjectDetail.planStart || '—' }} ~ {{ reqProjectDetail.planEnd || '—' }}
+            </span>
+          </div>
+          <el-progress
+            :percentage="clampPercent(reqProjectDetail.progress)"
+            :stroke-width="8"
+            :show-text="false"
+          />
+
+          <section class="rps-section">
+            <h4>阶段进度（{{ reqProjectDetail.stages?.length || 0 }}）</h4>
+            <div v-if="reqProjectDetail.stages?.length" class="rps-stages">
+              <div
+                v-for="stage in reqProjectDetail.stages"
+                :key="String(stage.id)"
+                class="rps-stage"
+              >
+                <div class="rps-stage-top">
+                  <b :title="stage.stageName">{{ stage.stageName || '未命名阶段' }}</b>
+                  <span>
+                    {{ stage.ownerName || '未指定负责人' }} ·
+                    {{ toNumber(stage.progress).toFixed(1) }}%
+                  </span>
+                </div>
+                <el-progress
+                  :percentage="clampPercent(stage.progress)"
+                  :stroke-width="6"
+                  :show-text="false"
+                />
+                <p class="rps-stage-date">
+                  {{ stage.planStart || '—' }} ~ {{ stage.planEnd || '—' }}
+                </p>
+              </div>
+            </div>
+            <el-empty v-else description="暂无阶段" :image-size="50" />
+          </section>
+
+          <section class="rps-section">
+            <h4>项目成员（{{ reqProjectDetail.members?.length || 0 }}）</h4>
+            <div v-if="reqProjectDetail.members?.length" class="rps-members">
+              <span
+                v-for="member in reqProjectDetail.members"
+                :key="String(member.userId)"
+                class="rps-member"
+              >
+                <b :title="member.realName">{{ member.realName || '未知成员' }}</b>
+                <small>{{ member.roleText || '成员' }}</small>
+              </span>
+            </div>
+            <p v-else class="detail-empty">暂无项目成员</p>
+          </section>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="reqProjectVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 商机编辑 -->
     <el-dialog
@@ -3602,6 +3779,197 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .detail-empty {
   margin: 0;
   font-size: 13px;
+  color: var(--pms-text-3);
+}
+
+.req-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.req-project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #fafbfe;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.req-project-row:hover {
+  border-color: var(--pms-primary);
+  background: #f7faff;
+}
+
+.project-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-row-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row-code {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.project-row-pm {
+  font-size: 12px;
+  color: var(--pms-text-2);
+}
+
+/* 关联项目摘要弹窗 */
+.req-project-summary {
+  min-height: 120px;
+  max-height: min(68vh, 640px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.rps-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rps-head-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rps-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.rps-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.rps-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0 10px;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.rps-section {
+  margin-top: 16px;
+}
+
+.rps-section h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.rps-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rps-stage {
+  padding: 9px 11px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #fafbfe;
+}
+
+.rps-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.rps-stage-top b {
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rps-stage-top span {
+  flex: none;
+  font-size: 12px;
+  color: var(--pms-text-3);
+}
+
+.rps-stage-date {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--pms-text-3);
+}
+
+.rps-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.rps-member {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--pms-line);
+  border-radius: 8px;
+  background: #fafbfe;
+}
+
+.rps-member b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pms-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rps-member small {
+  font-size: 11.5px;
   color: var(--pms-text-3);
 }
 

@@ -71,12 +71,8 @@ async def ensure_opportunity_access(
 
 
 def can_view_requirement(context: AuthContext, requirement: CrmRequirement) -> bool:
-    """原始需求可见性：部门经理可看全公司，其余本人负责或负责人部门在数据范围内。"""
-    if context.is_dept_head:
-        return True
-    if int(requirement.owner_user_id or 0) == context.user_id:
-        return True
-    return context.can_see_dept(int(requirement.owner_dept_id or 0))
+    """原始需求全员可查看：具备查看接口权限即可读取任意需求。"""
+    return True
 
 
 def ensure_requirement_visible(context: AuthContext, requirement: CrmRequirement) -> None:

@@ -1418,6 +1418,10 @@ export const listRequirements = (params: Record<string, unknown>) =>
 export const requirementDetail = (id: string) =>
   get<Record<string, unknown>>(`/crm/requirements/${id}`)
 
+/** 原始需求关联项目摘要（阶段 + 成员，不含完整项目详情）。 */
+export const requirementProjectSummary = (requirementId: string, projectId: string) =>
+  get<Record<string, unknown>>(`/crm/requirements/${requirementId}/projects/${projectId}`)
+
 export const createRequirement = (data: Record<string, unknown>) =>
   post<{ id: string; reqCode: string }>('/crm/requirements', data)
 

@@ -87,7 +87,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'person-board', name: 'person-board', component: () => import('@/views/PersonBoard.vue'), meta: { title: '人员看板', permission: 'report:person:view' } },
       { path: 'person-board/:userId', name: 'person-profile', component: () => import('@/views/PersonProfilePage.vue'), meta: { title: '人员画像', permission: 'report:person:view', parentPath: '/person-board' } },
       { path: 'reports', redirect: '/dept-board' },
-      { path: 'crm', name: 'crm', component: () => import('@/views/Crm.vue'), meta: { title: '客户中心', permission: 'crm:customer:view' } },
+      { path: 'crm', name: 'crm', component: () => import('@/views/Crm.vue'), meta: { title: '客户中心', permission: 'crm:opp:view' } },
       { path: 'products', name: 'products', component: () => import('@/views/Products.vue'), meta: { title: '产品列表', permission: 'crm:product:view' } },
       { path: 'configs', name: 'configs', component: () => import('@/views/Configs.vue'), meta: { title: '规则参数', permission: 'sys:config' } },
       { path: 'messages', name: 'messages', component: () => import('@/views/Messages.vue'), meta: { title: '我的消息' } },

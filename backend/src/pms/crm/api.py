@@ -31,6 +31,8 @@ from pms.crm.visibility import (
     ensure_requirement_manage_access,
 )
 from pms.org.models import SysUser
+from pms.project import service as project_service
+from pms.project.models import PrjMember, PrjProject, PrjRequirement, PrjStage
 
 router = APIRouter(prefix="/api/v1/crm", tags=["客户中心"])
 
@@ -92,6 +94,127 @@ async def _customer_names(session: AsyncSession, customer_ids: set[int]) -> dict
         select(CrmCustomer.id, CrmCustomer.customer_name).where(CrmCustomer.id.in_(ids))
     )
     return {int(customer_id): str(name or "") for customer_id, name in result.all()}
+
+
+async def _requirement_projects(
+    session: AsyncSession, context: AuthContext, requirement_id: int
+) -> list[dict[str, object]]:
+    """原始需求关联项目（含项目经理姓名）。
+
+    口径：能查看该原始需求即可看到其关联项目，不再叠加项目数据范围过滤。
+    """
+    stmt = (
+        select(PrjProject)
+        .join(PrjRequirement, PrjRequirement.project_id == PrjProject.id)
+        .where(
+            PrjRequirement.requirement_id == requirement_id,
+            PrjRequirement.deleted == 0,
+            PrjProject.deleted == 0,
+        )
+        .order_by(PrjProject.id.desc())
+    )
+    projects = list((await session.execute(stmt)).scalars().all())
+    pm_ids = {int(item.pm_id or 0) for item in projects if item.pm_id}
+    names = await _user_names(session, pm_ids)
+    return [
+        {
+            "id": item.id,
+            "projectCode": item.project_code,
+            "projectName": item.project_name,
+            "status": item.status,
+            "pmId": item.pm_id,
+            "pmName": names.get(int(item.pm_id or 0), ""),
+        }
+        for item in projects
+    ]
+
+
+async def _requirement_project_summary(
+    session: AsyncSession, requirement_id: int, project_id: int
+) -> dict[str, object]:
+    """原始需求关联项目摘要：仅基本信息 + 阶段进度 + 项目成员。
+
+    不返回客户、金额、风险、文档、工时等完整项目详情数据，
+    供无完整项目权限的用户从原始需求详情查看项目进展。
+    """
+    linked = (
+        await session.execute(
+            select(PrjRequirement.id)
+            .where(
+                PrjRequirement.requirement_id == requirement_id,
+                PrjRequirement.project_id == project_id,
+                PrjRequirement.deleted == 0,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if linked is None:
+        raise NotFoundError("该项目未关联该原始需求")
+    project = await session.get(PrjProject, project_id)
+    if project is None or project.deleted:
+        raise NotFoundError("项目不存在")
+
+    stages = list(
+        (
+            await session.execute(
+                select(PrjStage)
+                .where(PrjStage.project_id == project_id, PrjStage.deleted == 0)
+                .order_by(PrjStage.seq.asc(), PrjStage.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    members = list(
+        (
+            await session.execute(
+                select(PrjMember)
+                .where(PrjMember.project_id == project_id, PrjMember.deleted == 0)
+                .order_by(PrjMember.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    user_ids = {int(project.pm_id or 0)}
+    user_ids.update(int(stage.owner_id or 0) for stage in stages)
+    user_ids.update(int(member.user_id or 0) for member in members)
+    names = await _user_names(session, {item for item in user_ids if item})
+    return {
+        "id": project.id,
+        "projectCode": project.project_code,
+        "projectName": project.project_name,
+        "status": project.status,
+        "health": project.health,
+        "progress": round(float(project.progress or 0), 2),
+        "planStart": _date_text(project.plan_start),
+        "planEnd": _date_text(project.plan_end),
+        "pmId": project.pm_id,
+        "pmName": names.get(int(project.pm_id or 0), ""),
+        "stages": [
+            {
+                "id": stage.id,
+                "stageName": stage.stage_name,
+                "progress": round(float(stage.progress or 0), 2),
+                "status": stage.status,
+                "planStart": _date_text(stage.plan_start),
+                "planEnd": _date_text(stage.plan_end),
+                "ownerId": stage.owner_id,
+                "ownerName": names.get(int(stage.owner_id or 0), ""),
+            }
+            for stage in stages
+        ],
+        "members": [
+            {
+                "userId": member.user_id,
+                "realName": names.get(int(member.user_id or 0), ""),
+                "roleInProject": member.role_in_project,
+                "roleText": project_service.member_role_text(member.role_in_project),
+                "status": member.status,
+            }
+            for member in members
+        ],
+    }
 
 
 class CustomerIn(BaseModel):
@@ -957,7 +1080,7 @@ async def delete_follow(
 
 
 # ---------------------------------------------------------------- 原始需求
-# 权限沿用商机的 `crm:opp:view/manage`：需求与商机是同一批人维护的前后环节。
+# 原始需求全员可查看（`crm:opp:view`）；新增/编辑/删除/转项目仍校验 `crm:opp:manage/convert` 与写操作范围。
 
 
 @router.get("/requirements", summary="原始需求列表")
@@ -971,8 +1094,8 @@ async def requirements(
     priority: Annotated[str, Query()] = "",
     ownerId: Annotated[int, Query()] = 0,
 ) -> object:
-    """分页查询原始需求，部门经理可看全公司，其余按数据范围过滤。"""
-    visible = None if context.is_dept_head else _scope(context)
+    """分页查询原始需求：具备查看权限即可查看全部，写操作仍按负责人/部门范围控制。"""
+    visible = None
     total = await service.count_requirements(
         session,
         visible,
@@ -1077,8 +1200,21 @@ async def requirement_detail(
             ),
             "fileCount": counts.get(int(item.id), 0),
             "canManage": can_manage_requirement(context, item),
+            "projects": await _requirement_projects(session, context, int(item.id)),
         }
     )
+
+
+@router.get("/requirements/{requirement_id}/projects/{project_id}", summary="原始需求关联项目摘要")
+async def requirement_project_summary(
+    requirement_id: int,
+    project_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("crm:opp:view"))],
+) -> object:
+    """从原始需求查看关联项目摘要（阶段 + 成员），不返回完整项目详情。"""
+    await ensure_requirement_access(session, context, requirement_id)
+    return ok(await _requirement_project_summary(session, requirement_id, project_id))
 
 
 @router.put("/requirements/{requirement_id}", summary="编辑原始需求")

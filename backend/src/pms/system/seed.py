@@ -483,6 +483,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "report:view",
             # 产品清单全员可见（维护仍限产品总监）
             "crm:product:view",
+            # 原始需求全员可查看（记录/转项目仍按管理权限）
+            "crm:opp:view",
         ),
     ),
     (
@@ -503,6 +505,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "report:view",
             # 产品清单全员可见（维护仍限产品总监）
             "crm:product:view",
+            # 原始需求全员可查看（记录/转项目仍按管理权限）
+            "crm:opp:view",
         ),
     ),
     (
@@ -524,6 +528,8 @@ ROLES: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
             "report:view",
             # 产品清单全员可见（维护仍限产品总监）
             "crm:product:view",
+            # 原始需求全员可查看（记录/转项目仍按管理权限）
+            "crm:opp:view",
         ),
     ),
 )
