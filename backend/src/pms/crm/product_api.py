@@ -14,14 +14,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from pms.common.exceptions import NotFoundError
 from pms.common.response import ok, paged
 from pms.core.context import AuthContext
 from pms.core.deps import Pagination, get_pagination, get_session, require_permissions
 from pms.crm import service
 from pms.crm.models import CrmProduct, ProductStatus
 from pms.org.models import SysUser
-from pms.project.models import PrjProduct, PrjProject
-from pms.project.visibility import project_visibility_filter
+from pms.project import service as project_service
+from pms.project.models import PrjMember, PrjProduct, PrjProject, PrjStage
 
 router = APIRouter(prefix="/api/v1/products", tags=["产品列表"])
 
@@ -59,10 +60,9 @@ def _out(item: CrmProduct) -> dict[str, object]:
 async def _product_project_counts(
     session: AsyncSession, context: AuthContext, product_ids: set[int]
 ) -> dict[int, int]:
-    """按当前用户项目可见范围统计各产品关联项目数（避免泄露不可见项目）。"""
+    """统计各产品关联项目数（口径与产品详情一致，不叠加项目数据范围过滤）。"""
     if not product_ids:
         return {}
-    visibility = await project_visibility_filter(session, context)
     stmt = (
         select(PrjProduct.product_id, func.count(func.distinct(PrjProduct.project_id)))
         .join(PrjProject, PrjProject.id == PrjProduct.project_id)
@@ -72,8 +72,6 @@ async def _product_project_counts(
             PrjProject.deleted == 0,
         )
     )
-    if visibility is not None:
-        stmt = stmt.where(visibility)
     stmt = stmt.group_by(PrjProduct.product_id)
     rows = await session.execute(stmt)
     return {int(product_id): int(count) for product_id, count in rows.all()}
@@ -82,8 +80,10 @@ async def _product_project_counts(
 async def _product_projects(
     session: AsyncSession, context: AuthContext, product_id: int
 ) -> list[dict[str, object]]:
-    """当前用户可见的产品关联项目（含项目经理姓名）。"""
-    visibility = await project_visibility_filter(session, context)
+    """产品关联项目（含项目经理姓名）。
+
+    口径：产品档案全员可见，能查看产品即可看到其关联项目，不叠加项目数据范围过滤。
+    """
     stmt = (
         select(PrjProject)
         .join(PrjProduct, PrjProduct.project_id == PrjProject.id)
@@ -94,8 +94,6 @@ async def _product_projects(
         )
         .order_by(PrjProject.id.desc())
     )
-    if visibility is not None:
-        stmt = stmt.where(visibility)
     projects = list((await session.execute(stmt)).scalars().all())
     pm_ids = {int(item.pm_id or 0) for item in projects if item.pm_id}
     names: dict[int, str] = {}
@@ -120,6 +118,100 @@ async def _product_projects(
         }
         for item in projects
     ]
+
+
+async def _product_project_summary(
+    session: AsyncSession, product_id: int, project_id: int
+) -> dict[str, object]:
+    """产品关联项目摘要：仅基本信息 + 阶段进度 + 项目成员。"""
+    linked = (
+        await session.execute(
+            select(PrjProduct.id)
+            .where(
+                PrjProduct.product_id == product_id,
+                PrjProduct.project_id == project_id,
+                PrjProduct.deleted == 0,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if linked is None:
+        raise NotFoundError("该项目未关联该产品")
+    project = await session.get(PrjProject, project_id)
+    if project is None or project.deleted:
+        raise NotFoundError("项目不存在")
+
+    stages = list(
+        (
+            await session.execute(
+                select(PrjStage)
+                .where(PrjStage.project_id == project_id, PrjStage.deleted == 0)
+                .order_by(PrjStage.seq.asc(), PrjStage.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    members = list(
+        (
+            await session.execute(
+                select(PrjMember)
+                .where(PrjMember.project_id == project_id, PrjMember.deleted == 0)
+                .order_by(PrjMember.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    user_ids = {int(project.pm_id or 0)}
+    user_ids.update(int(stage.owner_id or 0) for stage in stages)
+    user_ids.update(int(member.user_id or 0) for member in members)
+    pm_names: dict[int, str] = {}
+    if user_ids:
+        rows = await session.execute(
+            select(SysUser.id, SysUser.real_name, SysUser.username).where(
+                SysUser.id.in_(user_ids)
+            )
+        )
+        pm_names = {
+            int(user_id): str(real_name or username or "")
+            for user_id, real_name, username in rows.all()
+        }
+    return {
+        "id": project.id,
+        "projectCode": project.project_code,
+        "projectName": project.project_name,
+        "status": project.status,
+        "health": project.health,
+        "progress": round(float(project.progress or 0), 2),
+        "planStart": project.plan_start.isoformat() if project.plan_start else "",
+        "planEnd": project.plan_end.isoformat() if project.plan_end else "",
+        "pmId": project.pm_id,
+        "pmName": pm_names.get(int(project.pm_id or 0), ""),
+        "stages": [
+            {
+                "id": stage.id,
+                "stageName": stage.stage_name,
+                "progress": round(float(stage.progress or 0), 2),
+                "status": stage.status,
+                "planStart": stage.plan_start.isoformat() if stage.plan_start else "",
+                "planEnd": stage.plan_end.isoformat() if stage.plan_end else "",
+                "ownerId": stage.owner_id,
+                "ownerName": pm_names.get(int(stage.owner_id or 0), ""),
+            }
+            for stage in stages
+        ],
+        "members": [
+            {
+                "userId": member.user_id,
+                "realName": pm_names.get(int(member.user_id or 0), ""),
+                "roleInProject": member.role_in_project,
+                "roleText": project_service.member_role_text(member.role_in_project),
+                "status": member.status,
+            }
+            for member in members
+        ],
+    }
 
 
 @router.get("", summary="产品列表")
@@ -158,7 +250,7 @@ async def product_detail(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:product:view"))],
 ) -> object:
-    """产品详情（含产品说明与当前用户可见的关联项目）。"""
+    """产品详情（含产品说明与全部关联项目）。"""
     product = await service.get_product(session, product_id)
     return ok(
         {
@@ -166,6 +258,18 @@ async def product_detail(
             "projects": await _product_projects(session, context, product_id),
         }
     )
+
+
+@router.get("/{product_id}/projects/{project_id}", summary="产品关联项目摘要")
+async def product_project_summary(
+    product_id: int,
+    project_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("crm:product:view"))],
+) -> object:
+    """从产品详情查看关联项目摘要（阶段 + 成员），不返回完整项目详情。"""
+    await service.get_product(session, product_id)
+    return ok(await _product_project_summary(session, product_id, project_id))
 
 
 @router.post("", summary="新增产品")

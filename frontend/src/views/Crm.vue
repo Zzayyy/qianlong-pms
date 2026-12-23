@@ -52,8 +52,9 @@ import {
   updateRequirement,
   uploadRequirementFile
 } from '@/api'
+import ProjectSummaryDialog from '@/components/ProjectSummaryDialog.vue'
 import { useUserStore } from '@/stores/user'
-import { HEALTH_STATUS, PROJECT_STATUS, dictOf } from '@/utils/dict'
+import { PROJECT_STATUS, dictOf } from '@/utils/dict'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 
 type TabKey = 'requirements' | 'opportunities' | 'customers'
@@ -985,8 +986,6 @@ const openReqDetail = async (row: any) => {
 }
 
 const projectStatusMeta = (value: string) => dictOf(PROJECT_STATUS, value)
-const healthMeta = (value: string) => dictOf(HEALTH_STATUS, value)
-const clampPercent = (value: any) => Math.min(Math.max(Number(value) || 0, 0), 100)
 
 /* ------------------------------ 关联项目摘要弹窗 ------------------------------ */
 const reqProjectVisible = ref(false)
@@ -2678,93 +2677,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     </el-drawer>
 
     <!-- 关联项目摘要（只读弹窗：阶段 + 成员） -->
-    <el-dialog
+    <ProjectSummaryDialog
       v-model="reqProjectVisible"
-      title="项目摘要"
-      width="min(640px, 94vw)"
-      append-to-body
-    >
-      <div v-loading="reqProjectLoading" class="req-project-summary">
-        <template v-if="reqProjectDetail">
-          <div class="rps-head">
-            <div class="rps-head-main">
-              <h3>{{ reqProjectDetail.projectName || '未命名项目' }}</h3>
-              <span class="project-row-code">{{ reqProjectDetail.projectCode }}</span>
-            </div>
-            <div class="rps-tags">
-              <el-tag size="small" :type="projectStatusMeta(reqProjectDetail.status).type">
-                {{ projectStatusMeta(reqProjectDetail.status).label }}
-              </el-tag>
-              <el-tag
-                size="small"
-                :type="healthMeta(reqProjectDetail.health).type"
-                effect="plain"
-              >
-                {{ healthMeta(reqProjectDetail.health).label }}
-              </el-tag>
-            </div>
-          </div>
-          <div class="rps-meta">
-            <span>负责人 {{ reqProjectDetail.pmName || '—' }}</span>
-            <span>整体进度 {{ toNumber(reqProjectDetail.progress).toFixed(1) }}%</span>
-            <span v-if="reqProjectDetail.planStart || reqProjectDetail.planEnd">
-              计划 {{ reqProjectDetail.planStart || '—' }} ~ {{ reqProjectDetail.planEnd || '—' }}
-            </span>
-          </div>
-          <el-progress
-            :percentage="clampPercent(reqProjectDetail.progress)"
-            :stroke-width="8"
-            :show-text="false"
-          />
-
-          <section class="rps-section">
-            <h4>阶段进度（{{ reqProjectDetail.stages?.length || 0 }}）</h4>
-            <div v-if="reqProjectDetail.stages?.length" class="rps-stages">
-              <div
-                v-for="stage in reqProjectDetail.stages"
-                :key="String(stage.id)"
-                class="rps-stage"
-              >
-                <div class="rps-stage-top">
-                  <b :title="stage.stageName">{{ stage.stageName || '未命名阶段' }}</b>
-                  <span>
-                    {{ stage.ownerName || '未指定负责人' }} ·
-                    {{ toNumber(stage.progress).toFixed(1) }}%
-                  </span>
-                </div>
-                <el-progress
-                  :percentage="clampPercent(stage.progress)"
-                  :stroke-width="6"
-                  :show-text="false"
-                />
-                <p class="rps-stage-date">
-                  {{ stage.planStart || '—' }} ~ {{ stage.planEnd || '—' }}
-                </p>
-              </div>
-            </div>
-            <el-empty v-else description="暂无阶段" :image-size="50" />
-          </section>
-
-          <section class="rps-section">
-            <h4>项目成员（{{ reqProjectDetail.members?.length || 0 }}）</h4>
-            <div v-if="reqProjectDetail.members?.length" class="rps-members">
-              <span
-                v-for="member in reqProjectDetail.members"
-                :key="String(member.userId)"
-                class="rps-member"
-              >
-                <b :title="member.realName">{{ member.realName || '未知成员' }}</b>
-                <small>{{ member.roleText || '成员' }}</small>
-              </span>
-            </div>
-            <p v-else class="detail-empty">暂无项目成员</p>
-          </section>
-        </template>
-      </div>
-      <template #footer>
-        <el-button @click="reqProjectVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
+      :detail="reqProjectDetail"
+      :loading="reqProjectLoading"
+    />
 
     <!-- 商机编辑 -->
     <el-dialog
@@ -3842,135 +3759,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 .project-row-pm {
   font-size: 12px;
   color: var(--pms-text-2);
-}
-
-/* 关联项目摘要弹窗 */
-.req-project-summary {
-  min-height: 120px;
-  max-height: min(68vh, 640px);
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.rps-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.rps-head-main {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-
-.rps-head h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--pms-text);
-}
-
-.rps-tags {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.rps-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: 8px 0 10px;
-  font-size: 12px;
-  color: var(--pms-text-3);
-}
-
-.rps-section {
-  margin-top: 16px;
-}
-
-.rps-section h4 {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pms-text);
-}
-
-.rps-stages {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.rps-stage {
-  padding: 9px 11px;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fafbfe;
-}
-
-.rps-stage-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 12.5px;
-}
-
-.rps-stage-top b {
-  overflow: hidden;
-  font-weight: 600;
-  color: var(--pms-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rps-stage-top span {
-  flex: none;
-  font-size: 12px;
-  color: var(--pms-text-3);
-}
-
-.rps-stage-date {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  color: var(--pms-text-3);
-}
-
-.rps-members {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 8px;
-}
-
-.rps-member {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid var(--pms-line);
-  border-radius: 8px;
-  background: #fafbfe;
-}
-
-.rps-member b {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--pms-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rps-member small {
-  font-size: 11.5px;
-  color: var(--pms-text-3);
 }
 
 .detail-section .req-file-list {

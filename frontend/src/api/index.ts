@@ -1348,6 +1348,10 @@ export const listProducts = (params: Record<string, unknown>) =>
 
 export const productDetail = (id: string) => get<ProductDetail>(`/products/${id}`)
 
+/** 产品关联项目摘要（阶段 + 成员，不含完整项目详情）。 */
+export const productProjectSummary = (productId: string, projectId: string) =>
+  get<Record<string, unknown>>(`/products/${productId}/projects/${projectId}`)
+
 export const createProduct = (data: Record<string, unknown>) =>
   post<ProductItem>('/products', data)
 

@@ -8,9 +8,11 @@ import {
   deleteProduct,
   listProducts,
   productDetail,
+  productProjectSummary,
   updateProduct,
   type ProductItem
 } from '@/api'
+import ProjectSummaryDialog from '@/components/ProjectSummaryDialog.vue'
 import { useUserStore } from '@/stores/user'
 import { PROJECT_STATUS, dictOf } from '@/utils/dict'
 
@@ -104,10 +106,24 @@ const openDetail = async (row: any) => {
     detailLoading.value = false
   }
 }
-const goProject = (item: any) => {
-  if (!item?.id) return
-  detailVisible.value = false
-  void router.push(`/projects/${String(item.id)}`)
+const projectSummaryVisible = ref(false)
+const projectSummaryLoading = ref(false)
+const projectSummaryDetail = ref<any>(null)
+
+const goProject = async (item: any) => {
+  const productId = String(detailRow.value?.id || '')
+  const projectId = String(item?.id || '')
+  if (!productId || !projectId) return
+  projectSummaryDetail.value = null
+  projectSummaryVisible.value = true
+  projectSummaryLoading.value = true
+  try {
+    projectSummaryDetail.value = await productProjectSummary(productId, projectId)
+  } catch {
+    projectSummaryVisible.value = false
+  } finally {
+    projectSummaryLoading.value = false
+  }
 }
 
 const categoryText = (value: string) => CATEGORY[value] || LEGACY_CATEGORY[value] || value || '—'
@@ -513,6 +529,13 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-button @click="detailVisible = false">关闭</el-button>
       </template>
     </el-drawer>
+
+    <!-- 关联项目摘要（只读弹窗：阶段 + 成员） -->
+    <ProjectSummaryDialog
+      v-model="projectSummaryVisible"
+      :detail="projectSummaryDetail"
+      :loading="projectSummaryLoading"
+    />
   </div>
 </template>
 
