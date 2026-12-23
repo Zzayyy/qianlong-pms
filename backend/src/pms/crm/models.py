@@ -113,8 +113,9 @@ class RequirementStatus(StrEnum):
 
     OPEN = "OPEN"
     EVALUATING = "EVALUATING"
-    CONVERTED = "CONVERTED"
+    PROJECT = "PROJECT"
     CLOSED = "CLOSED"
+    VOID = "VOID"
 
 
 class RequirementPriority(StrEnum):
@@ -153,6 +154,8 @@ class CrmRequirement(Base, CommonMixin):
     status: Mapped[str] = mapped_column(String(16), default=RequirementStatus.OPEN)
     #: 评估后转成的商机（未转为空）
     opp_id: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    #: 直接转成的项目（未转为空）
+    project_id: Mapped[int | None] = mapped_column(BigInteger, default=None)
 
 
 class CrmRequirementFile(Base, CommonMixin):

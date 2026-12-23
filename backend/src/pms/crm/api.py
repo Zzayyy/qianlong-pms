@@ -396,6 +396,7 @@ def _requirement_out(
         "requirement": item.requirement,
         "status": item.status,
         "oppId": item.opp_id,
+        "projectId": item.project_id,
         "createTime": _date_text(item.create_time),
         "updateTime": _date_text(item.update_time),
     }
@@ -1112,45 +1113,37 @@ async def update_requirement(
     return ok({"id": item.id, "status": item.status})
 
 
-@router.post("/requirements/{requirement_id}/convert", summary="原始需求转商机")
-async def convert_requirement(
+@router.post("/requirements/{requirement_id}/convert-project", summary="原始需求转项目")
+async def convert_requirement_project(
     requirement_id: int,
-    body: OpportunityIn,
+    body: ConvertIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    context: Annotated[AuthContext, Depends(require_permissions("crm:opp:manage"))],
+    context: Annotated[
+        AuthContext,
+        Depends(require_any_permission("crm:opp:convert", "crm:opp:manage")),
+    ],
 ) -> object:
-    """原始需求转商机：生成商机并把需求状态改为「已转商机」（需在写操作范围内）。"""
-    requirement = await ensure_requirement_manage_access(session, context, requirement_id)
-    await ensure_customer_access(session, context, body.customerId)
-    ensure_dept_assignable(context, body.ownerDeptId or 0)
-    opportunity = await service.convert_requirement(
+    """原始需求直接生成项目并把需求状态改为「已转项目」（需在写操作范围内）。"""
+    from pms.project.models import PrjProject
+
+    await ensure_requirement_manage_access(session, context, requirement_id)
+    project = await service.convert_requirement_to_project(
         session,
         context,
         requirement_id,
-        opp_name=body.oppName,
-        customer_id=body.customerId,
-        expect_amount=body.expectAmount,
-        expect_sign_date=body.expectSignDate,
-        stage=body.stage,
-        win_rate=body.winRate,
-        source=body.source,
-        competitor=body.competitor,
-        bid_date=body.bidDate,
-        launch_date=body.launchDate,
-        advantage=body.advantage,
-        product_line=body.productLine,
-        owner_user_id=body.ownerUserId,
-        owner_dept_id=body.ownerDeptId,
-        remark=body.remark,
+        project_name=body.projectName,
+        pm_id=body.pmId,
+        plan_start=body.planStart,
+        plan_end=body.planEnd,
     )
     await session.commit()
+    assert isinstance(project, PrjProject)
     return ok(
         {
-            "id": requirement.id,
-            "status": requirement.status,
-            "oppId": opportunity.id,
-            "oppCode": opportunity.opp_code,
-            "oppName": opportunity.opp_name,
+            "projectId": project.id,
+            "projectCode": project.project_code,
+            "projectName": project.project_name,
+            "status": project.status,
         }
     )
 

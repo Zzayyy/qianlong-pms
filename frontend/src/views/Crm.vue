@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Building2,
+  ChevronDown,
   CircleDollarSign,
   Handshake,
   Plus,
@@ -17,7 +18,7 @@ import {
   changeCustomerStatus,
   changeOppStatus,
   convertOpp,
-  convertRequirement,
+  convertRequirementToProject,
   createContact,
   createCustomer,
   createOpportunity,
@@ -68,6 +69,8 @@ interface KpiItem {
 const store = useUserStore()
 const route = useRoute()
 const router = useRouter()
+/** 商机入口暂时整体隐藏（后端能力保留，后续可打开）。 */
+const SHOW_OPPORTUNITY = false
 /** 默认落在「原始需求」：需求一定要录，商机只是评估后的结果。 */
 const tab = ref<TabKey>('requirements')
 const canCustomer = computed(() => store.has('crm:customer:manage'))
@@ -144,8 +147,9 @@ const reqPriorityFallback = [
 const reqStatusFallback = [
   { value: 'OPEN', label: '待评估' },
   { value: 'EVALUATING', label: '评估中' },
-  { value: 'CONVERTED', label: '已转商机' },
-  { value: 'CLOSED', label: '已关闭' }
+  { value: 'PROJECT', label: '已转项目' },
+  { value: 'CLOSED', label: '已关闭' },
+  { value: 'VOID', label: '作废' }
 ]
 const followTypeOptions = [
   { value: 'PHONE', label: '电话' },
@@ -174,9 +178,9 @@ const reqStatusLabel = (value: any) => dictLabel('dict_req_status', value, reqSt
 const priorityTagType = (priority: string): TagType =>
   priority === 'HIGH' ? 'danger' : priority === 'LOW' ? 'info' : 'warning'
 const reqStatusTagType = (status: string): TagType =>
-  status === 'CONVERTED'
+  status === 'PROJECT'
     ? 'success'
-    : status === 'CLOSED'
+    : status === 'CLOSED' || status === 'VOID'
       ? 'info'
       : status === 'EVALUATING'
         ? 'primary'
@@ -233,7 +237,7 @@ const userName = (id: any) => {
 const kpis = computed<KpiItem[]>(() => {
   const customers = summary.value.customers || {}
   const opps = summary.value.opportunities || {}
-  return [
+  const items: KpiItem[] = [
     {
       key: 'total',
       label: '客户总数',
@@ -248,7 +252,11 @@ const kpis = computed<KpiItem[]>(() => {
       tone: 'primary',
       value: String(customers.cooperating ?? 0),
       title: `已流失 ${customers.lost ?? 0} · 黑名单 ${customers.blacklist ?? 0}`
-    },
+    }
+  ]
+  if (!SHOW_OPPORTUNITY) return items
+  return [
+    ...items,
     {
       key: 'pipeline',
       label: '进行中商机金额',
@@ -627,9 +635,6 @@ const onOppSizeChange = () => {
 const oppDialog = ref(false)
 const oppEditingId = ref('')
 const oppForm = ref<any>({})
-/** 原始需求转商机：弹窗复用于新建商机，保存时走转商机接口。 */
-const oppFromReqId = ref('')
-const oppFromReq = ref<any>({})
 
 /** 产品线固定兜底项：产品档案里没有的（如纯驻场服务）统一选「其他」。 */
 const OTHER_PRODUCT_LINE = '其他'
@@ -674,8 +679,6 @@ const emptyOpp = () => ({
 
 const openOpp = async (row?: any) => {
   oppEditingId.value = row ? String(row.id) : ''
-  oppFromReqId.value = ''
-  oppFromReq.value = {}
   if (row) {
     const detail = await opportunityDetail(String(row.id))
     oppForm.value = {
@@ -737,7 +740,6 @@ const saveOpp = async () => {
     // 负责人不再手选：新增由后端取当前登录账号，编辑不传则保持原负责人
     remark: oppForm.value.remark
   }
-  const fromRequirement = Boolean(oppFromReqId.value)
   if (oppEditingId.value) {
     await updateOpportunity(oppEditingId.value, {
       ...payload,
@@ -745,20 +747,12 @@ const saveOpp = async () => {
       lostReason: oppForm.value.lostReason
     })
     ElMessage.success('商机已更新')
-  } else if (fromRequirement) {
-    const result = await convertRequirement(oppFromReqId.value, payload)
-    const code = result.oppCode ? ` ${result.oppCode}` : ''
-    ElMessage.success(`已生成商机${code}，需求状态已改为「已转商机」`)
   } else {
     await createOpportunity(payload)
     ElMessage.success('商机已创建')
   }
   oppDialog.value = false
-  oppFromReqId.value = ''
-  oppFromReq.value = {}
-  await Promise.all(
-    fromRequirement ? [loadOpps(), loadSummary(), loadRequirements()] : [loadOpps(), loadSummary()]
-  )
+  await Promise.all([loadOpps(), loadSummary()])
 }
 
 /** 商机弹窗内快捷建客户：只收名称，创建后刷新下拉并自动选中。 */
@@ -861,6 +855,14 @@ const loadRequirements = async () => {
 const searchRequirements = () => {
   reqPage.value.pageNum = 1
   loadRequirements()
+}
+
+/** 列表状态标签快捷切换：只提交状态字段，不触发整张表单保存。 */
+const quickReqStatus = async (row: any, status: string) => {
+  if (!status || status === row.status || !canManageReqRow(row)) return
+  await updateRequirement(String(row.id), { status })
+  ElMessage.success(`需求状态已改为 ${reqStatusLabel(status)}`)
+  await loadRequirements()
 }
 
 const resetReqFilter = () => {
@@ -966,30 +968,16 @@ const editReqFromDetail = () => {
   openReq(detail)
 }
 
-const isReqConverted = (row: any) => Boolean(row?.oppId) || row?.status === 'CONVERTED'
+const isReqConvertedToProject = (row: any) =>
+  Boolean(row?.projectId) || row?.status === 'PROJECT'
+const isReqTerminal = (row: any) => row?.status === 'CLOSED' || row?.status === 'VOID'
+const reqConvertLabel = (row: any) =>
+  isReqConvertedToProject(row) ? '已转项目' : '转项目'
 const canConvertReq = (row: any) =>
-  canManageReqRow(row) && !isReqConverted(row) && row.status !== 'CLOSED'
-
-/** 原始需求转商机：复用商机弹窗预填需求信息，保存时调用转商机接口。 */
-const openConvertReq = (row: any) => {
-  if (!row?.id || !canConvertReq(row)) return
-  oppEditingId.value = ''
-  oppFromReqId.value = String(row.id)
-  oppFromReq.value = { ...row }
-  const customerId = idText(row.customerId)
-  oppForm.value = {
-    ...emptyOpp(),
-    oppName: row.reqName || '',
-    customerId: customerId && customerId !== '0' ? customerId : null,
-    customerName: row.customerName || '',
-    expectAmount: toNumber(row.expectAmount) / 10000,
-    launchDate: row.expectLaunchDate || '',
-    source: row.source || '',
-    remark: row.requirement || ''
-  }
-  reqDetailVisible.value = false
-  oppDialog.value = true
-}
+  canConvertOpp.value &&
+  Boolean(row?.canManage) &&
+  !isReqConvertedToProject(row) &&
+  !isReqTerminal(row)
 
 const uploadOneReqFile = async (file: File, requirementId: string) => {
   const form = new FormData()
@@ -1110,13 +1098,34 @@ const removeReq = async (row: any) => {
 /* ------------------------------ 转项目 ------------------------------ */
 const convertDialog = ref(false)
 const convertRow = ref<any>({})
+const convertSource = ref<'opportunity' | 'requirement'>('opportunity')
 const convertForm = ref<any>({ projectName: '' })
+const convertTitle = computed(() =>
+  convertSource.value === 'requirement' ? '原始需求转项目' : '商机转项目'
+)
+const convertAlert = computed(() =>
+  convertSource.value === 'requirement'
+    ? '生成项目，原始需求自动标记为「已转项目」'
+    : '生成项目，商机自动标记为赢单'
+)
 
 const openConvert = (row: any) => {
+  convertSource.value = 'opportunity'
   convertRow.value = row
   convertForm.value = {
     projectName: [row.customerName, row.oppName].filter(Boolean).join('-')
   }
+  convertDialog.value = true
+}
+
+const openConvertRequirement = (row: any) => {
+  if (!row?.id || !canConvertReq(row)) return
+  convertSource.value = 'requirement'
+  convertRow.value = row
+  convertForm.value = {
+    projectName: [row.customerName, row.reqName].filter(Boolean).join('-')
+  }
+  reqDetailVisible.value = false
   convertDialog.value = true
 }
 
@@ -1153,9 +1162,15 @@ const reqCustomerOptions = computed(() =>
 )
 
 const doConvert = async () => {
-  const result = await convertOpp(String(convertRow.value.id), {
-    projectName: convertForm.value.projectName
-  })
+  const projectName = String(convertForm.value.projectName || '').trim()
+  if (!projectName) {
+    ElMessage.warning('请填写项目名称')
+    return
+  }
+  const fromRequirement = convertSource.value === 'requirement'
+  const result = fromRequirement
+    ? await convertRequirementToProject(String(convertRow.value.id), { projectName })
+    : await convertOpp(String(convertRow.value.id), { projectName })
   convertDialog.value = false
   const convertedStatus = String((result as any).status || '')
   const projectId = String((result as any).projectId || '')
@@ -1164,7 +1179,10 @@ const doConvert = async () => {
       ? `已生成项目 ${result.projectCode || projectId}，已提交立项审批`
       : `已生成项目 ${result.projectCode || projectId}，请在项目详情完善阶段与成员`
   )
-  await Promise.all([loadOpps(), loadCustomers(), loadSummary()])
+  const refreshTasks = [loadCustomers(), loadSummary()]
+  if (fromRequirement) refreshTasks.push(loadRequirements())
+  else if (SHOW_OPPORTUNITY) refreshTasks.push(loadOpps())
+  await Promise.all(refreshTasks)
   if (projectId) {
     await router.push({ path: `/projects/${projectId}`, query: { tab: 'plan' } })
   }
@@ -1244,13 +1262,9 @@ const switchTab = (key: TabKey) => {
 }
 
 const refreshAll = async () => {
-  await Promise.all([
-    loadSummary(),
-    loadCustomers(),
-    loadOpps(),
-    loadRequirements(),
-    loadCustomerOptions()
-  ])
+  const tasks = [loadSummary(), loadCustomers(), loadRequirements(), loadCustomerOptions()]
+  if (SHOW_OPPORTUNITY) tasks.push(loadOpps())
+  await Promise.all(tasks)
   markLoaded()
 }
 
@@ -1265,7 +1279,7 @@ const onCustomerCommand = (command: string, row: any) => {
 const onReqCommand = (command: string, row: any) => {
   if (command === 'view') openReqDetail(row)
   else if (command === 'edit') openReq(row)
-  else if (command === 'convert') openConvertReq(row)
+  else if (command === 'convert') openConvertRequirement(row)
   else if (command === 'delete') removeReq(row)
 }
 
@@ -1284,7 +1298,7 @@ const openCreateFromQuery = async () => {
   if (create === 'customer' && canCustomer.value) {
     tab.value = 'customers'
     await openCustomer()
-  } else if (create === 'opportunity' && canOpp.value) {
+  } else if (SHOW_OPPORTUNITY && create === 'opportunity' && canOpp.value) {
     tab.value = 'opportunities'
     await openOpp()
   } else if (create === 'requirement' && canReq.value) {
@@ -1315,7 +1329,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 <template>
   <div class="pms-page">
-    <section class="kpi-board" v-loading="summaryLoading">
+    <section class="kpi-board" :class="{ 'is-two': !SHOW_OPPORTUNITY }" v-loading="summaryLoading">
       <article
         v-for="item in kpis"
         :key="item.key"
@@ -1342,6 +1356,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             原始需求<i>{{ reqTotal }}</i>
           </button>
           <button
+            v-if="SHOW_OPPORTUNITY"
             type="button"
             :class="{ 'is-active': tab === 'opportunities' }"
             @click="switchTab('opportunities')"
@@ -1385,7 +1400,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             新增客户
           </el-button>
           <el-button
-            v-if="tab === 'opportunities' && canOpp"
+            v-if="SHOW_OPPORTUNITY && tab === 'opportunities' && canOpp"
             type="primary"
             :icon="Plus"
             class="pms-create-btn"
@@ -1444,7 +1459,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
 
       <!-- 商机筛选 -->
-      <div v-else-if="tab === 'opportunities'" class="filter-row">
+      <div v-else-if="SHOW_OPPORTUNITY && tab === 'opportunities'" class="filter-row">
         <el-select-v2
           v-model="oppFilter.customerId"
           class="f-customer"
@@ -1597,6 +1612,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 title="点击切换客户状态"
               >
                 {{ customerStatusLabel(row.status) }}
+                <ChevronDown :size="11" class="tag-caret" />
               </el-tag>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -1746,7 +1762,36 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="reqStatusTagType(row.status)" size="small">
+            <span v-if="canManageReqRow(row)" @click.stop>
+              <el-dropdown
+                trigger="click"
+                placement="bottom-start"
+                @command="(value) => quickReqStatus(row, value)"
+              >
+                <el-tag
+                  :type="reqStatusTagType(row.status)"
+                  size="small"
+                  class="tag-trigger"
+                  title="点击切换需求状态"
+                >
+                  {{ reqStatusLabel(row.status) }}
+                  <ChevronDown :size="11" class="tag-caret" />
+                </el-tag>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-for="item in dictOptions('dict_req_status', reqStatusFallback)"
+                      :key="item.value"
+                      :command="item.value"
+                      :disabled="item.value === row.status"
+                    >
+                      {{ item.label }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </span>
+            <el-tag v-else :type="reqStatusTagType(row.status)" size="small">
               {{ reqStatusLabel(row.status) }}
             </el-tag>
           </template>
@@ -1769,11 +1814,11 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                     <el-dropdown-item command="view">查看详情</el-dropdown-item>
                     <el-dropdown-item command="edit" :disabled="!canManageReqRow(row)">编辑需求</el-dropdown-item>
                     <el-dropdown-item
-                      v-if="canReq && row.status !== 'CLOSED'"
+                      v-if="canConvertOpp && !isReqTerminal(row)"
                       command="convert"
                       :disabled="!canConvertReq(row)"
                     >
-                      {{ isReqConverted(row) ? '已转商机' : '转商机' }}
+                      {{ reqConvertLabel(row) }}
                     </el-dropdown-item>
                     <el-dropdown-item v-if="canManageReqRow(row)" command="delete" divided>
                       删除需求
@@ -1787,14 +1832,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </el-button>
                 <el-button link type="primary" size="small" :disabled="!canManageReqRow(row)" @click="openReq(row)">编辑</el-button>
                 <el-button
-                  v-if="canReq && row.status !== 'CLOSED'"
+                  v-if="canConvertOpp && !isReqTerminal(row)"
                   link
                   type="primary"
                   size="small"
                   :disabled="!canConvertReq(row)"
-                  @click="openConvertReq(row)"
+                  @click="openConvertRequirement(row)"
                 >
-                  {{ isReqConverted(row) ? '已转商机' : '转商机' }}
+                  {{ reqConvertLabel(row) }}
                 </el-button>
                 <el-button v-if="canManageReqRow(row)" link type="danger" size="small" @click="removeReq(row)">
                   删除
@@ -1807,6 +1852,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
       <!-- 商机列表 -->
       <el-table
+        v-if="SHOW_OPPORTUNITY"
         v-show="tab === 'opportunities'"
         ref="oppTableRef"
         v-loading="oppLoading"
@@ -1902,6 +1948,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 title="点击切换商机状态"
               >
                 {{ oppStatusLabel(row.status) }}
+                <ChevronDown :size="11" class="tag-caret" />
               </el-tag>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -2534,10 +2581,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <p v-else class="detail-empty">暂无附件</p>
         </section>
       </div>
-      <template v-if="canManageReqRow(reqDetail)" #footer>
-        <el-button @click="editReqFromDetail">编辑</el-button>
-        <el-button v-if="canConvertReq(reqDetail)" type="primary" @click="openConvertReq(reqDetail)">
-          转商机
+      <template v-if="canManageReqRow(reqDetail) || canConvertReq(reqDetail)" #footer>
+        <el-button v-if="canManageReqRow(reqDetail)" @click="editReqFromDetail">编辑</el-button>
+        <el-button v-if="canConvertReq(reqDetail)" type="primary" @click="openConvertRequirement(reqDetail)">
+          转项目
         </el-button>
       </template>
     </el-drawer>
@@ -2545,7 +2592,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     <!-- 商机编辑 -->
     <el-dialog
       v-model="oppDialog"
-      :title="oppEditingId ? '编辑商机' : oppFromReqId ? '原始需求转商机' : '新增商机'"
+      :title="oppEditingId ? '编辑商机' : '新增商机'"
       width="min(720px, 94vw)"
       top="5vh"
       :close-on-click-modal="false"
@@ -2567,21 +2614,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
           <div class="dialog-id-sub">
             {{ oppForm.oppCode || '暂无编码' }}
             <span class="dot">·</span>{{ userName(oppForm.ownerUserId) }}
-          </div>
-        </div>
-      </div>
-
-      <div v-else-if="oppFromReqId" class="dialog-id">
-        <span class="dialog-avatar" aria-hidden="true">
-          {{ (oppFromReq.reqName || '需').slice(0, 1) }}
-        </span>
-        <div class="dialog-id-meta">
-          <div class="dialog-id-line">
-            <span class="dialog-id-name">{{ oppFromReq.reqName || '未命名需求' }}</span>
-            <el-tag size="small" type="info" effect="plain">来源需求</el-tag>
-          </div>
-          <div class="dialog-id-sub">
-            {{ oppFromReq.reqCode || '暂无编码' }} · 保存后生成商机，并把需求状态改为「已转商机」
           </div>
         </div>
       </div>
@@ -2765,7 +2797,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     <!-- 转项目 -->
     <el-dialog
       v-model="convertDialog"
-      title="商机转项目"
+      :title="convertTitle"
       width="min(540px, 94vw)"
       :close-on-click-modal="false"
     >
@@ -2773,7 +2805,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         type="info"
         :closable="false"
         show-icon
-        title="生成项目，商机自动标记为赢单"
+        :title="convertAlert"
         style="margin-bottom: 16px"
       />
       <el-form :model="convertForm" label-width="88px" class="form-grid">
@@ -2927,6 +2959,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.kpi-board.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .kpi {
@@ -3183,11 +3219,19 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 /* 状态标签可点开下拉直接切换 */
 .tag-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   cursor: pointer;
 }
 
 .tag-trigger:hover {
   filter: brightness(0.96);
+}
+
+.tag-caret {
+  opacity: 0.65;
+  flex: none;
 }
 
 /* ---------------- 行内操作：统一文字按钮，和列表页保持一致 ---------------- */

@@ -13,7 +13,7 @@
 - 任务：zt_task 未删除且所属项目迁移成功（跳过 50 条孤立任务）
 - 工时：zt_effort 有效记录（1990 年后、hours>0、任务有效），taskestimate 不迁
 - 问题：zt_bug 未删除，active -> OPEN，resolved/closed -> CLOSED(FIXED)，并迁移 zt_action 历史
-- 原始需求：ql_sale_story（未删除）+ ql_sale_story_ext 正文，状态映射到 OPEN/EVALUATING/CONVERTED/CLOSED
+- 原始需求：ql_sale_story（未删除）+ ql_sale_story_ext 正文，状态映射到 OPEN/EVALUATING/PROJECT/CLOSED
 - 不迁：zt_story（仅 type='requirement' 作为生产问题迁移）、zt_issue（空）、附件、测试/构建/发布
 
 运行前自动校验 sql/qloffice.sql 备份存在；仅连接只读禅道账号执行 SELECT。
@@ -286,8 +286,8 @@ _ZEN_REQUIREMENT_STATUS: dict[str, str] = {
     "cost": "EVALUATING",
     "cost_passed": "EVALUATING",
     "costend": "EVALUATING",
-    "developend": "CONVERTED",
-    "testend": "CONVERTED",
+    "developend": "PROJECT",
+    "testend": "PROJECT",
     "storyend": "CLOSED",
     "closed": "CLOSED",
     "cancel": "CLOSED",

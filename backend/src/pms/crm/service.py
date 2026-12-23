@@ -1214,57 +1214,96 @@ async def update_requirement(
     return item
 
 
-async def convert_requirement(
+async def convert_requirement_to_project(
     session: AsyncSession,
     context: AuthContext,
     requirement_id: int,
     *,
-    opp_name: str,
-    customer_id: int,
-    expect_amount: float = 0,
-    expect_sign_date: str | None = None,
-    stage: str = "LEAD",
-    win_rate: float = 0,
-    source: str = "",
-    competitor: str = "",
-    bid_date: str | None = None,
-    launch_date: str | None = None,
-    advantage: str = "",
-    product_line: str = "",
-    owner_user_id: int = 0,
-    owner_dept_id: int = 0,
-    remark: str = "",
-) -> CrmOpportunity:
-    """原始需求转商机：按传入信息新建商机，并回写需求的 `opp_id` 与状态。"""
+    project_name: str = "",
+    pm_id: int = 0,
+    plan_start: str | None = None,
+    plan_end: str | None = None,
+) -> object:
+    """原始需求转项目：直接生成项目并回写需求的 `project_id` 与状态。
+
+    立项口径与商机转项目一致：具备直接立项权限的角色免审并立即启动，
+    其余角色生成项目即提交立项审批；项目同时关联该原始需求。
+    """
     item = await get_requirement(session, requirement_id)
-    if item.opp_id or item.status == RequirementStatus.CONVERTED.value:
-        raise ConflictError("该原始需求已转为商机")
+    if item.project_id or item.status == RequirementStatus.PROJECT.value:
+        raise ConflictError("该原始需求已转为项目")
+    if item.opp_id:
+        raise ConflictError("该原始需求已关联商机，不能重复转项目")
+    if item.status == RequirementStatus.VOID.value:
+        raise ConflictError("已作废的原始需求不能转项目")
     if item.status == RequirementStatus.CLOSED.value:
-        raise ConflictError("已关闭的原始需求不能转商机")
-    opportunity = await create_opportunity(
+        raise ConflictError("已关闭的原始需求不能转项目")
+
+    config = ConfigService(session)
+    customer = (
+        await session.get(CrmCustomer, item.customer_id) if item.customer_id else None
+    )
+    name = (
+        project_name
+        or (
+            f"{customer.customer_name}-{item.req_name}"
+            if customer is not None
+            else item.req_name
+        )
+    )
+
+    direct_create = context.has_permission("project:create:direct")
+    project = await project_service.create_project(
         session,
         context,
-        opp_name=opp_name,
-        customer_id=customer_id,
-        expect_amount=expect_amount,
-        expect_sign_date=expect_sign_date,
-        stage=stage,
-        win_rate=win_rate,
-        source=source,
-        competitor=competitor,
-        bid_date=bid_date,
-        launch_date=launch_date,
-        advantage=advantage,
-        product_line=product_line,
-        owner_user_id=owner_user_id,
-        owner_dept_id=owner_dept_id,
-        remark=remark,
+        project_name=name,
+        dept_id=item.owner_dept_id,
+        # 审批流由 PMO 在「完善立项信息」里指定项目经理；免审直接立项保留需求负责人兜底
+        pm_id=pm_id or (item.owner_user_id if direct_create else 0),
+        sponsor_id=item.owner_user_id,
+        customer_id=item.customer_id or None,
+        contract_amount=float(item.expect_amount or 0),
+        plan_start=plan_start,
+        plan_end=plan_end,
+        requirement_ids=[int(item.id)],
+        auto_approve=direct_create,
+        start_now=direct_create,
     )
-    item.opp_id = opportunity.id
-    item.status = RequirementStatus.CONVERTED.value
+
+    item.project_id = project.id
+    item.status = RequirementStatus.PROJECT.value
     item.update_by = context.user_id
+
+    if customer is not None and await config.get_bool("crm.convert.autoCooperating"):
+        customer.status = CustomerStatus.COOPERATING.value
+        customer.update_by = context.user_id
+
     await session.flush()
-    return opportunity
+
+    # 转项目结果通知需求负责人（操作人自己转化时不再重复通知）
+    owner_id = int(item.owner_user_id or 0)
+    if owner_id and owner_id != int(context.user_id or 0):
+        try:
+            if project.status == "APPROVING":
+                state_text = "已提交立项审批，等待审批结果"
+            else:
+                state_text = "项目已进入进行中"
+            await notice_service.create_notice(
+                session,
+                receiver_id=owner_id,
+                title=f"原始需求已转项目：{item.req_name}",
+                content=(
+                    f"原始需求 {item.req_name} 已转为项目 "
+                    f"{project.project_code}（{project.project_name}），{state_text}。"
+                ),
+                notice_type="PROJECT",
+                biz_type="PROJECT",
+                biz_id=int(project.id),
+            )
+        except Exception:  # noqa: BLE001 - 站内通知失败不影响转项目
+            pass
+
+    return project
 
 
 async def delete_requirement(

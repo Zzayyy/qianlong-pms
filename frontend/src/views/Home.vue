@@ -478,6 +478,8 @@ const loadChangeCapability = async (silent = false) => {
 
 const permittedActions = computed(() =>
   Object.values(ACTIONS).filter((action) => {
+    // 商机入口暂时整体隐藏，恢复时移除此判断即可
+    if (action.key === 'opp-create') return false
     if (action.permission && !store.has(action.permission)) return false
     if (action.anyPermission?.length && !action.anyPermission.some((code) => store.has(code))) {
       return false

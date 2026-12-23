@@ -1424,9 +1424,9 @@ export const createRequirement = (data: Record<string, unknown>) =>
 export const updateRequirement = (id: string, data: Record<string, unknown>) =>
   put<{ id: string; status: string }>(`/crm/requirements/${id}`, data)
 
-export const convertRequirement = (id: string, data: Record<string, unknown>) =>
-  post<{ id: string; status: string; oppId: string; oppCode: string; oppName: string }>(
-    `/crm/requirements/${id}/convert`,
+export const convertRequirementToProject = (id: string, data: Record<string, unknown>) =>
+  post<{ projectId: string; projectCode: string; projectName: string; status: string }>(
+    `/crm/requirements/${id}/convert-project`,
     data
   )
 
