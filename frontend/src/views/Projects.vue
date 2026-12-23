@@ -853,6 +853,9 @@ const directorIds = ref<string[]>([])
 const docs = ref<any[]>([])
 const docFilter = ref('')
 const docKeyword = ref('')
+/** 文档列表前端分页：默认每页 10 条，避免上传多了整页一次性渲染 */
+const docPage = ref({ pageNum: 1, pageSize: 10 })
+const DOC_PAGE_SIZES = [10, 20, 50, 100]
 const docUploadTarget = ref<'PROJECT' | 'STAGE' | 'OTHER'>('PROJECT')
 const docUploadBizId = ref('')
 /** 上传文档弹窗：上传是低频动作，收进弹窗后列表页只留筛选行 */
@@ -873,9 +876,14 @@ const stageForm = ref<any>({
 })
 
 const loadNodeData = async () => {
-  directors.value = await projectDirectors(detail.value.id)
-  directorIds.value = directors.value.map((item: any) => String(item.userId))
-  docs.value = await projectAttachments(detail.value.id)
+  // 总监与文档互不依赖，和阶段 / 成员 / 风险等详情数据一起并行取
+  const [directorList, attachments] = await Promise.all([
+    projectDirectors(detail.value.id),
+    projectAttachments(detail.value.id)
+  ])
+  directors.value = directorList
+  directorIds.value = directorList.map((item: any) => String(item.userId))
+  docs.value = attachments
 }
 
 /* ------------------------------ 问题（Bug / 生产问题） ------------------------------ */
@@ -1405,6 +1413,27 @@ const filteredDocs = computed(() => {
   })
 })
 
+const pagedDocs = computed(() => {
+  const start = (docPage.value.pageNum - 1) * docPage.value.pageSize
+  return filteredDocs.value.slice(start, start + docPage.value.pageSize)
+})
+
+/** 筛选条件 / 项目切换后回到第一页；数据变少时把页码钳制到最后一页 */
+watch([docFilter, docKindFilter, docKeyword, () => detail.value.id], () => {
+  docPage.value.pageNum = 1
+})
+watch(
+  () => filteredDocs.value.length,
+  (total) => {
+    const maxPage = Math.max(1, Math.ceil(total / docPage.value.pageSize))
+    if (docPage.value.pageNum > maxPage) docPage.value.pageNum = maxPage
+  }
+)
+
+const onDocSizeChange = () => {
+  docPage.value.pageNum = 1
+}
+
 const docTotalSize = computed(() =>
   filteredDocs.value.reduce((sum, item) => sum + Number(item.size || 0), 0)
 )
@@ -1466,7 +1495,8 @@ const revokeDocThumbs = () => {
 }
 
 const loadDocThumbs = async () => {
-  const targets = docs.value
+  // 只给当前页的图片文档补缩略图，翻页时再按需加载
+  const targets = pagedDocs.value
     .filter(
       (item) =>
         docKind(String(item.fileName || '')) === 'image' &&
@@ -1494,6 +1524,8 @@ watch(docs, () => {
     URL.revokeObjectURL(docThumbs.value[key])
     delete docThumbs.value[key]
   })
+})
+watch(pagedDocs, () => {
   void loadDocThumbs()
 })
 
@@ -1879,21 +1911,20 @@ const refreshAll = async () => {
 }
 
 const loadBase = async () => {
-  depts.value = ((await deptOptions()) || []) as any[]
-  try {
-    users.value = ((await userOptions()) || []) as any[]
-  } catch {
-    users.value = []
-  }
-  try {
-    const options = await projectOptions()
+  // 部门 / 人员 / 项目配置三项互不依赖，并行加载减少列表页进入等待
+  const [deptRows, userRows, options] = await Promise.all([
+    deptOptions().catch(() => []),
+    userOptions().catch(() => []),
+    projectOptions().catch(() => null)
+  ])
+  depts.value = (deptRows || []) as any[]
+  users.value = (userRows || []) as any[]
+  if (options) {
     createOptions.value = {
       approvalEnabled: Boolean(options?.approvalEnabled),
       retroDays: Number(options?.retroDays || 7),
       defaultDeptId: String(options?.defaultDeptId || '')
     }
-  } catch {
-    // 配置读取失败时保持默认（直接立项、部门取列表里的总公司）
   }
 }
 
@@ -2386,19 +2417,27 @@ const loadDetail = async (id: string, tab?: unknown) => {
     // 拿到项目名就立即更新标签栏 / 面包屑，不等后面各页签的统计接口全部加载完
     setPageTitle(pagePath, String(detail.value.projectName || ''))
     addMemberIds.value = []
-    stages.value = await listStages(id)
-    members.value = await listMembers(id)
-    await loadNodeData()
     riskOnlyOpen.value = false
-    await loadRisks()
-    await loadAlerts()
-    // 页签标题要显示问题数量，详情加载时取一次；同项目已有缓存则复用
-    ensureIssueStatsLoaded()
-    await loadActivities(id)
     weeklyFilter.value = { weekStart: '', status: '' }
     weeklyPage.value.pageNum = 1
     weeklyTargetReport.value = null
-    await loadWeeklies()
+    // 页签标题要显示问题数量，详情加载时取一次；同项目已有缓存则复用
+    ensureIssueStatsLoaded()
+    // 阶段 / 成员 / 总监与文档 / 风险 / 预警 / 近期动态 / 周报互不依赖，全部并行请求，
+    // 右侧近期动态不必等前面串行请求逐个返回后才开始
+    await Promise.all([
+      listStages(id).then((rows) => {
+        stages.value = rows
+      }),
+      listMembers(id).then((rows) => {
+        members.value = rows
+      }),
+      loadNodeData(),
+      loadRisks(),
+      loadAlerts(),
+      loadActivities(id),
+      loadWeeklies()
+    ])
     // 换项目时团队日志回到本周第一页，避免沿用上一个项目的筛选；同一项目从标签栏返回时保留缓存
     if (projectChanged) {
       projectLogsScope.value = 'WEEK'
@@ -3686,11 +3725,19 @@ onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
   window.addEventListener(PROJECTS_LIST_STALE_EVENT, onProjectsListStale)
-  await loadBase()
   if (isDetailView) {
+    await loadBase()
     await loadDetail(projectId, route.query.tab)
     return
   }
+  const pendingCreate = String(route.query.create || '') === '1'
+  if (!pendingCreate) {
+    // 列表与基础选项互不依赖，并行请求；?create=1 需要等部门就绪后再打开新建弹窗
+    applyEntryQuery()
+    await Promise.all([loadBase(), load()])
+    return
+  }
+  await loadBase()
   applyEntryQuery()
   await load()
 })
@@ -5639,7 +5686,7 @@ onUnmounted(() => {
             </div>
             <p v-if="!canUploadDoc" class="doc-readonly">当前账号无文档上传权限，仅可查看与下载</p>
 
-            <el-table :data="filteredDocs" size="small" style="margin-top: 10px">
+            <el-table :data="pagedDocs" size="small" style="margin-top: 10px">
               <template #empty>
                 <el-empty
                   :description="
@@ -5701,6 +5748,16 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
             </el-table>
+            <el-pagination
+              v-if="filteredDocs.length > 0"
+              v-model:current-page="docPage.pageNum"
+              v-model:page-size="docPage.pageSize"
+              :page-sizes="DOC_PAGE_SIZES"
+              :total="filteredDocs.length"
+              :layout="isNarrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
+              class="weekly-pager"
+              @size-change="onDocSizeChange"
+            />
           </el-tab-pane>
 
           <el-tab-pane v-if="canViewWeekly" label="周报" name="weekly">

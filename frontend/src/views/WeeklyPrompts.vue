@@ -319,8 +319,8 @@ const copyVariable = async (key: string) => {
 }
 
 onMounted(async () => {
-  await load()
-  await loadOptions()
+  // 列表与下拉选项互不依赖，并行加载
+  await Promise.all([load(), loadOptions()])
 })
 </script>
 

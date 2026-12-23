@@ -216,8 +216,8 @@ const remove = async (row: any) => {
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
-  await load()
-  await loadUsers()
+  // 部门树与负责人选项互不依赖，并行加载
+  await Promise.all([load(), loadUsers()])
 })
 
 onUnmounted(() => window.removeEventListener('resize', syncWidth))

@@ -487,8 +487,8 @@ onMounted(async () => {
   syncWidth()
   resizeHandler = syncWidth
   window.addEventListener('resize', resizeHandler)
-  await loadOptions()
-  await load()
+  // 筛选项与列表分页互不依赖，并行请求
+  await Promise.all([loadOptions(), load()])
 })
 
 onUnmounted(() => {

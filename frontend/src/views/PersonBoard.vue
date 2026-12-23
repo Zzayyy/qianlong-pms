@@ -287,8 +287,9 @@ const openPerson = (row: any) => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadDepts(), loadRoles()])
-  await load()
+  // 先拿到可见部门确定默认 deptId；角色下拉与成员列表互不依赖，并行加载
+  await loadDepts()
+  await Promise.all([loadRoles(), load()])
 })
 </script>
 

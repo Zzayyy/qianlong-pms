@@ -999,6 +999,56 @@ async def list_issues(
     `due` 预计完成时间升序（未设置沉底）、`updated` 最近更新。
     """
     sort_mode = sort if sort in _ISSUE_SORT_MODES else "default"
+    conditions = _filters(
+        issue_type=issue_type,
+        project_id=project_id,
+        product_id=product_id,
+        status=status,
+        resolution=resolution,
+        severity=severity,
+        keyword=keyword,
+        owner_id=owner_id,
+        reporter_id=reporter_id,
+        resolved_by=resolved_by,
+        rejected=rejected,
+        reject_source=reject_source,
+        overdue=overdue,
+        expect_unset=expect_unset,
+    )
+    # 默认排序「未关闭在前 + id 倒序」拆成两段各自按 id 倒序取数：
+    # 否则要对几万条历史问题整表 filesort，拆分后直接走索引倒序扫描，翻页很快
+    if sort_mode == "default":
+        open_where = [*conditions, IssIssue.status != IssueStatus.CLOSED]
+        open_total = int(
+            (
+                await session.execute(
+                    select(func.count(IssIssue.id)).where(*open_where)
+                )
+            ).scalar_one()
+            or 0
+        )
+        items: list[IssIssue] = []
+        if offset < open_total:
+            open_rows = await session.execute(
+                select(IssIssue)
+                .where(*open_where)
+                .order_by(IssIssue.id.desc())
+                .offset(offset)
+                .limit(limit)
+            )
+            items.extend(open_rows.scalars().all())
+        remain = limit - len(items)
+        if remain > 0:
+            closed_rows = await session.execute(
+                select(IssIssue)
+                .where(*conditions, IssIssue.status == IssueStatus.CLOSED)
+                .order_by(IssIssue.id.desc())
+                .offset(max(0, offset - open_total))
+                .limit(remain)
+            )
+            items.extend(closed_rows.scalars().all())
+        return items
+
     closed_rank = case((IssIssue.status == IssueStatus.CLOSED, 1), else_=0)
     unset_rank = case((IssIssue.expect_finish_date.is_(None), 1), else_=0)
     if sort_mode == "overdue":
@@ -1021,30 +1071,11 @@ async def list_issues(
             IssIssue.expect_finish_date.asc(),
             IssIssue.id.desc(),
         ]
-    elif sort_mode == "updated":
-        order = [closed_rank, IssIssue.update_time.desc(), IssIssue.id.desc()]
     else:
-        order = [closed_rank, IssIssue.id.desc()]
+        order = [closed_rank, IssIssue.update_time.desc(), IssIssue.id.desc()]
     stmt = (
         select(IssIssue)
-        .where(
-            *_filters(
-                issue_type=issue_type,
-                project_id=project_id,
-                product_id=product_id,
-                status=status,
-                resolution=resolution,
-                severity=severity,
-                keyword=keyword,
-                owner_id=owner_id,
-                reporter_id=reporter_id,
-                resolved_by=resolved_by,
-                rejected=rejected,
-                reject_source=reject_source,
-                overdue=overdue,
-                expect_unset=expect_unset,
-            )
-        )
+        .where(*conditions)
         .order_by(*order)
         .offset(offset)
         .limit(limit)

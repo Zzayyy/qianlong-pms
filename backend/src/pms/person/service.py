@@ -297,45 +297,155 @@ def _issue_item(
     }
 
 
+_ISSUE_COLUMNS = (
+    IssIssue.id,
+    IssIssue.issue_no,
+    IssIssue.title,
+    IssIssue.issue_type,
+    IssIssue.project_id,
+    IssIssue.severity,
+    IssIssue.priority,
+    IssIssue.status,
+    IssIssue.found_date,
+    IssIssue.close_date,
+    IssIssue.resolved_at,
+    IssIssue.create_time,
+)
+
+
+async def _recent_issues(
+    session: AsyncSession, user_id: int, issue_type: str, *, resolved: bool
+) -> list[object]:
+    """画像列表只取最近 N 条问题（只查展示所需列），完整列表在问题页。"""
+    stmt = select(*_ISSUE_COLUMNS).where(
+        IssIssue.deleted == 0,
+        IssIssue.issue_type == issue_type,
+        IssIssue.resolved_by == user_id if resolved else IssIssue.owner_id == user_id,
+    )
+    if resolved:
+        stmt = stmt.order_by(IssIssue.resolved_at.desc(), IssIssue.id.desc())
+    else:
+        stmt = stmt.order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
+    return list((await session.execute(stmt.limit(_RECENT_LIMIT))).all())
+
+
+async def _issue_stats(
+    session: AsyncSession, user_id: int, start: date, end: date
+) -> tuple[dict[str, tuple[int, int, int]], dict[str, tuple[int, int]]]:
+    """负责 / 解决问题的数量统计全部下推 SQL，避免大负责人把上万条问题整行拉回内存。"""
+    end_exclusive = end + timedelta(days=1)
+    owned_rows = (
+        await session.execute(
+            select(
+                IssIssue.issue_type,
+                func.count(IssIssue.id),
+                func.sum(case((IssIssue.status != IssueStatus.CLOSED, 1), else_=0)),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                IssIssue.status == IssueStatus.CLOSED,
+                                IssIssue.close_date.is_not(None),
+                                IssIssue.close_date >= start,
+                                IssIssue.close_date < end_exclusive,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .where(IssIssue.deleted == 0, IssIssue.owner_id == user_id)
+            .group_by(IssIssue.issue_type)
+        )
+    ).all()
+    owned_stats = {
+        str(issue_type): (int(total or 0), int(opened or 0), int(closed or 0))
+        for issue_type, total, opened, closed in owned_rows
+    }
+    resolved_rows = (
+        await session.execute(
+            select(
+                IssIssue.issue_type,
+                func.count(IssIssue.id),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                IssIssue.resolved_at.is_not(None),
+                                IssIssue.resolved_at >= start,
+                                IssIssue.resolved_at < end_exclusive,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .where(IssIssue.deleted == 0, IssIssue.resolved_by == user_id)
+            .group_by(IssIssue.issue_type)
+        )
+    ).all()
+    resolved_stats = {
+        str(issue_type): (int(total or 0), int(in_range or 0))
+        for issue_type, total, in_range in resolved_rows
+    }
+    return owned_stats, resolved_stats
+
+
+async def _issue_hours(
+    session: AsyncSession, user_id: int, hours_by_issue: dict[int, float]
+) -> tuple[dict[str, float], dict[str, float]]:
+    """把日志明细里的问题工时归到「负责人 / 解决人」两侧，避免为了工时拉全量问题。"""
+    owned_hours: dict[str, float] = {}
+    resolved_hours: dict[str, float] = {}
+    if not hours_by_issue:
+        return owned_hours, resolved_hours
+    rows = (
+        await session.execute(
+            select(
+                IssIssue.id,
+                IssIssue.issue_type,
+                IssIssue.owner_id,
+                IssIssue.resolved_by,
+            ).where(IssIssue.deleted == 0, IssIssue.id.in_(list(hours_by_issue)))
+        )
+    ).all()
+    for issue_id, issue_type, owner_id, resolved_by in rows:
+        kind = str(issue_type or IssueType.BUG)
+        hours = float(hours_by_issue.get(int(issue_id), 0.0))
+        if int(owner_id or 0) == user_id:
+            owned_hours[kind] = owned_hours.get(kind, 0.0) + hours
+        if int(resolved_by or 0) == user_id:
+            resolved_hours[kind] = resolved_hours.get(kind, 0.0) + hours
+    return owned_hours, resolved_hours
+
+
 def _issue_block(
-    owned_issues: list[IssIssue],
-    resolved_issues: list[IssIssue],
     issue_type: str,
-    start: date,
-    end: date,
+    owned_stats: dict[str, tuple[int, int, int]],
+    resolved_stats: dict[str, tuple[int, int]],
+    owned_hours: dict[str, float],
+    resolved_hours: dict[str, float],
+    owned_items: list[object],
+    resolved_items: list[object],
     name_map: dict[int, str],
     hours_map: dict[int, float],
 ) -> dict[str, object]:
     """按类型汇总：负责 / 未关闭 / 区间关闭 / 解决，并给最近 N 条。"""
-    owned = [issue for issue in owned_issues if issue.issue_type == issue_type]
-    opened = [issue for issue in owned if issue.status != IssueStatus.CLOSED]
-    closed = []
-    for issue in owned:
-        close_date = _as_date(issue.close_date)
-        if issue.status == IssueStatus.CLOSED and close_date and start <= close_date <= end:
-            closed.append(issue)
-    resolved = [issue for issue in resolved_issues if issue.issue_type == issue_type]
-    resolved_in_range = []
-    for issue in resolved:
-        resolved_at = _as_date(issue.resolved_at)
-        if resolved_at and start <= resolved_at <= end:
-            resolved_in_range.append(issue)
+    owned, opened, closed = owned_stats.get(issue_type, (0, 0, 0))
+    resolved, resolved_in_range = resolved_stats.get(issue_type, (0, 0))
     return {
-        "owned": len(owned),
-        "open": len(opened),
-        "closed": len(closed),
-        "resolved": len(resolved),
-        "resolvedInRange": len(resolved_in_range),
-        "hours": round(sum(hours_map.get(int(issue.id), 0.0) for issue in owned), 2),
-        "resolvedHours": round(
-            sum(hours_map.get(int(issue.id), 0.0) for issue in resolved), 2
-        ),
-        "items": [
-            _issue_item(issue, name_map, hours_map) for issue in owned[:_RECENT_LIMIT]
-        ],
+        "owned": owned,
+        "open": opened,
+        "closed": closed,
+        "resolved": resolved,
+        "resolvedInRange": resolved_in_range,
+        "hours": round(owned_hours.get(issue_type, 0.0), 2),
+        "resolvedHours": round(resolved_hours.get(issue_type, 0.0), 2),
+        "items": [_issue_item(issue, name_map, hours_map) for issue in owned_items],
         "resolvedItems": [
-            _issue_item(issue, name_map, hours_map)
-            for issue in resolved[:_RECENT_LIMIT]
+            _issue_item(issue, name_map, hours_map) for issue in resolved_items
         ],
     }
 
@@ -510,11 +620,8 @@ def _month_end(day: date) -> date:
     return next_month - timedelta(days=1)
 
 
-def _trend(
-    owned_issues: list[IssIssue],
-    resolved_issues: list[IssIssue],
-    start: date,
-    end: date,
+async def _issue_trend(
+    session: AsyncSession, user_id: int, start: date, end: date
 ) -> list[dict[str, object]]:
     """按自然月汇总新增、解决与期末未完成；缺失月份补 0。
 
@@ -522,8 +629,10 @@ def _trend(
     - 新增：当期创建（缺少创建时间时回落到发现日期）且当前负责人是本人；
     - 解决：当期由本人解决（`resolved_by` / `resolved_at`）；
     - 未完成：期末仍未关闭且当前负责人是本人的问题（按当前状态与关闭日期近似）。
+    全部用聚合 SQL 计算，不再把名下全部问题加载进内存逐条遍历。
     """
     buckets: dict[str, dict[str, int]] = {}
+    month_ends: dict[str, date] = {}
     cursor = date(start.year, start.month, 1)
     while cursor <= end:
         key = cursor.strftime("%Y-%m")
@@ -535,44 +644,86 @@ def _trend(
             "bugOpenEnd": 0,
             "prodOpenEnd": 0,
         }
+        month_ends[key] = _month_end(cursor) + timedelta(days=1)
         cursor = (
             date(cursor.year + 1, 1, 1)
             if cursor.month == 12
             else date(cursor.year, cursor.month + 1, 1)
         )
-    for issue in owned_issues:
-        created = _as_date(issue.create_time) or _as_date(issue.found_date)
-        if created is None or not (start <= created <= end):
+
+    created_expr = func.coalesce(IssIssue.create_time, IssIssue.found_date)
+    month_expr = func.date_format(created_expr, "%Y-%m")
+    new_rows = (
+        await session.execute(
+            select(month_expr, IssIssue.issue_type, func.count(IssIssue.id))
+            .where(
+                IssIssue.deleted == 0,
+                IssIssue.owner_id == user_id,
+                created_expr >= start,
+                created_expr < end + timedelta(days=1),
+            )
+            .group_by(month_expr, IssIssue.issue_type)
+        )
+    ).all()
+    for month, issue_type, count in new_rows:
+        bucket = buckets.get(str(month or ""))
+        if bucket is None:
             continue
-        key = created.strftime("%Y-%m")
-        bucket = buckets.get(key)
-        if bucket is not None:
-            bucket[
-                "prodNew" if issue.issue_type == IssueType.PROD else "bugNew"
-            ] += 1
-    for key, bucket in buckets.items():
-        year_text, month_text = key.split("-")
-        month_end = _month_end(date(int(year_text), int(month_text), 1))
-        for issue in owned_issues:
-            created = _as_date(issue.create_time) or _as_date(issue.found_date)
-            if created is None or created > month_end:
-                continue
-            closed = _as_date(issue.close_date)
-            if closed is not None and closed <= month_end:
-                continue
-            bucket[
-                "prodOpenEnd" if issue.issue_type == IssueType.PROD else "bugOpenEnd"
-            ] += 1
-    for issue in resolved_issues:
-        resolved_at = _as_date(issue.resolved_at)
-        if resolved_at is None or not (start <= resolved_at <= end):
+        bucket["prodNew" if issue_type == IssueType.PROD else "bugNew"] += int(count or 0)
+
+    resolved_month_expr = func.date_format(IssIssue.resolved_at, "%Y-%m")
+    resolved_rows = (
+        await session.execute(
+            select(resolved_month_expr, IssIssue.issue_type, func.count(IssIssue.id))
+            .where(
+                IssIssue.deleted == 0,
+                IssIssue.resolved_by == user_id,
+                IssIssue.resolved_at.is_not(None),
+                IssIssue.resolved_at >= start,
+                IssIssue.resolved_at < end + timedelta(days=1),
+            )
+            .group_by(resolved_month_expr, IssIssue.issue_type)
+        )
+    ).all()
+    for month, issue_type, count in resolved_rows:
+        bucket = buckets.get(str(month or ""))
+        if bucket is None:
             continue
-        key = resolved_at.strftime("%Y-%m")
-        bucket = buckets.get(key)
-        if bucket is not None:
-            bucket[
-                "prodResolved" if issue.issue_type == IssueType.PROD else "bugResolved"
-            ] += 1
+        bucket[
+            "prodResolved" if issue_type == IssueType.PROD else "bugResolved"
+        ] += int(count or 0)
+
+    open_columns = []
+    for key, month_end_next in month_ends.items():
+        open_cond = and_(
+            created_expr < month_end_next,
+            or_(IssIssue.close_date.is_(None), IssIssue.close_date >= month_end_next),
+        )
+        for issue_type, suffix in ((IssueType.BUG, "bug"), (IssueType.PROD, "prod")):
+            open_columns.append(
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (and_(open_cond, IssIssue.issue_type == issue_type), 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label(f"{key}_{suffix}")
+            )
+    if open_columns:
+        row = (
+            await session.execute(
+                select(*open_columns).where(
+                    IssIssue.deleted == 0, IssIssue.owner_id == user_id
+                )
+            )
+        ).one()
+        mapping = row._mapping
+        for key in buckets:
+            buckets[key]["bugOpenEnd"] = int(mapping[f"{key}_bug"] or 0)
+            buckets[key]["prodOpenEnd"] = int(mapping[f"{key}_prod"] or 0)
+
     return [
         {
             "month": key,
@@ -1025,31 +1176,25 @@ async def profile(
         include_history=include_history,
     )
 
-    issues = list(
-        (
-            await session.execute(
-                select(IssIssue)
-                .where(IssIssue.deleted == 0, IssIssue.owner_id == user_id)
-                .order_by(IssIssue.status == IssueStatus.CLOSED, IssIssue.id.desc())
-            )
-        )
-        .scalars()
-        .all()
+    # 问题统计全部下推 SQL 聚合，只取展示用最近几条，避免大负责人加载上万条整行
+    owned_stats, resolved_stats = await _issue_stats(session, user_id, start, end)
+    owned_hours, resolved_hours = await _issue_hours(session, user_id, hours_by_issue)
+    bug_items = await _recent_issues(session, user_id, IssueType.BUG, resolved=False)
+    prod_items = await _recent_issues(session, user_id, IssueType.PROD, resolved=False)
+    bug_resolved_items = await _recent_issues(
+        session, user_id, IssueType.BUG, resolved=True
     )
-    resolved_issues = list(
-        (
-            await session.execute(
-                select(IssIssue)
-                .where(IssIssue.deleted == 0, IssIssue.resolved_by == user_id)
-                .order_by(IssIssue.resolved_at.desc(), IssIssue.id.desc())
-            )
-        )
-        .scalars()
-        .all()
+    prod_resolved_items = await _recent_issues(
+        session, user_id, IssueType.PROD, resolved=True
     )
     project_ids = {
         int(issue.project_id or 0)
-        for issue in [*issues, *resolved_issues]
+        for issue in [
+            *bug_items,
+            *prod_items,
+            *bug_resolved_items,
+            *prod_resolved_items,
+        ]
         if issue.project_id
     }
     name_map: dict[int, str] = {}
@@ -1064,23 +1209,28 @@ async def profile(
         name_map = {int(pid): str(name) for pid, name in name_rows}
 
     bug_block = _issue_block(
-        issues,
-        resolved_issues,
         IssueType.BUG,
-        start,
-        end,
+        owned_stats,
+        resolved_stats,
+        owned_hours,
+        resolved_hours,
+        bug_items,
+        bug_resolved_items,
         name_map,
         hours_by_issue,
     )
     prod_block = _issue_block(
-        issues,
-        resolved_issues,
         IssueType.PROD,
-        start,
-        end,
+        owned_stats,
+        resolved_stats,
+        owned_hours,
+        resolved_hours,
+        prod_items,
+        prod_resolved_items,
         name_map,
         hours_by_issue,
     )
+    trend = await _issue_trend(session, user_id, trend_start, end)
 
     tasks = await _task_block(session, user_id, today)
     quality = await _log_quality(session, user_id, start, end)
@@ -1122,7 +1272,7 @@ async def profile(
         "tasks": tasks,
         "logQuality": quality,
         "worklogs": worklogs,
-        "trend": _trend(issues, resolved_issues, trend_start, end),
+        "trend": trend,
         "trendRange": {
             "dateFrom": trend_start.isoformat(),
             "dateTo": end.isoformat(),

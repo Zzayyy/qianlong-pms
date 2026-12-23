@@ -149,17 +149,13 @@ const doUnlock = async (row: any) => {
 }
 
 const loadBase = async () => {
-  depts.value = canViewDepts.value ? ((await deptTree()) as any[]) : []
-  // 没有角色查看/授权权限时不请求角色列表，避免 403 提示
-  if (!canViewRoles.value && !canAssignRoles.value) {
-    roles.value = []
-    return
-  }
-  try {
-    roles.value = (await listRoles()) as any[]
-  } catch {
-    roles.value = []
-  }
+  // 部门树与角色列表互不依赖，并行加载；没有查看/授权权限时不请求角色列表，避免 403 提示
+  const [deptRows, roleRows] = await Promise.all([
+    canViewDepts.value ? deptTree().catch(() => []) : Promise.resolve([]),
+    canViewRoles.value || canAssignRoles.value ? listRoles().catch(() => []) : Promise.resolve([])
+  ])
+  depts.value = (deptRows || []) as any[]
+  roles.value = (roleRows || []) as any[]
 }
 
 /** 直属上级下拉的候选（全量用户，避免只在本页里选）。 */
@@ -399,8 +395,7 @@ const onRowCommand = (command: string, row: any) => {
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
-  await loadBase()
-  await load()
+  await Promise.all([loadBase(), load()])
 })
 
 onUnmounted(() => window.removeEventListener('resize', syncWidth))

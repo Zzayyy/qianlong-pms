@@ -214,27 +214,23 @@ const STATUS_OPTIONS = [
 /* ------------------------------ 列表 ------------------------------ */
 const loadOptions = async () => {
   if (!canView.value) return
-  try {
-    const data: ChangeOptions = await changeOptions()
+  // 选项 / 项目下拉 / 人员下拉互不依赖，并行加载
+  const [data, projectData, userRows] = await Promise.all([
+    changeOptions().catch(() => null),
+    !props.embedded
+      ? listProjects({ pageNum: 1, pageSize: 200 }).catch(() => null)
+      : Promise.resolve(null),
+    userOptions().catch(() => null)
+  ])
+  if (data) {
     scheduleRoles.value = data.scheduleRoles?.length ? data.scheduleRoles : scheduleRoles.value
     if (data.projectStatuses?.length) projectStatuses.value = data.projectStatuses
     approvalEnabled.value = data.approvalEnabled === true
-  } catch {
-    /* 选项失败不阻断主流程，保留默认角色 */
   }
   if (!props.embedded) {
-    try {
-      const data = await listProjects({ pageNum: 1, pageSize: 200 })
-      projects.value = data.list || []
-    } catch {
-      projects.value = []
-    }
+    projects.value = projectData?.list || []
   }
-  try {
-    users.value = ((await userOptions()) || []) as any[]
-  } catch {
-    users.value = []
-  }
+  users.value = (userRows || []) as any[]
 }
 
 const load = async () => {
@@ -699,8 +695,8 @@ onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
   readQuery()
-  await loadOptions()
-  await load()
+  // 选项与列表互不依赖，并行加载；新建弹窗依赖选项，等两者都完成再打开
+  await Promise.all([loadOptions(), load()])
   if (pendingCreate.value) {
     pendingCreate.value = false
     openCreate()

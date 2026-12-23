@@ -552,11 +552,17 @@ const loadDepts = async () => {
   if (deptId.value !== ALL_DEPT) syncIncludeSubForDept()
 }
 
-const loadBoard = async () => {
+const loadBoard = async (silent = false) => {
   if (!deptId.value) return
-  loading.value = true
+  // 静默刷新（keep-alive 过期补刷）不弹全屏 loading，数据回来后原地替换
+  if (!silent) loading.value = true
   try {
-    const data = await deptBoard(selectedDeptIds(), includeSub.value)
+    // 部门项目指标、成员负载、驳回记录三块互不依赖，并行请求，避免串行等待
+    const [data] = await Promise.all([
+      deptBoard(selectedDeptIds(), includeSub.value),
+      loadMemberLoad(),
+      loadRejects()
+    ])
     summary.value = (data.summary as unknown as BoardSummary) || summary.value
     const meetingData = data.meeting as unknown as MeetingStats | undefined
     if (meetingData) meeting.value = meetingData
@@ -568,17 +574,15 @@ const loadBoard = async () => {
         Number(b.delayDays || 0) - Number(a.delayDays || 0)
     )
     projects.value = rows
-    await loadMemberLoad()
   } catch {
-    projects.value = []
+    if (!silent) projects.value = []
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
+    markLoaded()
   }
-  await loadRejects()
-  markLoaded()
 }
 
-const { markLoaded } = useKeepAliveRefresh(loadBoard)
+const { markLoaded } = useKeepAliveRefresh(() => loadBoard(true))
 
 /** 部门或范围变化：看板与驳回记录都重查，驳回分页回到第一页。 */
 const onScopeChange = () => {
@@ -691,7 +695,7 @@ onMounted(async () => {
           >
             含下级部门
           </el-checkbox>
-          <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="loadBoard" />
+          <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="loadBoard()" />
         </div>
       </div>
     </div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date, datetime, timedelta
 from typing import Final
 
@@ -733,6 +734,9 @@ async def _issue_activities(
                 IssIssue.title,
             )
             .join(IssIssue, IssIssue.id == IssLog.issue_id)
+            # 日志量大时优化器会先全扫问题表再排序，强制按操作时间倒序索引扫描，
+            # 凑够 limit 条即停，避免全表 filesort
+            .with_hint(IssLog, "FORCE INDEX (ix_t_iss_issue_log_time)", "mysql")
             .where(*conditions)
             .order_by(IssLog.create_time.desc(), IssLog.id.desc())
             .limit(limit)
@@ -1862,6 +1866,12 @@ async def aggregate_daily(session: AsyncSession, stat_date: str | None = None) -
     return {"projects": count_projects, "worklogs": len(rows)}
 
 
+#: 看板指标进程内短缓存：全量指标要汇总 27 万条工时明细（约 0.9s），
+#: 看板属于只读概览，30 秒内复用同一批结果避免来回切页重复全量计算
+_METRICS_CACHE_TTL: Final[float] = 30.0
+_metrics_cache: dict[tuple[tuple[int, ...] | None, bool], tuple[float, list[ProjectMetric]]] = {}
+
+
 async def _metrics_of(
     session: AsyncSession,
     dept_ids: list[int] | None,
@@ -1872,7 +1882,18 @@ async def _metrics_of(
 
     原先逐个调用 `project_metric` 会为每个项目串行查任务 / 风险 / 变更 / 成员 / 日志，
     项目上千时变成几千次 SQL；这里改为先按项目批量聚合各分项，再统一组装指标。
+    看板视角的结果做 30 秒进程内短缓存；主动刷新健康度（`active_only`）不走缓存。
     """
+    cache_key = (
+        tuple(sorted(int(item) for item in dept_ids)) if dept_ids else None,
+        bool(active_only),
+    )
+    now = time.monotonic()
+    if not active_only:
+        cached = _metrics_cache.get(cache_key)
+        if cached is not None and cached[0] > now:
+            return list(cached[1])
+
     stmt = select(PrjProject).where(
         PrjProject.deleted == 0, PrjProject.status != "REJECTED"
     )
@@ -2002,7 +2023,7 @@ async def _metrics_of(
 
     thresholds = await _health_thresholds(ConfigService(session))
     overdue_stage_projects = await _stage_overdue_projects(session, project_ids)
-    return [
+    metrics = [
         _build_metric(
             project,
             planned_hours=planned_hours_map.get(int(project.id), 0.0),
@@ -2016,6 +2037,9 @@ async def _metrics_of(
         )
         for project in projects
     ]
+    if not active_only:
+        _metrics_cache[cache_key] = (time.monotonic() + _METRICS_CACHE_TTL, metrics)
+    return metrics
 
 
 def _metric_out(metric: ProjectMetric, dept_name: str | None = None) -> dict[str, object]:
