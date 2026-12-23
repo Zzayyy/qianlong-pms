@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+import mimetypes
 from pathlib import Path
 from typing import Final
+from urllib.parse import quote
 
+import httpx
 from fastapi import UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -193,6 +198,88 @@ async def file_location(session: AsyncSession, file_id: int) -> tuple[SysFile, P
     if not path.is_file():
         raise NotFoundError("文件已丢失，请联系管理员")
     return file, path
+
+
+#: 禅道迁移附件：不落本地磁盘，下载时按 storage_path 记录的匿名地址实时读取
+ZENTAO_BUCKET: Final[str] = "zentao"
+
+#: 复用一个长连接池，避免每次下载都重新建连；超时给足大文件下载
+_remote_client: httpx.AsyncClient | None = None
+
+
+def _remote_http_client() -> httpx.AsyncClient:
+    """懒加载全局远端文件客户端（连接复用）。"""
+    global _remote_client
+    if _remote_client is None or _remote_client.is_closed:
+        _remote_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=10.0),
+            follow_redirects=True,
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=24),
+        )
+    return _remote_client
+
+
+def _guess_mime(file: SysFile) -> str:
+    """优先使用入库时记录的 MIME，缺失时按原文件名兜底推断。"""
+    if file.mime:
+        return file.mime
+    guessed, _ = mimetypes.guess_type(file.origin_name or file.storage_path or "")
+    return guessed or "application/octet-stream"
+
+
+async def _open_remote_stream(file: SysFile) -> AsyncIterator[bytes]:
+    """打开禅道匿名文件流；响应头缺类型/空白页按远端文件失效处理。"""
+    url = str(file.storage_path or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise NotFoundError("外部文件地址无效")
+    client = _remote_http_client()
+    try:
+        response = await client.send(client.build_request("GET", url), stream=True)
+    except httpx.HTTPError as exc:
+        raise NotFoundError("远端文件读取失败，请稍后重试") from exc
+
+    content_type = response.headers.get("content-type", "").lower()
+    content_length = response.headers.get("content-length", "")
+    # 禅道旧文件缺失时会返回 HTTP 200 + 1 字节空白 HTML，需要按失效处理
+    if (
+        response.status_code != 200
+        or content_length == "0"
+        or (content_length == "1" and content_type.startswith("text/html"))
+    ):
+        await response.aclose()
+        raise NotFoundError("远端文件不存在或已失效")
+
+    async def chunks() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in response.aiter_bytes():
+                if chunk:
+                    yield chunk
+        finally:
+            await response.aclose()
+
+    return chunks()
+
+
+async def download_response(session: AsyncSession, file_id: int) -> Response:
+    """按文件来源返回下载响应：本地文件走 FileResponse，禅道附件流式代理转发。
+
+    代理时用 PMS 记录的原始文件名与 MIME 补齐响应头，避免浏览器把
+    xlsx/docx 识别成 zip 或因 URL 无扩展名而丢失文件名；流式转发不把
+    整个文件读进后端内存，减少大附件等待。
+    """
+    file = await get_file(session, file_id)
+    if file.bucket == ZENTAO_BUCKET:
+        chunks = await _open_remote_stream(file)
+        quoted = quote(file.origin_name or "file", safe="")
+        return StreamingResponse(
+            chunks,
+            media_type=_guess_mime(file),
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+        )
+    path = resolve_storage_path(file.storage_path)
+    if not path.is_file():
+        raise NotFoundError("文件已丢失，请联系管理员")
+    return FileResponse(path, filename=file.origin_name, media_type=_guess_mime(file))
 
 
 async def delete_file(

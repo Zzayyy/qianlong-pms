@@ -494,14 +494,20 @@ const loadDetail = async () => {
   await loadProjectMembers(form.projectId)
 
   const html = plainToHtml(data.description || '')
-  const ids = inlineImageIds(html)
+  const ids = Array.from(new Set<string>(inlineImageIds(html)))
   const urls: Record<string, string> = {}
-  for (const id of ids) {
-    try {
-      urls[id] = await issueAttachmentUrl(issueId.value, id)
-    } catch {
-      /* 单张失败不影响其他图片 */
-    }
+  const results = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return [id, await issueAttachmentUrl(issueId.value, id)] as const
+      } catch {
+        /* 单张失败不影响其他图片 */
+        return null
+      }
+    })
+  )
+  for (const item of results) {
+    if (item) urls[item[0]] = item[1]
   }
   form.description = applyImageUrls(html, urls)
 }

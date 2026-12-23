@@ -296,16 +296,16 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             @keyup.enter="onSearch"
             @clear="onSearch"
           />
-          <div class="legacy-switch">
-            <el-switch v-model="showLegacy" @change="onSearch" />
-            <span>显示禅道迁移</span>
-          </div>
           <div class="filter-actions">
             <el-button type="primary" @click="onSearch">查询</el-button>
             <el-button @click="resetFilters">重置</el-button>
           </div>
         </div>
         <div class="toolbar-actions">
+          <div class="legacy-switch">
+            <el-switch v-model="showLegacy" @change="onSearch" />
+            <span>显示禅道迁移</span>
+          </div>
           <el-button
             v-if="canManage"
             type="primary"
@@ -589,6 +589,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 
 .toolbar-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .product-cell {

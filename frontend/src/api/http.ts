@@ -3,7 +3,7 @@ import axios, {
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig
 } from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElLoading, ElMessage } from 'element-plus'
 
 declare module 'axios' {
   export interface AxiosRequestConfig {
@@ -146,22 +146,51 @@ export async function fileObjectUrl(path: string): Promise<string> {
 /** 带鉴权下载二进制文件并触发浏览器保存。 */
 export async function download(url: string, fileName: string): Promise<void> {
   const token = localStorage.getItem('pms_token')
-  const response = await fetch(`/api/v1${url}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!response.ok) {
-    ElMessage.error(`下载失败（${response.status}）`)
-    return
+  const loadingState: { instance: ReturnType<typeof ElLoading.service> | null } = {
+    instance: null
   }
-  const blob = await response.blob()
-  const href = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = href
-  anchor.download = fileName
-  document.body.appendChild(anchor)
-  anchor.click()
-  document.body.removeChild(anchor)
-  URL.revokeObjectURL(href)
+  // 慢文件超过 300ms 才显示加载遮罩，避免小文件闪现
+  const timer = window.setTimeout(() => {
+    loadingState.instance = ElLoading.service({
+      lock: true,
+      text: '正在获取附件...',
+      background: 'rgba(255, 255, 255, 0.35)'
+    })
+  }, 300)
+  try {
+    const response = await fetch(`/api/v1${url}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+    if (!response.ok) {
+      let message = ''
+      try {
+        const text = await response.text()
+        if (text) {
+          const payload = JSON.parse(text) as { message?: string }
+          message = String(payload?.message || '')
+        }
+      } catch {
+        /* 非 JSON 错误体按状态码兜底 */
+      }
+      ElMessage.error(message || `下载失败（${response.status}）`)
+      return
+    }
+    const blob = await response.blob()
+    const href = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = href
+    anchor.download = fileName
+    document.body.appendChild(anchor)
+    anchor.click()
+    document.body.removeChild(anchor)
+    URL.revokeObjectURL(href)
+  } catch {
+    ElMessage.error('下载失败，请稍后重试')
+  } finally {
+    window.clearTimeout(timer)
+    const instance = loadingState.instance as ReturnType<typeof ElLoading.service> | null
+    instance?.close()
+  }
 }
 
 export default http

@@ -101,16 +101,24 @@ const descriptionHtml = computed(() =>
   applyImageUrls(plainToHtml(detail.value?.description || ''), imageUrls.value)
 )
 
-/** 图片接口需要鉴权，先转 blob URL：只处理描述里内嵌的图片。 */
+/** 图片接口需要鉴权，先转 blob URL：只处理描述里内嵌的图片，并发拉取减少等待。 */
 const loadImageUrls = async () => {
-  const ids = new Set<string>(inlineImageIds(detail.value?.description || ''))
-  for (const key of ids) {
-    if (!key || imageUrls.value[key]) continue
-    try {
-      imageUrls.value[key] = await issueAttachmentUrl(issueId.value, key)
-    } catch {
-      /* 单张失败不影响其他图片 */
-    }
+  const ids = Array.from(new Set<string>(inlineImageIds(detail.value?.description || ''))).filter(
+    (key) => key && !imageUrls.value[key]
+  )
+  if (!ids.length) return
+  const results = await Promise.all(
+    ids.map(async (key) => {
+      try {
+        return [key, await issueAttachmentUrl(issueId.value, key)] as const
+      } catch {
+        /* 单张失败不影响其他图片 */
+        return null
+      }
+    })
+  )
+  for (const item of results) {
+    if (item) imageUrls.value[item[0]] = item[1]
   }
 }
 

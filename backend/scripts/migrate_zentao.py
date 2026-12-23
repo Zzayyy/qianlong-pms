@@ -13,8 +13,10 @@
 - 任务：zt_task 未删除且所属项目迁移成功（跳过 50 条孤立任务）
 - 工时：zt_effort 有效记录（1990 年后、hours>0、任务有效），taskestimate 不迁
 - 问题：zt_bug 未删除，active -> OPEN，resolved/closed -> CLOSED(FIXED)，并迁移 zt_action 历史
+- 附件：zt_file 中 bug / story（生产问题）/ task 附件只迁元数据到 t_sys_file + t_prj_attachment，
+  文件内容不落盘，由 PMS 后端代理禅道匿名链接下载；问题描述里的禅道图片引用改写为 PMS data-file-id
 - 原始需求：ql_sale_story（未删除）+ ql_sale_story_ext 正文，状态映射到 OPEN/EVALUATING/PROJECT/CLOSED
-- 不迁：zt_story（仅 type='requirement' 作为生产问题迁移）、zt_issue（空）、附件、测试/构建/发布
+- 不迁：zt_story（仅 type='requirement' 作为生产问题迁移）、zt_issue（空）、附件文件本体、测试/构建/发布
 
 运行前自动校验 sql/qloffice.sql 备份存在；仅连接只读禅道账号执行 SELECT。
 """
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import html as html_module
 import json
+import mimetypes
 import re
 import sys
 import time as time_module
@@ -30,6 +33,7 @@ from collections import defaultdict
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import quote
 
 import pymysql
 
@@ -44,6 +48,48 @@ from pms.system.seed import DEFAULT_PASSWORD  # noqa: E402
 
 BACKUP_FILE = ROOT.parent / "sql" / "qloffice.sql"
 BATCH = 1000
+#: 禅道匿名附件路由（不带扩展名访问，带扩展名会被禅道应用拦截返回空白页）
+ZENTAO_UPLOAD_BASE = "http://ctd1.cdqianlong.net:8443/zentao/data/upload/1/"
+_ZENTAO_EXT_MIME = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "bmp": "image/bmp",
+    "pdf": "application/pdf",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "zip": "application/zip",
+    "rar": "application/vnd.rar",
+    "7z": "application/x-7z-compressed",
+    "txt": "text/plain",
+    "csv": "text/csv",
+    "mp4": "video/mp4",
+    "mp3": "audio/mpeg",
+}
+
+
+def zentao_attachment_mime(extension: str, filename: str) -> str:
+    """按扩展名推断附件 MIME，缺失时用系统类型表兜底。"""
+    ext = (extension or "").strip().lower().lstrip(".")
+    if ext in _ZENTAO_EXT_MIME:
+        return _ZENTAO_EXT_MIME[ext]
+    guessed, _ = mimetypes.guess_type(filename or f"file.{ext}")
+    return guessed or "application/octet-stream"
+
+
+def zentao_external_url(pathname: str) -> str:
+    """把 zt_file.pathname 转成匿名可访问的无扩展名 URL。"""
+    clean = str(pathname or "").strip().lstrip("/")
+    head, sep, base = clean.rpartition("/")
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    relative = f"{head}/{stem}" if sep else stem
+    return ZENTAO_UPLOAD_BASE + quote(relative, safe="/")
 
 # 原「客服部」按成员岗位拆分为测试 / 运维 / 交付三个平级部门：
 # (分类, 部门编码, 部门名称, 排序)；分类顺序 TEST -> OPS -> IMPL 也对应归类优先级
@@ -411,6 +457,8 @@ _ZEN_RESOLUTION: dict[str, str] = {
 }
 
 _IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_IMG_SRC_RE = re.compile(r"""src\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_PLACEHOLDER_FILE_RE = re.compile(r"^\{(\d+)(?:\.[^}]*)?\}$")
 _BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _BLOCK_END_RE = re.compile(r"</(?:p|div|li|tr|h[1-6])>", re.IGNORECASE)
 _ANY_TAG_RE = re.compile(r"<[^>]+>")
@@ -443,6 +491,48 @@ def clean_comment(value: object, limit: int = 10000) -> str:
     if len(cleaned) > limit:
         cleaned = cleaned[:limit].rstrip() + "\n…（内容过长已截断）"
     return cleaned
+
+
+def rewrite_zentao_images(
+    value: object,
+    *,
+    file_ids_by_zt_id: dict[int, int],
+    pathname_to_zt_id: dict[str, int],
+) -> str:
+    """把禅道富文本里的图片引用改写成 PMS 附件 ID，供问题描述内嵌展示。
+
+    兼容两类禅道写法：
+    - 新版本占位图：`<img src="{74306.png}">`（数字为 zt_file.id）
+    - 老版本路径图：`<img src="data/upload/1/201504/xxx.png">`
+    找不到对应迁移附件的图片直接移除，避免残留无法加载的外链。
+    """
+    raw = text(value)
+    if not raw or "<img" not in raw.lower():
+        return raw
+
+    def replace(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        src_match = _IMG_SRC_RE.search(tag)
+        if not src_match:
+            return tag if "data-file-id" in tag.lower() else ""
+        src = src_match.group(1).strip()
+        zt_id = 0
+        placeholder = _PLACEHOLDER_FILE_RE.match(src)
+        if placeholder:
+            zt_id = int(placeholder.group(1))
+        else:
+            path = src.split("?", 1)[0].replace("\\", "/").lstrip("/")
+            marker = re.search(r"data/upload/\d+/(.+)$", path)
+            rel = marker.group(1) if marker else path
+            if rel.startswith("zentao/"):
+                rel = rel[len("zentao/"):]
+            zt_id = int(pathname_to_zt_id.get(rel, 0) or 0)
+            if not zt_id and "/" in rel:
+                zt_id = int(pathname_to_zt_id.get("/".join(rel.split("/")[-2:]), 0) or 0)
+        pms_id = int(file_ids_by_zt_id.get(zt_id, 0) or 0)
+        return f'<img data-file-id="{pms_id}">' if pms_id else ""
+
+    return _IMG_TAG_RE.sub(replace, raw)
 
 
 def build_issue_logs(
@@ -710,6 +800,23 @@ def main() -> None:
     )
     src_sale_story_ext = sq("SELECT id, content FROM ql_sale_story_ext")
     src_modules = sq("SELECT id, name FROM zt_module")
+    # 附件只迁元数据（问题 / 生产问题 / 任务），文件内容下载时由 PMS 后端代理禅道匿名链接
+    src_files = sq(
+        """SELECT id, pathname, title, extension, size, objectType, objectID,
+                  addedBy, addedDate
+           FROM zt_file
+           WHERE deleted='0' AND objectType IN ('bug','story','task')
+           ORDER BY id"""
+    )
+    # 提前给每条 zt_file 分配 PMS 文件 ID，问题描述里的内嵌图与附件元数据共用同一 ID
+    zentao_file_pms_ids: dict[int, int] = {
+        int(item["id"]): next_id() for item in src_files if item.get("id")
+    }
+    zentao_path_to_id: dict[str, int] = {
+        text(item.get("pathname")).strip().lstrip("/"): int(item["id"])
+        for item in src_files
+        if item.get("id") and item.get("pathname")
+    }
 
     # 引用到的账号（含已删除/缺失），保证任务、Bug、工时尽量保留归属
     ref_parts = []
@@ -1505,6 +1612,7 @@ def main() -> None:
     ]
     issue_rows = []
     issue_log_rows = []
+    bug_issue_map: dict[int, tuple[int, int]] = {}
     for b in src_bugs:
         old_id = int(b["id"])
         project_new = project_map.get(int(b["project"] or 0), 0)
@@ -1521,7 +1629,11 @@ def main() -> None:
         opened_at = dt(b["openedDate"]) or now
         updated_at = dt(b["lastEditedDate"]) or dt(b["closedDate"]) or dt(b["resolvedDate"]) or opened_at
         title = text(b["title"], 200)
-        steps = text(b["steps"])
+        steps = rewrite_zentao_images(
+            text(b["steps"]),
+            file_ids_by_zt_id=zentao_file_pms_ids,
+            pathname_to_zt_id=zentao_path_to_id,
+        )
         header = (
             f"<p><b>来源：禅道 Bug #{old_id}</b></p>"
             f"<p><b>原状态：</b>{src_status}；<b>原结论：</b>{text(b['resolution']) or '—'}</p>"
@@ -1533,6 +1645,7 @@ def main() -> None:
         found_at = dt(b["openedDate"]) or now
         issue_id = next_id()
         issue_no = f"BUG-ZT{old_id:05d}"
+        bug_issue_map[old_id] = (issue_id, project_new)
         issue_rows.append(
             (
                 issue_id, issue_no, "BUG", project_new, product_new, title,
@@ -1573,6 +1686,7 @@ def main() -> None:
     # 生产问题：来自 zt_story.type='requirement'（非 zt_issue）
     prod_issue_rows = []
     prod_log_rows = []
+    prod_issue_map: dict[int, tuple[int, int]] = {}
     for s in src_prod_stories:
         old_id = int(s["id"])
         summary_project = int(s["project"] or 0)
@@ -1592,8 +1706,16 @@ def main() -> None:
         closed_at = dt(s["closedDate"])
         updated_at = closed_at or opened_at
         spec_row = storyspec_latest.get(old_id) or {}
-        spec = text(spec_row.get("spec"))
-        verify = text(spec_row.get("verify"))
+        spec = rewrite_zentao_images(
+            text(spec_row.get("spec")),
+            file_ids_by_zt_id=zentao_file_pms_ids,
+            pathname_to_zt_id=zentao_path_to_id,
+        )
+        verify = rewrite_zentao_images(
+            text(spec_row.get("verify")),
+            file_ids_by_zt_id=zentao_file_pms_ids,
+            pathname_to_zt_id=zentao_path_to_id,
+        )
         title = text(s["title"], 200)
         header = (
             f"<p><b>来源：禅道生产问题（需求）# {old_id}</b></p>"
@@ -1613,6 +1735,7 @@ def main() -> None:
         )[:500]
         issue_no = f"PRD-ZT{old_id:05d}"
         issue_id = next_id()
+        prod_issue_map[old_id] = (issue_id, target_project)
         prod_issue_rows.append(
             (
                 issue_id, issue_no, "PROD", target_project, target_product, title,
@@ -1662,6 +1785,101 @@ def main() -> None:
     target.commit()
     print(f"  原始需求写入 {len(requirement_rows)} 条", flush=True)
 
+    print("迁移附件元数据（zt_file，文件内容按需代理禅道匿名链接）...", flush=True)
+    file_cols = [
+        "id", "file_key", "origin_name", "storage_path", "size", "mime", "bucket",
+        "biz_type", "biz_id", "create_by", "create_time", "update_by", "update_time",
+        "deleted", "tenant_id",
+    ]
+    attachment_cols = [
+        "id", "project_id", "biz_type", "biz_id", "file_id", "file_name", "size",
+        "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id",
+    ]
+    file_rows: list[tuple] = []
+    attachment_rows: list[tuple] = []
+    for f in src_files:
+        obj_type = str(f.get("objectType") or "").strip()
+        obj_id = int(f.get("objectID") or 0)
+        if obj_type == "bug":
+            target = bug_issue_map.get(obj_id)
+            if not target:
+                continue
+            biz_type, biz_id, target_project = "ISSUE", target[0], target[1]
+        elif obj_type == "story":
+            target = prod_issue_map.get(obj_id)
+            if not target:
+                continue
+            biz_type, biz_id, target_project = "ISSUE", target[0], target[1]
+        elif obj_type == "task":
+            target_task = task_map.get(obj_id)
+            if not target_task:
+                continue
+            biz_type, biz_id = "TASK", target_task
+            target_project = task_project_by_old.get(obj_id, 0)
+        else:
+            continue
+
+        pathname = text(f.get("pathname"), 512).strip().lstrip("/")
+        if not pathname:
+            continue
+        file_name = text(f.get("title"), 256).strip() or pathname.rsplit("/", 1)[-1]
+        ext = text(f.get("extension")).strip().lower().lstrip(".")
+        if not ext and "." in file_name:
+            ext = file_name.rsplit(".", 1)[1].strip().lower()
+        try:
+            size = int(f.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        created_at = dt(f.get("addedDate")) or now
+        creator_account = str(f.get("addedBy") or "").strip()
+        creator_id = int(user_id_by_account.get(creator_account, 0) or 0)
+        file_id = int(zentao_file_pms_ids.get(int(f.get("id") or 0), 0) or next_id())
+        attachment_id = next_id()
+        file_rows.append(
+            (
+                file_id,
+                pathname[:128],
+                file_name,
+                zentao_external_url(pathname),
+                size,
+                zentao_attachment_mime(ext, file_name),
+                "zentao",
+                biz_type,
+                biz_id,
+                creator_id,
+                created_at,
+                creator_id,
+                created_at,
+                0,
+                1,
+            )
+        )
+        attachment_rows.append(
+            (
+                attachment_id,
+                int(target_project or 0),
+                biz_type,
+                biz_id,
+                file_id,
+                file_name,
+                size,
+                creator_id,
+                created_at,
+                creator_id,
+                created_at,
+                0,
+                1,
+            )
+        )
+    insert_many(target, "t_sys_file", file_cols, file_rows)
+    insert_many(target, "t_prj_attachment", attachment_cols, attachment_rows)
+    target.commit()
+    print(
+        f"  附件元数据写入 {len(attachment_rows)} 条"
+        f"（跳过 {len(src_files) - len(attachment_rows)} 条未关联/未迁移文件）",
+        flush=True,
+    )
+
     target.commit()
     print("迁移完成，开始校验 ...", flush=True)
     split_codes_sql = "'" + "','".join(SPLIT_DEPT_CODES) + "'"
@@ -1683,6 +1901,7 @@ def main() -> None:
         "statuses": "SELECT COUNT(*) c FROM t_iss_issue WHERE status='CLOSED'",
         "issue_logs": "SELECT COUNT(*) c FROM t_iss_issue_log",
         "requirements": "SELECT COUNT(*) c FROM t_crm_requirement",
+        "attachments": "SELECT COUNT(*) c FROM t_prj_attachment",
     }
     for name, sql in checks.items():
         print(f"  {name}: {tq(sql)[0]['c']}")

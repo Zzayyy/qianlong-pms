@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pms.common.response import ok
@@ -83,11 +83,10 @@ async def download_file(
     file_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("project:view"))],
-) -> FileResponse:
-    """下载文档（浏览器按原文件名保存）。"""
+) -> Response:
+    """下载文档（浏览器按原文件名保存；禅道迁移附件由后端代理转发）。"""
     await _ensure_file_visible(session, context, file_id)
-    file, path = await file_service.file_location(session, file_id)
-    return FileResponse(path, filename=file.origin_name, media_type=file.mime)
+    return await file_service.download_response(session, file_id)
 
 
 @router.delete("/{file_id}", summary="删除文档")

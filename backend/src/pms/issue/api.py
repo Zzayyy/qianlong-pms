@@ -6,7 +6,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -578,7 +578,7 @@ async def download_attachment(
     file_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("issue:view"))],
-) -> FileResponse:
+) -> Response:
     """下载附件/图片。
 
     权限与问题本身一致（有 `issue:view` 即可），**不校验项目可见性**：
@@ -592,8 +592,7 @@ async def download_attachment(
         or int(attachment.biz_id) != issue.id
     ):
         raise NotFoundError("附件不存在")
-    file, path = await file_service.file_location(session, file_id)
-    return FileResponse(path, filename=file.origin_name, media_type=file.mime)
+    return await file_service.download_response(session, file_id)
 
 
 @router.delete("/{issue_id}/attachments/{file_id}", summary="删除问题附件")
