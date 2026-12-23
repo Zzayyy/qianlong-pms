@@ -57,6 +57,7 @@ const FIELD_LABEL: Record<string, string> = {
   foundDate: '发现时间',
   expectFinishDate: '预计处理完成',
   remark: '备注',
+  productVersion: '版本信息',
   status: '状态',
   resolution: '关闭结论',
   rejectable: '可驳回'
@@ -764,6 +765,10 @@ onBeforeUnmount(revokeImageUrls)
             <div v-if="detail?.issueType === 'PROD'">
               <dt>产品</dt>
               <dd>{{ detail?.productName || '—' }}</dd>
+            </div>
+            <div v-if="detail?.issueType === 'PROD'">
+              <dt>版本信息</dt>
+              <dd>{{ detail?.productVersion || '—' }}</dd>
             </div>
             <div>
               <dt>严重程度</dt>

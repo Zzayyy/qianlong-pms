@@ -338,6 +338,7 @@ async def create_issue(
     issue_type: str,
     project_id: int = 0,
     product_id: int = 0,
+    product_version: str = "",
     title: str,
     description: str = "",
     severity: str = "MEDIUM",
@@ -362,6 +363,7 @@ async def create_issue(
         issue_type=kind,
         project_id=max(project_id, 0),
         product_id=max(product_id, 0),
+        product_version=(product_version or "").strip()[:64],
         title=text,
         description=description or "",
         severity=(severity or "MEDIUM").upper(),
@@ -421,6 +423,7 @@ def _ensure_no_report_fields_changed(
     description: str | None = None,
     project_id: int | None = None,
     product_id: int | None = None,
+    product_version: str | None = None,
     severity: str | None = None,
     found_date: str | None = None,
     rejectable: bool | None = None,
@@ -439,6 +442,8 @@ def _ensure_no_report_fields_changed(
         blocked.append("所属项目")
     if product_id is not None and max(int(product_id), 0) != int(issue.product_id or 0):
         blocked.append("关联产品")
+    if product_version is not None and product_version.strip() != (issue.product_version or ""):
+        blocked.append("版本信息")
     if severity is not None and severity.upper() != str(issue.severity or "").upper():
         blocked.append("严重程度")
     if found_date is not None and _date_text(found_date) != _date_text(issue.found_date):
@@ -465,13 +470,14 @@ async def update_issue(
     remark: str | None = None,
     project_id: int | None = None,
     product_id: int | None = None,
+    product_version: str | None = None,
     rejectable: bool | None = None,
 ) -> IssIssue:
     """编辑问题内容与指派（项目 / 产品归属可改，类型不可改）。
 
     权限分层：提报人 / 问题管理员可改全部字段；负责人只能改处理相关字段
     （负责人、优先级、预计处理完成时间、备注、状态），标题 / 描述 / 归属 /
-    严重程度 / 发现日期 / 可驳回属于提报内容，避免处理人把原始问题改得对不上号。
+    版本信息 / 严重程度 / 发现日期 / 可驳回属于提报内容，避免处理人把原始问题改得对不上号。
     预计处理完成时间只允许负责人或问题管理员修改（未指派时提报人可临时填），
     已关闭的问题需重开后才可调整。
     """
@@ -486,6 +492,7 @@ async def update_issue(
             description=description,
             project_id=project_id,
             product_id=product_id,
+            product_version=product_version,
             severity=severity,
             found_date=found_date,
             rejectable=rejectable,
@@ -511,6 +518,11 @@ async def update_issue(
         if next_product != old_product:
             changes.append(("productId", old_product, next_product))
             issue.product_id = next_product
+    if product_version is not None:
+        next_version = product_version.strip()[:64]
+        if next_version != (issue.product_version or ""):
+            changes.append(("productVersion", issue.product_version or "", next_version))
+            issue.product_version = next_version
     if description is not None and description != issue.description:
         changes.append(("description", issue.description, description))
         issue.description = description
@@ -953,6 +965,7 @@ def _filters(
                 IssIssue.title.like(like),
                 IssIssue.description.like(like),
                 IssIssue.issue_no.like(like),
+                IssIssue.product_version.like(like),
             )
         )
     return conditions

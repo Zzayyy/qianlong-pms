@@ -50,6 +50,7 @@ class IssueIn(BaseModel):
     issueType: str = "BUG"
     projectId: int = 0
     productId: int = 0
+    productVersion: str = Field(default="", max_length=64)
     title: str = Field(min_length=1, max_length=200)
     description: str = ""
     severity: str = "MEDIUM"
@@ -76,6 +77,7 @@ class IssueUpdateIn(BaseModel):
     remark: str | None = None
     projectId: int | None = None
     productId: int | None = None
+    productVersion: str | None = Field(default=None, max_length=64)
     rejectable: bool | None = None
 
 
@@ -205,6 +207,7 @@ def _out(
         "projectName": project_name,
         "productId": issue.product_id,
         "productName": product_name,
+        "productVersion": issue.product_version or "",
         "title": issue.title,
         "description": issue.description,
         "severity": issue.severity,
@@ -418,6 +421,7 @@ async def create_issue(
         issue_type=body.issueType,
         project_id=body.projectId,
         product_id=body.productId,
+        product_version=body.productVersion,
         title=body.title,
         description=body.description,
         severity=body.severity,
@@ -650,6 +654,7 @@ async def update_issue(
         remark=data["remark"],
         project_id=data["projectId"],
         product_id=data["productId"],
+        product_version=data["productVersion"],
         rejectable=data["rejectable"],
     )
     await session.commit()

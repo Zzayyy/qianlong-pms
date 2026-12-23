@@ -25,6 +25,8 @@ class IssIssue(Base, CommonMixin):
     project_id: Mapped[int] = mapped_column(BigInteger, default=0)
     #: 关联产品（`t_crm_product.id`）：项目交付后的问题靠产品归集，0 表示未关联
     product_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    #: 版本信息（人工填写，可选）：问题发生时对应的产品/发布版本
+    product_version: Mapped[str] = mapped_column(String(64), default="")
     title: Mapped[str] = mapped_column(String(200), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     severity: Mapped[str] = mapped_column(String(16), default=Severity.MEDIUM)

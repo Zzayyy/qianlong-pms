@@ -1598,6 +1598,8 @@ export interface IssueItem {
   /** 关联产品：项目交付后的问题靠产品归集 */
   productId?: string
   productName?: string
+  /** 版本信息（生产问题人工填写，可选） */
+  productVersion?: string
   title: string
   description: string
   severity: string

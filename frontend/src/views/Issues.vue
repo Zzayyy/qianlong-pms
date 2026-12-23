@@ -681,9 +681,10 @@ onUnmounted(() => {
                 v-if="isProd"
                 class="text-line is-sub"
                 :class="{ 'is-empty': !row.productName }"
-                :title="row.productName || ''"
+                :title="`${row.productName || ''}${row.productVersion ? ` · ${row.productVersion}` : ''}`"
               >
                 {{ row.productName || '—' }}
+                <template v-if="row.productVersion"> · {{ row.productVersion }}</template>
               </span>
             </div>
           </template>

@@ -219,6 +219,63 @@ const shortDate = (value: string) => {
     ? `${month}-${day}`
     : `${year}-${month}-${day}`
 }
+const fullDate = (value: string) => {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value || ''))
+  return match ? match[1] : ''
+}
+
+/** 项目已结束状态：成员仍在组里时，参与时间不能显示“至今”。 */
+const TERMINAL_PROJECT_STATUSES = new Set([
+  'COMPLETED',
+  'ACCEPTED',
+  'CLOSED',
+  'TERMINATED',
+  'REJECTED'
+])
+
+/** 项目行时间：仅展示本人参与周期；已退出用退出日，已结束项目用“已结束”。 */
+const projectPeriodText = (project: PersonProject) => {
+  const join = shortDate(project.joinDate)
+  const joinText = join || '—'
+  if (project.isHistory) {
+    return `参与 ${joinText} ~ ${shortDate(project.leaveDate) || '已退出'}`
+  }
+  if (TERMINAL_PROJECT_STATUSES.has(String(project.status || ''))) {
+    return `参与 ${joinText} ~ 已结束`
+  }
+  return `参与 ${joinText} ~ 至今`
+}
+const projectPeriodTitle = (project: PersonProject) => {
+  const join = fullDate(project.joinDate) || '—'
+  if (project.isHistory) {
+    return `参与周期：${join} ~ ${fullDate(project.leaveDate) || '已退出'}`
+  }
+  if (TERMINAL_PROJECT_STATUSES.has(String(project.status || ''))) {
+    return `参与周期：${join} ~ 项目已结束`
+  }
+  return `参与周期：${join} ~ 至今`
+}
+
+/** 问题行时间：展示发现到解决/关闭的区间，未关闭显示起始日。 */
+const issuePeriodText = (issue: PersonIssue) => {
+  const found = shortDate(issue.foundDate)
+  const end = shortDate(issue.resolvedAt || issue.closeDate || '')
+  if (found && end) return `${found} ~ ${end}`
+  if (found) return issue.status === 'CLOSED' ? found : `${found} 起`
+  if (end) return end
+  return '—'
+}
+const issuePeriodTitle = (issue: PersonIssue) => {
+  const found = fullDate(issue.foundDate)
+  const resolved = fullDate(issue.resolvedAt)
+  const closed = fullDate(issue.closeDate)
+  const parts: string[] = []
+  if (found) parts.push(`发现 ${found}`)
+  if (resolved) parts.push(`解决 ${resolved}`)
+  else if (closed) parts.push(`关闭 ${closed}`)
+  if (!resolved && !closed) parts.push(issue.status === 'CLOSED' ? '已关闭' : '未关闭')
+  return parts.join(' · ') || '暂无时间记录'
+}
 
 const load = async () => {
   if (!props.userId) return
@@ -807,10 +864,10 @@ const projectOption = computed(() => {
                     {{ project.roleText || '成员' }}
                     <template v-if="project.isPm"> · PM</template>
                   </span>
-                  <span v-if="project.isHistory" class="row-side">
-                    {{ project.leaveDate ? `${shortDate(project.leaveDate)} 退出` : '已退出' }}
-                  </span>
-                  <span v-else class="row-side">{{ num(project.ratio, 0) }}%</span>
+                  <span class="row-side">{{ num(project.ratio, 0) }}%</span>
+                </div>
+                <div class="row-period" :title="projectPeriodTitle(project)">
+                  {{ projectPeriodText(project) }}
                 </div>
               </div>
             </div>
@@ -871,8 +928,8 @@ const projectOption = computed(() => {
                     {{ issue.issueNo }}
                     <template v-if="issue.projectName"> · {{ issue.projectName }}</template>
                   </span>
-                  <span class="row-side">
-                    {{ shortDate(issue.resolvedAt || issue.closeDate || issue.foundDate) }}
+                  <span class="row-side" :title="issuePeriodTitle(issue)">
+                    {{ issuePeriodText(issue) }}
                   </span>
                 </div>
               </div>
@@ -1309,6 +1366,16 @@ const projectOption = computed(() => {
   font-size: 11px;
   color: var(--pms-text-3);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.row-period {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
 }
 
 .profile-block :deep(.el-tag) {

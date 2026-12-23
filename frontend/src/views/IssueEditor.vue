@@ -91,6 +91,7 @@ const normalizeDateTime = (value: unknown) => {
 const form = reactive({
   projectId: '',
   productId: '',
+  productVersion: '',
   title: '',
   description: '',
   severity: 'MEDIUM',
@@ -474,6 +475,7 @@ const loadDetail = async () => {
   const data = await issueDetail(issueId.value)
   form.projectId = data.projectId ? String(data.projectId) : ''
   form.productId = data.productId ? String(data.productId) : ''
+  form.productVersion = data.productVersion || ''
   reporterId.value = data.reporterId ? String(data.reporterId) : ''
   form.title = data.title || ''
   form.severity = data.severity || 'MEDIUM'
@@ -565,6 +567,7 @@ const save = async () => {
     const payload: Record<string, unknown> = {
       projectId: form.projectId ? String(form.projectId) : 0,
       productId: form.productId ? String(form.productId) : 0,
+      productVersion: String(form.productVersion || '').trim(),
       title: form.title.trim(),
       description,
       severity: form.severity,
@@ -725,6 +728,15 @@ onBeforeUnmount(revokePendingUrls)
                 :value="String(item.id)"
               />
             </el-select>
+          </div>
+          <div v-if="isProd" class="field">
+            <label>版本信息</label>
+            <el-input
+              v-model="form.productVersion"
+              maxlength="64"
+              :disabled="!canEditContent"
+              placeholder="如 V3.2.1 / 2026-12 发布版（可选）"
+            />
           </div>
           <div class="field">
             <label>严重程度</label>

@@ -539,6 +539,8 @@ const loadDepts = async () => {
     const roots = buildDeptTree(flatDepts.value)
     deptId.value = roots[0]?.value || ALL_DEPT
   }
+  // 默认选中的部门如果还有下级，自动带上下级部门一起统计
+  if (deptId.value !== ALL_DEPT) syncIncludeSubForDept()
 }
 
 const loadBoard = async () => {
@@ -575,12 +577,18 @@ const onScopeChange = () => {
   void loadBoard()
 }
 
-/** 选中总公司（根节点）时默认勾上「含下级部门」，避免总公司无直属项目时看板空白。 */
+/** 有下级部门的节点（如总公司、上海技术）：默认勾上「含下级部门」避免直属项目为空时看板全是 0。 */
+const hasChildDept = (id: string) =>
+  Boolean(id) &&
+  id !== ALL_DEPT &&
+  flatDepts.value.some((item) => String(item.parentId) === String(id))
+
+const syncIncludeSubForDept = () => {
+  if (hasChildDept(String(deptId.value || ''))) includeSub.value = true
+}
 const onDeptChange = () => {
-  const current = flatDepts.value.find((item) => String(item.id) === deptId.value)
-  if (current && (!current.parentId || String(current.parentId) === '0')) {
-    includeSub.value = true
-  }
+  // 任意有下级部门的非叶子节点：默认连同下级一起统计，避免只看直属项目时为 0
+  syncIncludeSubForDept()
   onScopeChange()
 }
 
