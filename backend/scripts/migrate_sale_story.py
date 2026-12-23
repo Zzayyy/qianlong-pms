@@ -90,6 +90,10 @@ def main() -> None:
     target.commit()
 
     print(f"禅道原始需求：源 {len(stories)} 条，正文 {len(ext_by_id)} 条", flush=True)
+    # 补齐需求正文内嵌图片与 salerstory 附件（可重复执行）
+    from migrate_requirement_images import main as backfill_requirement_files  # noqa: E402
+
+    backfill_requirement_files()
     print(f"PMS 旧迁移记录清理：{removed} 条，新写入：{len(rows)} 条", flush=True)
     for status_row in tq(
         """SELECT status, COUNT(*) c FROM t_crm_requirement

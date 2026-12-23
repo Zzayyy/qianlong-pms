@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1318,13 +1318,13 @@ async def download_requirement_file(
     file_id: int,
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions("crm:opp:view"))],
-) -> FileResponse:
-    """下载需求附件（浏览器按原文件名保存；部门经理可看全公司，其余按查看范围校验）。"""
-    link, file, path = await service.requirement_file_path(session, file_id)
+) -> Response:
+    """下载需求附件（浏览器按原文件名保存；禅道迁移附件由后端代理转发）。"""
+    from pms.file import service as file_service
+
+    link, _file = await service.get_requirement_file(session, file_id)
     await ensure_requirement_access(session, context, int(link.requirement_id))
-    if not path.is_file():
-        raise NotFoundError("文件已丢失，请联系管理员")
-    return FileResponse(path, filename=file.origin_name, media_type=file.mime)
+    return await file_service.download_response(session, file_id)
 
 
 @router.delete("/requirement-files/{file_id}", summary="删除原始需求附件")

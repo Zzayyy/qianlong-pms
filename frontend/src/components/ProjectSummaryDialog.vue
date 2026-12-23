@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ElDialog, ElDrawer } from 'element-plus'
 import { HEALTH_STATUS, PROJECT_STATUS, dictOf } from '@/utils/dict'
 
 defineOptions({ name: 'ProjectSummaryDialog' })
@@ -8,6 +9,8 @@ const props = defineProps<{
   modelValue: boolean
   detail: any
   loading?: boolean
+  /** true 时改为右侧抽屉（需求详情等长页面不遮挡正文），默认仍为弹窗 */
+  drawer?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
@@ -26,8 +29,15 @@ const fixed1 = (value: unknown) => {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="项目摘要" width="min(640px, 94vw)" append-to-body>
-    <div v-loading="loading" class="project-summary">
+  <component
+    :is="props.drawer ? ElDrawer : ElDialog"
+    v-model="visible"
+    title="项目摘要"
+    append-to-body
+    class="project-summary-drawer"
+    v-bind="props.drawer ? { size: 'min(560px, 94vw)' } : { width: 'min(640px, 94vw)' }"
+  >
+    <div v-loading="loading" class="project-summary" :class="{ 'is-drawer': drawer }">
       <template v-if="detail">
         <div class="rps-head">
           <div class="rps-head-main">
@@ -67,7 +77,7 @@ const fixed1 = (value: unknown) => {
                 :stroke-width="6"
                 :show-text="false"
               />
-              <p class="rps-stage-date">
+              <p v-if="stage.planStart || stage.planEnd" class="rps-stage-date">
                 {{ stage.planStart || '—' }} ~ {{ stage.planEnd || '—' }}
               </p>
             </div>
@@ -90,15 +100,41 @@ const fixed1 = (value: unknown) => {
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
     </template>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>
+/* 抽屉模式：全局重置了 drawer body padding，这里按系统其他抽屉补齐头/体/尾间距 */
+:global(.project-summary-drawer .el-drawer__header) {
+  margin-bottom: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--pms-line, #e8edf6);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--pms-text, #111827);
+}
+
+:global(.project-summary-drawer .el-drawer__body) {
+  padding: 16px 20px;
+}
+
+:global(.project-summary-drawer .el-drawer__footer) {
+  padding: 12px 20px;
+  border-top: 1px solid var(--pms-line, #e8edf6);
+}
+
 .project-summary {
   min-height: 120px;
   max-height: min(68vh, 640px);
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.project-summary.is-drawer {
+  max-height: none;
+  height: 100%;
+  overflow: visible;
+  padding-right: 0;
 }
 
 .rps-head {

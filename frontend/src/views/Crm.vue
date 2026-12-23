@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineOptions({ name: 'CrmPage' })
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -52,10 +52,10 @@ import {
   updateRequirement,
   uploadRequirementFile
 } from '@/api'
-import ProjectSummaryDialog from '@/components/ProjectSummaryDialog.vue'
 import { useUserStore } from '@/stores/user'
 import { PROJECT_STATUS, dictOf } from '@/utils/dict'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
+import { PAGE_STALE_EVENT } from '@/utils/navigation'
 
 type TabKey = 'requirements' | 'opportunities' | 'customers'
 type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
@@ -1323,6 +1323,20 @@ const refreshAll = async () => {
 
 const { markLoaded } = useKeepAliveRefresh(refreshAll)
 
+/** 原始需求改为独立详情/编辑页：列表入口跳转路由，返回时保留当前页签与筛选。 */
+const goReqDetail = (row: any) => {
+  if (!row?.id) return
+  void router.push(`/crm/requirements/${String(row.id)}`)
+}
+const goReqEdit = (row: any) => {
+  if (!row?.id || !canManageReqRow(row)) return
+  void router.push(`/crm/requirements/${String(row.id)}/edit`)
+}
+const goReqCreate = () => {
+  if (!canReq.value) return
+  void router.push('/crm/requirements/new')
+}
+
 const onCustomerCommand = (command: string, row: any) => {
   if (command === 'edit') openCustomer(row)
   else if (command === 'contacts') openContacts(row)
@@ -1330,8 +1344,8 @@ const onCustomerCommand = (command: string, row: any) => {
 }
 
 const onReqCommand = (command: string, row: any) => {
-  if (command === 'view') openReqDetail(row)
-  else if (command === 'edit') openReq(row)
+  if (command === 'view') goReqDetail(row)
+  else if (command === 'edit') goReqEdit(row)
   else if (command === 'convert') openConvertRequirement(row)
   else if (command === 'delete') removeReq(row)
 }
@@ -1356,7 +1370,10 @@ const openCreateFromQuery = async () => {
     await openOpp()
   } else if (create === 'requirement' && canReq.value) {
     tab.value = 'requirements'
-    await openReq()
+    const { create: _requirementCreate, ...rest } = route.query
+    await router.replace({ query: rest })
+    goReqCreate()
+    return
   }
   const { create: _create, ...rest } = route.query
   void router.replace({ query: rest })
@@ -1369,9 +1386,21 @@ watch(
   }
 )
 
+let stalePending = false
+const onPageStale = (event: Event) => {
+  const target = String((event as CustomEvent<{ path?: string }>).detail?.path || '')
+  if (target !== '/crm') return
+  if (route.path === '/crm') {
+    void Promise.all([loadRequirements(), canViewCustomer.value ? loadSummary() : Promise.resolve()])
+    return
+  }
+  stalePending = true
+}
+
 onMounted(async () => {
   syncWidth()
   window.addEventListener('resize', syncWidth)
+  window.addEventListener(PAGE_STALE_EVENT, onPageStale)
   await Promise.all([
     loadDicts(),
     canViewCustomer.value ? loadStaff() : Promise.resolve(),
@@ -1382,7 +1411,16 @@ onMounted(async () => {
   await openCreateFromQuery()
 })
 
-onUnmounted(() => window.removeEventListener('resize', syncWidth))
+onActivated(() => {
+  if (!stalePending) return
+  stalePending = false
+  void Promise.all([loadRequirements(), canViewCustomer.value ? loadSummary() : Promise.resolve()])
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncWidth)
+  window.removeEventListener(PAGE_STALE_EVENT, onPageStale)
+})
 </script>
 
 <template>
@@ -1450,7 +1488,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             type="primary"
             :icon="Plus"
             class="pms-create-btn"
-            @click="openReq()"
+            @click="goReqCreate()"
           >
             新增原始需求
           </el-button>
@@ -1771,7 +1809,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         size="small"
         class="req-table"
         empty-text="暂无原始需求"
-        @row-click="openReqDetail"
+        @row-click="goReqDetail"
       >
         <el-table-column label="需求名称" min-width="220">
           <template #default="{ row }">
@@ -1901,10 +1939,10 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
                 </template>
               </el-dropdown>
               <template v-else>
-                <el-button link type="primary" size="small" @click="openReqDetail(row)">
+                <el-button link type="primary" size="small" @click="goReqDetail(row)">
                   查看
                 </el-button>
-                <el-button link type="primary" size="small" :disabled="!canManageReqRow(row)" @click="openReq(row)">编辑</el-button>
+                <el-button link type="primary" size="small" :disabled="!canManageReqRow(row)" @click="goReqEdit(row)">编辑</el-button>
                 <el-button
                   v-if="canConvertOpp && !isReqTerminal(row)"
                   link
@@ -2393,320 +2431,6 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         <el-button type="primary" @click="saveContact">保存</el-button>
       </template>
     </el-dialog>
-
-    <!-- 原始需求编辑 -->
-    <el-dialog
-      v-model="reqDialog"
-      :title="reqEditingId ? '编辑原始需求' : '新增原始需求'"
-      width="min(720px, 94vw)"
-      align-center
-      :close-on-click-modal="false"
-    >
-      <div v-if="reqEditingId" class="dialog-id">
-        <span class="dialog-avatar" aria-hidden="true">
-          {{ (reqForm.reqName || '需').slice(0, 1) }}
-        </span>
-        <div class="dialog-id-meta">
-          <div class="dialog-id-line">
-            <span class="dialog-id-name">{{ reqForm.reqName || '未命名' }}</span>
-            <el-tag :type="priorityTagType(reqForm.priority)" size="small" effect="plain">
-              {{ reqPriorityLabel(reqForm.priority) }}
-            </el-tag>
-            <el-tag :type="reqStatusTagType(reqForm.status)" size="small">
-              {{ reqStatusLabel(reqForm.status) }}
-            </el-tag>
-          </div>
-          <div class="dialog-id-sub">
-            {{ reqForm.reqCode || '暂无编码' }}
-            <span class="dot">·</span>{{ userName(reqForm.ownerUserId) }}
-          </div>
-        </div>
-      </div>
-
-      <div class="form-section-title">基本信息</div>
-      <!-- 标签比商机长（期望完成时间/期望上线时间），加宽标签避免折行 -->
-      <el-form :model="reqForm" label-width="112px" class="form-grid">
-        <el-form-item label="需求名称">
-          <el-input v-model="reqForm.reqName" maxlength="200" placeholder="如 客户要求增加移动端审批" />
-        </el-form-item>
-        <el-form-item label="所属客户">
-          <el-select
-            v-model="reqForm.customerId"
-            filterable
-            clearable
-            placeholder="可空，先记需求后补客户"
-          >
-            <template #prefix>
-              <el-icon><Search :size="14" /></el-icon>
-            </template>
-            <el-option
-              v-for="item in reqCustomerOptions"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="需求来源">
-          <el-input v-model="reqForm.source" placeholder="如 客户直接提出 / 招标 / 内部规划" />
-        </el-form-item>
-        <el-form-item label="优先级">
-          <el-select v-model="reqForm.priority" placeholder="选择优先级">
-            <el-option
-              v-for="item in dictOptions('dict_req_priority', reqPriorityFallback)"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="期望完成时间">
-          <el-date-picker
-            v-model="reqForm.expectFinishDate"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="客户期望完成日期"
-          />
-        </el-form-item>
-        <el-form-item label="期望上线时间">
-          <el-date-picker
-            v-model="reqForm.expectLaunchDate"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="客户期望上线日期"
-          />
-        </el-form-item>
-        <el-form-item label="免费维护截止日">
-          <el-date-picker
-            v-model="reqForm.freeMaintenanceEndDate"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="免费维护截止日期"
-          />
-        </el-form-item>
-        <el-form-item label="预估金额">
-          <el-input-number
-            v-model="reqForm.expectAmount"
-            :min="0"
-            :precision="2"
-            :step="1"
-            controls-position="right"
-          >
-            <template #suffix>
-              <span class="amount-unit">万元</span>
-            </template>
-          </el-input-number>
-        </el-form-item>
-        <el-form-item v-if="reqEditingId" label="当前状态">
-          <el-select v-model="reqForm.status" placeholder="选择状态">
-            <el-option
-              v-for="item in dictOptions('dict_req_status', reqStatusFallback)"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="需求" class="span-2">
-          <el-input
-            v-model="reqForm.requirement"
-            type="textarea"
-            :rows="8"
-            maxlength="1000"
-            show-word-limit
-            placeholder="客户原话、功能范围、交付要求、关键时间节点…"
-          />
-        </el-form-item>
-      </el-form>
-
-      <div class="form-section-title">需求文件</div>
-      <div
-        class="req-drop-zone"
-        :class="{ 'is-dragover': reqDragActive, 'is-uploading': reqUploading }"
-        @dragenter.prevent="onReqDragEnter"
-        @dragover.prevent
-        @dragleave.prevent="onReqDragLeave"
-        @drop.prevent="onReqDrop"
-      >
-        <el-upload
-          class="req-drop"
-          drag
-          multiple
-          action="#"
-          :show-file-list="false"
-          :disabled="reqUploading"
-          :http-request="doReqUpload"
-        >
-          <div v-loading="reqUploading" class="req-drop-text">
-            <b v-if="reqDragActive">松开鼠标即可上传</b>
-            <b v-else-if="reqUploading">正在上传，请稍候…</b>
-            <b v-else>把需求文件拖到这里，或点击选择</b>
-            <span v-if="!reqDragActive && !reqUploading">
-              {{
-                reqEditingId
-                  ? '支持 pdf / word / excel / 图片 / 压缩包，单文件 ≤ 20MB'
-                  : '先选好文件，保存需求后自动上传'
-              }}
-            </span>
-          </div>
-        </el-upload>
-      </div>
-      <ul v-if="reqPendingFiles.length" class="req-file-list">
-        <li v-for="(file, index) in reqPendingFiles" :key="`${file.name}-${index}`">
-          <span class="req-file-name" :title="file.name">{{ file.name }}</span>
-          <span class="req-file-meta">{{ fileSizeText(file.size) }} · 待上传</span>
-          <el-button link type="danger" size="small" @click="removePendingReqFile(index)">
-            移除
-          </el-button>
-        </li>
-      </ul>
-      <ul v-if="reqFiles.length" v-loading="reqFileLoading" class="req-file-list">
-        <li v-for="item in reqFiles" :key="item.fileId">
-          <span class="req-file-name" :title="item.fileName">{{ item.fileName }}</span>
-          <span class="req-file-meta">{{ fileSizeText(item.size) }} · {{ item.uploader || '—' }}</span>
-          <el-button link type="primary" size="small" @click="downloadReqFile(item)">下载</el-button>
-          <el-button v-if="canReq" link type="danger" size="small" @click="removeReqFile(item)">
-            删除
-          </el-button>
-        </li>
-      </ul>
-
-      <template #footer>
-        <div class="dialog-footer">
-          <span class="form-tip">需求名称必填；客户可以后补，附件保存后仍可继续上传。</span>
-          <div class="dialog-actions">
-            <el-button @click="reqDialog = false">取消</el-button>
-            <el-button type="primary" :loading="reqUploading" @click="saveReq">保存</el-button>
-          </div>
-        </div>
-      </template>
-    </el-dialog>
-
-    <!-- 原始需求只读详情 -->
-    <el-drawer v-model="reqDetailVisible" title="原始需求详情" size="min(560px, 94vw)">
-      <div v-loading="reqDetailLoading" class="detail">
-        <div class="detail-head">
-          <div>
-            <h3>{{ reqDetail.reqName || '未命名需求' }}</h3>
-            <p class="detail-meta">
-              {{ reqDetail.reqCode || '暂无编码' }}
-              <span class="dot">·</span>{{ reqDetail.ownerName || userName(reqDetail.ownerUserId) }}
-            </p>
-          </div>
-          <div class="detail-tags">
-            <el-tag :type="priorityTagType(reqDetail.priority)" size="small" effect="plain">
-              {{ reqPriorityLabel(reqDetail.priority) }}
-            </el-tag>
-            <el-tag :type="reqStatusTagType(reqDetail.status)" size="small">
-              {{ reqStatusLabel(reqDetail.status) }}
-            </el-tag>
-          </div>
-        </div>
-
-        <div class="metrics">
-          <div class="metric">
-            <span>预估金额</span>
-            <b>¥{{ money(Number(reqDetail.expectAmount || 0)) }}</b>
-          </div>
-          <div class="metric">
-            <span>客户</span>
-            <b :title="reqDetail.customerName">{{ reqDetail.customerName || '未关联' }}</b>
-          </div>
-          <div class="metric">
-            <span>来源</span>
-            <b :title="reqDetail.source">{{ reqDetail.source || '—' }}</b>
-          </div>
-          <div class="metric">
-            <span>负责人</span>
-            <b>{{ reqDetail.ownerName || userName(reqDetail.ownerUserId) }}</b>
-          </div>
-        </div>
-
-        <section class="detail-section">
-          <h4>时间节点</h4>
-          <div class="req-time-grid">
-            <div class="req-time-item">
-              <span>期望完成</span>
-              <b :class="{ 'is-empty': !reqDetail.expectFinishDate }">
-                {{ reqDetail.expectFinishDate || '未设置' }}
-              </b>
-            </div>
-            <div class="req-time-item">
-              <span>期望上线</span>
-              <b :class="{ 'is-empty': !reqDetail.expectLaunchDate }">
-                {{ reqDetail.expectLaunchDate || '未设置' }}
-              </b>
-            </div>
-            <div class="req-time-item">
-              <span>免费维护截止日</span>
-              <b :class="{ 'is-empty': !reqDetail.freeMaintenanceEndDate }">
-                {{ reqDetail.freeMaintenanceEndDate || '未设置' }}
-              </b>
-            </div>
-          </div>
-        </section>
-
-        <section class="detail-section">
-          <h4>需求说明</h4>
-          <p class="detail-text" :class="{ 'is-empty': !reqDetail.requirement }">
-            {{ reqDetail.requirement || '暂无需求说明' }}
-          </p>
-        </section>
-
-        <section class="detail-section">
-          <h4>关联项目（{{ reqDetailProjects.length }}）</h4>
-          <div v-if="reqDetailProjects.length" class="req-projects">
-            <div
-              v-for="item in reqDetailProjects"
-              :key="String(item.id)"
-              class="req-project-row"
-              @click="openReqProject(item)"
-            >
-              <div class="project-row-main">
-                <span class="project-row-name">{{ item.projectName || '未命名项目' }}</span>
-                <span class="project-row-code">{{ item.projectCode }}</span>
-              </div>
-              <div class="project-row-meta">
-                <el-tag size="small" :type="projectStatusMeta(item.status).type">
-                  {{ projectStatusMeta(item.status).label }}
-                </el-tag>
-                <span class="project-row-pm">负责人 {{ item.pmName || '—' }}</span>
-              </div>
-            </div>
-          </div>
-          <p v-else class="detail-empty">暂无关联项目</p>
-        </section>
-
-        <section class="detail-section">
-          <h4>附件</h4>
-          <ul v-if="reqDetailFiles.length" class="req-file-list">
-            <li v-for="item in reqDetailFiles" :key="item.fileId">
-              <span class="req-file-name" :title="item.fileName">{{ item.fileName }}</span>
-              <span class="req-file-meta">
-                {{ fileSizeText(item.size) }} · {{ item.uploader || '—' }}
-              </span>
-              <el-button link type="primary" size="small" @click="downloadReqFile(item)">
-                下载
-              </el-button>
-            </li>
-          </ul>
-          <p v-else class="detail-empty">暂无附件</p>
-        </section>
-      </div>
-      <template v-if="canManageReqRow(reqDetail) || canConvertReq(reqDetail)" #footer>
-        <el-button v-if="canManageReqRow(reqDetail)" @click="editReqFromDetail">编辑</el-button>
-        <el-button v-if="canConvertReq(reqDetail)" type="primary" @click="openConvertRequirement(reqDetail)">
-          转项目
-        </el-button>
-      </template>
-    </el-drawer>
-
-    <!-- 关联项目摘要（只读弹窗：阶段 + 成员） -->
-    <ProjectSummaryDialog
-      v-model="reqProjectVisible"
-      :detail="reqProjectDetail"
-      :loading="reqProjectLoading"
-    />
 
     <!-- 商机编辑 -->
     <el-dialog

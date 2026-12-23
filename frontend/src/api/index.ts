@@ -1453,6 +1453,10 @@ export const deleteRequirementFile = (fileId: string) =>
 export const downloadRequirementFile = (fileId: string, fileName: string) =>
   download(`/crm/requirement-files/${fileId}/download`, fileName)
 
+/** 原始需求图片预览 / 正文内嵌图：接口要鉴权，先转 blob objectURL。 */
+export const requirementFileObjectUrl = (fileId: string) =>
+  fileObjectUrl(`/crm/requirement-files/${fileId}/download`)
+
 /* ------------------------------ 组织与参数 ------------------------------ */
 
 export const deptTree = () => get<Record<string, unknown>[]>('/depts/tree')

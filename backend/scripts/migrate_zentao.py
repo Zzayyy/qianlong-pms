@@ -15,7 +15,8 @@
 - 问题：zt_bug 未删除，active -> OPEN，resolved/closed -> CLOSED(FIXED)，并迁移 zt_action 历史
 - 附件：zt_file 中 bug / story（生产问题）/ task 附件只迁元数据到 t_sys_file + t_prj_attachment，
   文件内容不落盘，由 PMS 后端代理禅道匿名链接下载；问题描述里的禅道图片引用改写为 PMS data-file-id
-- 原始需求：ql_sale_story（未删除）+ ql_sale_story_ext 正文，状态映射到 OPEN/EVALUATING/PROJECT/CLOSED
+- 原始需求：ql_sale_story（未删除）+ ql_sale_story_ext 正文，状态映射到 OPEN/EVALUATING/PROJECT/CLOSED；
+  正文内嵌图片按 zt_file 映射写入 data-file-id，salerstory 附件与引用图迁入 t_crm_requirement_file
 - 不迁：zt_story（仅 type='requirement' 作为生产问题迁移）、zt_issue（空）、附件文件本体、测试/构建/发布
 
 运行前自动校验 sql/qloffice.sql 备份存在；仅连接只读禅道账号执行 SELECT。
@@ -362,11 +363,15 @@ def build_requirement_rows(
     user_dept_map: dict[int, int],
     module_names: dict[int, str],
     now: datetime,
+    file_ids_by_zt_id: dict[int, int] | None = None,
+    sale_image_pms_ids: dict[int, list[int]] | None = None,
 ) -> list[tuple[object, ...]]:
     """把禅道 `ql_sale_story` 转成 PMS `t_crm_requirement` 行。
 
     禅道没有客户主数据、商机数据和优先级；客户/来源文本保留在 `source` 与说明里，
     合同信息、产品线、原状态等无法一对一映射的字段合并写入 `requirement` 正文。
+    正文内嵌图片按 zt_file 映射写成 `<img data-file-id>`，源图缺失时用该需求的
+    有效图片附件按顺序兜底，仍无法映射则保留 `[图片]` 占位。
     """
     rows: list[tuple[object, ...]] = []
     for story in stories:
@@ -413,8 +418,24 @@ def build_requirement_rows(
             value = date_val(story.get(key))
             if value:
                 header.append(f"{label}：{value.isoformat()}")
-        body = clean_comment(ext_by_id.get(old_id, ""))
-        requirement = "\n".join(header + ([body] if body else []))
+        ext_content = ext_by_id.get(old_id, "")
+        body = clean_comment(ext_content)
+        plain = "\n".join(header + ([body] if body else []))
+        marker_count = plain.count("[图片]")
+        if marker_count:
+            direct_ids = [
+                int((file_ids_by_zt_id or {}).get(zt_id, 0) or 0)
+                for zt_id in requirement_image_ids(ext_content)
+            ]
+            filled = direct_ids[:marker_count]
+            filled += [0] * (marker_count - len(filled))
+            fallback_iter = iter((sale_image_pms_ids or {}).get(old_id, []))
+            for index in range(marker_count):
+                if not filled[index]:
+                    filled[index] = next(fallback_iter, 0)
+            if any(filled):
+                plain = rich_requirement_text(plain, filled)
+        requirement = plain
         rows.append(
             (
                 next_id(),
@@ -491,6 +512,46 @@ def clean_comment(value: object, limit: int = 10000) -> str:
     if len(cleaned) > limit:
         cleaned = cleaned[:limit].rstrip() + "\n…（内容过长已截断）"
     return cleaned
+
+
+_REQ_IMG_EXT: frozenset[str] = frozenset({"png", "jpg", "jpeg", "gif", "webp", "bmp"})
+
+
+def requirement_image_ids(value: object) -> list[int]:
+    """按出现顺序取禅道销售需求正文内嵌图片的 zt_file.id；无法解析的记 0。"""
+    result: list[int] = []
+    for tag in _IMG_TAG_RE.findall(text(value)):
+        src_match = _IMG_SRC_RE.search(tag)
+        if not src_match:
+            result.append(0)
+            continue
+        src = src_match.group(1).strip()
+        placeholder = _PLACEHOLDER_FILE_RE.match(src)
+        if placeholder:
+            result.append(int(placeholder.group(1)))
+            continue
+        marker = re.search(r"file-read-(\d+)", src)
+        result.append(int(marker.group(1)) if marker else 0)
+    return result
+
+
+def rich_requirement_text(plain: str, pms_ids: list[int]) -> str:
+    """纯文本里的 `[图片]` 按顺序替换为内嵌图 HTML，并转成段落 HTML。"""
+    if "[图片]" not in plain:
+        return plain
+    parts = plain.split("[图片]")
+    pieces: list[str] = []
+    for index, piece in enumerate(parts):
+        pieces.append(html_module.escape(piece).replace("\n", "<br>"))
+        if index < len(parts) - 1:
+            pms_id = pms_ids[index] if index < len(pms_ids) else 0
+            if pms_id:
+                pieces.append(f'<img data-file-id="{pms_id}">')
+            else:
+                pieces.append("[图片]")
+    merged = "".join(pieces)
+    blocks = [item.strip() for item in re.split(r"(?:<br>\s*){2,}", merged) if item.strip()]
+    return "".join(f"<p>{block}</p>" for block in blocks)
 
 
 def rewrite_zentao_images(
@@ -799,15 +860,22 @@ def main() -> None:
            FROM ql_sale_story WHERE deleted='0' ORDER BY id"""
     )
     src_sale_story_ext = sq("SELECT id, content FROM ql_sale_story_ext")
+    ext_by_id = {int(r["id"]): text(r["content"]) for r in src_sale_story_ext if r.get("id")}
     src_modules = sq("SELECT id, name FROM zt_module")
-    # 附件只迁元数据（问题 / 生产问题 / 任务），文件内容下载时由 PMS 后端代理禅道匿名链接
-    src_files = sq(
-        """SELECT id, pathname, title, extension, size, objectType, objectID,
-                  addedBy, addedDate
-           FROM zt_file
-           WHERE deleted='0' AND objectType IN ('bug','story','task')
-           ORDER BY id"""
-    )
+    # 原始需求正文引用的内嵌图片（zt_file.id），在附件查询里一并取回
+    req_image_ids: set[int] = set()
+    for content in ext_by_id.values():
+        req_image_ids.update(item for item in requirement_image_ids(content) if item)
+    # 附件只迁元数据（问题 / 生产问题 / 任务 / 原始需求及其内嵌图），下载时由 PMS 后端代理禅道匿名链接
+    src_files_sql = """SELECT id, pathname, title, extension, size, objectType, objectID,
+                              addedBy, addedDate
+                       FROM zt_file
+                       WHERE deleted='0'
+                         AND (objectType IN ('bug','story','task','salerstory')"""
+    if req_image_ids:
+        src_files_sql += f" OR id IN ({','.join(['%s'] * len(req_image_ids))})"
+    src_files_sql += ") ORDER BY id"
+    src_files = sq(src_files_sql, sorted(req_image_ids) if req_image_ids else None)
     # 提前给每条 zt_file 分配 PMS 文件 ID，问题描述里的内嵌图与附件元数据共用同一 ID
     zentao_file_pms_ids: dict[int, int] = {
         int(item["id"]): next_id() for item in src_files if item.get("id")
@@ -1767,12 +1835,27 @@ def main() -> None:
     print(f"  生产问题写入 {len(prod_issue_rows)} 条", flush=True)
 
     print("[11/11] 迁移原始需求（ql_sale_story）...", flush=True)
-    ext_by_id = {int(r["id"]): text(r["content"]) for r in src_sale_story_ext if r.get("id")}
     module_names = {
         int(r["id"]): text(r["name"])
         for r in src_modules
         if r.get("id") and r.get("name")
     }
+    # 原始需求附件按需求 ID 分组；有效图片附件用于正文缺失内嵌图时兜底
+    sale_files_by_story: dict[int, list[dict[str, object]]] = defaultdict(list)
+    sale_image_pms_ids: dict[int, list[int]] = defaultdict(list)
+    for f in src_files:
+        if str(f.get("objectType") or "").strip() != "salerstory":
+            continue
+        story_id = int(f.get("objectID") or 0)
+        sale_files_by_story[story_id].append(f)
+        ext = text(f.get("extension")).strip().lower().lstrip(".")
+        size = int(f.get("size") or 0)
+        # 禅道旧图片里混有 342 字节的失效 HTML 占位，过滤掉
+        if ext in _REQ_IMG_EXT and size > 1024:
+            zt_id = int(f.get("id") or 0)
+            pms_id = int(zentao_file_pms_ids.get(zt_id, 0) or 0)
+            if pms_id:
+                sale_image_pms_ids[story_id].append(pms_id)
     requirement_rows = build_requirement_rows(
         src_sale_stories,
         ext_by_id,
@@ -1780,10 +1863,85 @@ def main() -> None:
         user_dept_map=user_dept_map,
         module_names=module_names,
         now=now,
+        file_ids_by_zt_id=zentao_file_pms_ids,
+        sale_image_pms_ids=dict(sale_image_pms_ids),
     )
     insert_many(target, "t_crm_requirement", REQUIREMENT_COLS, requirement_rows)
     target.commit()
     print(f"  原始需求写入 {len(requirement_rows)} 条", flush=True)
+
+    # 原始需求附件与正文内嵌图对应的文件元数据（zentao 桶，按需代理下载）
+    req_id_by_code = {str(row[1]): int(row[0]) for row in requirement_rows}
+    file_by_zt_id = {int(f.get("id") or 0): f for f in src_files if f.get("id")}
+    req_file_rows: list[tuple] = []
+    req_link_rows: list[tuple] = []
+    seen_req_files: set[tuple[int, int]] = set()
+
+    def add_req_file(old_id: int, f: dict[str, object]) -> None:
+        req_id = req_id_by_code.get(f"REQ-ZT{old_id:05d}")
+        if not req_id:
+            return
+        zt_id = int(f.get("id") or 0)
+        pms_id = int(zentao_file_pms_ids.get(zt_id, 0) or 0)
+        pathname = text(f.get("pathname"), 512).strip().lstrip("/")
+        if not pms_id or not pathname or (req_id, pms_id) in seen_req_files:
+            return
+        ext = text(f.get("extension")).strip().lower().lstrip(".")
+        try:
+            size = int(f.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if ext in _REQ_IMG_EXT and size <= 1024:
+            return
+        seen_req_files.add((req_id, pms_id))
+        file_name = text(f.get("title"), 256).strip() or pathname.rsplit("/", 1)[-1]
+        if ext and "." not in file_name:
+            file_name = f"{file_name}.{ext}"
+        created_at = dt(f.get("addedDate")) or now
+        creator_id = int(user_id_by_account.get(str(f.get("addedBy") or "").strip(), 0) or 0)
+        req_file_rows.append(
+            (
+                pms_id,
+                pathname[:128],
+                file_name,
+                zentao_external_url(pathname),
+                size,
+                zentao_attachment_mime(ext, file_name),
+                "zentao",
+                "REQUIREMENT",
+                req_id,
+                creator_id,
+                created_at,
+                creator_id,
+                created_at,
+                0,
+                1,
+            )
+        )
+        req_link_rows.append(
+            (
+                next_id(),
+                req_id,
+                pms_id,
+                file_name,
+                size,
+                creator_id,
+                created_at,
+                creator_id,
+                created_at,
+                0,
+                1,
+            )
+        )
+
+    for story_id, story_files in sale_files_by_story.items():
+        for f in story_files:
+            add_req_file(story_id, f)
+    for old_id, content in ext_by_id.items():
+        for zt_id in requirement_image_ids(content):
+            f = file_by_zt_id.get(zt_id)
+            if f:
+                add_req_file(old_id, f)
 
     print("迁移附件元数据（zt_file，文件内容按需代理禅道匿名链接）...", flush=True)
     file_cols = [
@@ -1873,10 +2031,19 @@ def main() -> None:
         )
     insert_many(target, "t_sys_file", file_cols, file_rows)
     insert_many(target, "t_prj_attachment", attachment_cols, attachment_rows)
+    if req_file_rows:
+        insert_many(target, "t_sys_file", file_cols, req_file_rows)
+    req_link_cols = [
+        "id", "requirement_id", "file_id", "file_name", "size",
+        "create_by", "create_time", "update_by", "update_time", "deleted", "tenant_id",
+    ]
+    if req_link_rows:
+        insert_many(target, "t_crm_requirement_file", req_link_cols, req_link_rows)
     target.commit()
     print(
         f"  附件元数据写入 {len(attachment_rows)} 条"
-        f"（跳过 {len(src_files) - len(attachment_rows)} 条未关联/未迁移文件）",
+        f"（跳过 {len(src_files) - len(attachment_rows)} 条未关联/未迁移文件），"
+        f"原始需求附件 {len(req_link_rows)} 条",
         flush=True,
     )
 
@@ -1901,6 +2068,7 @@ def main() -> None:
         "statuses": "SELECT COUNT(*) c FROM t_iss_issue WHERE status='CLOSED'",
         "issue_logs": "SELECT COUNT(*) c FROM t_iss_issue_log",
         "requirements": "SELECT COUNT(*) c FROM t_crm_requirement",
+        "requirement_files": "SELECT COUNT(*) c FROM t_crm_requirement_file",
         "attachments": "SELECT COUNT(*) c FROM t_prj_attachment",
     }
     for name, sql in checks.items():
