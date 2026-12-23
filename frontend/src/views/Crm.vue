@@ -912,6 +912,7 @@ const emptyReq = () => ({
   priority: 'MIDDLE',
   expectFinishDate: '',
   expectLaunchDate: '',
+  freeMaintenanceEndDate: '',
   expectAmount: 0,
   requirement: '',
   status: 'OPEN',
@@ -950,6 +951,7 @@ const openReq = async (row?: any) => {
     reqForm.value.expectAmount = toNumber(reqForm.value.expectAmount) / 10000
     reqForm.value.expectFinishDate = reqForm.value.expectFinishDate || ''
     reqForm.value.expectLaunchDate = reqForm.value.expectLaunchDate || ''
+    reqForm.value.freeMaintenanceEndDate = reqForm.value.freeMaintenanceEndDate || ''
     reqForm.value.requirement = reqForm.value.requirement || ''
     await loadReqFiles()
   } else {
@@ -1105,6 +1107,7 @@ const saveReq = async () => {
     // 传空串而不是 null：后端用「字段为 null 表示不修改」，空串才能清空日期
     expectFinishDate: reqForm.value.expectFinishDate || '',
     expectLaunchDate: reqForm.value.expectLaunchDate || '',
+    freeMaintenanceEndDate: reqForm.value.freeMaintenanceEndDate || '',
     expectAmount: Math.round(Number(reqForm.value.expectAmount || 0) * 1000000) / 100,
     requirement: reqForm.value.requirement || ''
   }
@@ -1812,6 +1815,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             <span v-else class="cell-muted">—</span>
           </template>
         </el-table-column>
+        <el-table-column label="免费维护截止日" width="140" class-name="pms-mobile-hide">
+          <template #default="{ row }">
+            <span v-if="row.freeMaintenanceEndDate" class="date-line">
+              {{ row.freeMaintenanceEndDate }}
+            </span>
+            <span v-else class="cell-muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="预估金额" width="132" align="right">
           <template #default="{ row }">
             <span class="amount-cell">¥{{ money(row.expectAmount) }}</span>
@@ -2465,6 +2476,14 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
             placeholder="客户期望上线日期"
           />
         </el-form-item>
+        <el-form-item label="免费维护截止日">
+          <el-date-picker
+            v-model="reqForm.freeMaintenanceEndDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="免费维护截止日期"
+          />
+        </el-form-item>
         <el-form-item label="预估金额">
           <el-input-number
             v-model="reqForm.expectAmount"
@@ -2604,7 +2623,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
         </div>
 
         <section class="detail-section">
-          <h4>期望时间</h4>
+          <h4>时间节点</h4>
           <div class="req-time-grid">
             <div class="req-time-item">
               <span>期望完成</span>
@@ -2616,6 +2635,12 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
               <span>期望上线</span>
               <b :class="{ 'is-empty': !reqDetail.expectLaunchDate }">
                 {{ reqDetail.expectLaunchDate || '未设置' }}
+              </b>
+            </div>
+            <div class="req-time-item">
+              <span>免费维护截止日</span>
+              <b :class="{ 'is-empty': !reqDetail.freeMaintenanceEndDate }">
+                {{ reqDetail.freeMaintenanceEndDate || '未设置' }}
               </b>
             </div>
           </div>
@@ -3644,7 +3669,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
 /* 原始需求只读详情：与日志详情保持一致的单层排布 */
 .req-time-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 10px;
 }
 

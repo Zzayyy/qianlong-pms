@@ -144,9 +144,10 @@ class CrmRequirement(Base, CommonMixin):
     source: Mapped[str] = mapped_column(String(32), default="")
     #: 优先级 HIGH / MIDDLE / LOW
     priority: Mapped[str] = mapped_column(String(16), default=RequirementPriority.MIDDLE)
-    #: 期望完成时间 / 期望上线时间
+    #: 期望完成时间 / 期望上线时间 / 免费维护截止日期
     expect_finish_date: Mapped[str | None] = mapped_column(Date, default=None)
     expect_launch_date: Mapped[str | None] = mapped_column(Date, default=None)
+    free_maintenance_end_date: Mapped[str | None] = mapped_column(Date, default=None)
     #: 预估金额（元）：商机招标金额的前置口径
     expect_amount: Mapped[float] = mapped_column(Numeric(18, 2), default=0)
     #: 需求说明（原「备注」字段）

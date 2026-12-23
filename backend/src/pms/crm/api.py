@@ -346,6 +346,7 @@ class RequirementIn(BaseModel):
     priority: str = "MIDDLE"
     expectFinishDate: str | None = None
     expectLaunchDate: str | None = None
+    freeMaintenanceEndDate: str | None = None
     expectAmount: float = 0
     #: 需求说明（原「备注」）
     requirement: str = ""
@@ -362,6 +363,7 @@ class RequirementUpdateIn(BaseModel):
     priority: str | None = None
     expectFinishDate: str | None = None
     expectLaunchDate: str | None = None
+    freeMaintenanceEndDate: str | None = None
     expectAmount: float | None = None
     requirement: str | None = None
     status: str | None = None
@@ -515,6 +517,7 @@ def _requirement_out(
         "priority": item.priority,
         "expectFinishDate": _date_text(item.expect_finish_date),
         "expectLaunchDate": _date_text(item.expect_launch_date),
+        "freeMaintenanceEndDate": _date_text(item.free_maintenance_end_date),
         "expectAmount": float(item.expect_amount),
         "requirement": item.requirement,
         "status": item.status,
@@ -1157,6 +1160,7 @@ async def create_requirement(
         priority=body.priority,
         expect_finish_date=body.expectFinishDate,
         expect_launch_date=body.expectLaunchDate,
+        free_maintenance_end_date=body.freeMaintenanceEndDate,
         expect_amount=body.expectAmount,
         requirement=body.requirement,
         owner_user_id=body.ownerUserId,
@@ -1239,6 +1243,7 @@ async def update_requirement(
         priority=body.priority,
         expect_finish_date=body.expectFinishDate,
         expect_launch_date=body.expectLaunchDate,
+        free_maintenance_end_date=body.freeMaintenanceEndDate,
         expect_amount=body.expectAmount,
         requirement=body.requirement,
         status=body.status,

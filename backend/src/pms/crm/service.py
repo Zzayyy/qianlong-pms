@@ -1138,6 +1138,7 @@ async def create_requirement(
     priority: str = "MIDDLE",
     expect_finish_date: str | None = None,
     expect_launch_date: str | None = None,
+    free_maintenance_end_date: str | None = None,
     expect_amount: float = 0,
     requirement: str = "",
     owner_user_id: int = 0,
@@ -1156,6 +1157,7 @@ async def create_requirement(
         priority=_enum_value(priority or "MIDDLE", _REQ_PRIORITY_VALUES, "优先级"),
         expect_finish_date=expect_finish_date or None,
         expect_launch_date=expect_launch_date or None,
+        free_maintenance_end_date=free_maintenance_end_date or None,
         expect_amount=expect_amount,
         requirement=requirement or "",
         status=RequirementStatus.OPEN.value,
@@ -1177,6 +1179,7 @@ async def update_requirement(
     priority: str | None = None,
     expect_finish_date: str | None = None,
     expect_launch_date: str | None = None,
+    free_maintenance_end_date: str | None = None,
     expect_amount: float | None = None,
     requirement: str | None = None,
     status: str | None = None,
@@ -1199,6 +1202,8 @@ async def update_requirement(
         item.expect_finish_date = expect_finish_date or None
     if expect_launch_date is not None:
         item.expect_launch_date = expect_launch_date or None
+    if free_maintenance_end_date is not None:
+        item.free_maintenance_end_date = free_maintenance_end_date or None
     if expect_amount is not None:
         item.expect_amount = expect_amount
     if requirement is not None:
