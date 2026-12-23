@@ -3038,7 +3038,7 @@ async def list_recent_activities(
                 "id": issue.id,
                 "type": issue_type,
                 "typeLabel": "生产问题" if issue_type == "PROD" else "Bug",
-                "title": f"{'、'.join(actions)}：{issue.issue_no} {issue.title}",
+                "title": f"{'、'.join(actions)}：{issue.title}",
                 "level": issue.severity,
                 "status": issue.status,
                 "operatorName": names.get(int(log0.operator_id or 0), ""),

@@ -38,6 +38,7 @@ import {
   type WorkbenchReminder
 } from '@/api'
 import { useUserStore } from '@/stores/user'
+import { issueNoText } from '@/utils/issue'
 
 defineOptions({ name: 'HomePage' })
 
@@ -1071,7 +1072,7 @@ const go = (target: string) => {
                     <i :class="activity.issueType === 'PROD' ? 'is-prod' : 'is-bug'">
                       {{ activity.typeLabel }}
                     </i>
-                    <em>{{ activity.issueNo }}</em>
+                    <em>{{ issueNoText(activity.issueNo) }}</em>
                   </span>
                   <span class="feed-title">{{ activity.title }}</span>
                 </span>
@@ -1130,7 +1131,7 @@ const go = (target: string) => {
                   <i :class="activity.issueType === 'PROD' ? 'is-prod' : 'is-bug'">
                     {{ activity.typeLabel }}
                   </i>
-                  <em>{{ activity.issueNo }}</em>
+                  <em>{{ issueNoText(activity.issueNo) }}</em>
                 </span>
                 <span class="feed-title">{{ activity.title }}</span>
               </span>

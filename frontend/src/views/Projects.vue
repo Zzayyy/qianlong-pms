@@ -3365,6 +3365,47 @@ const rowRoleLabel = (row: any) =>
 const rowRoleTagType = (row: any) => dictOf(MEMBER_ROLE, rowRoleCodes(row)[0] || '').type
 const rowIsDirector = (row: any) => rowRoleCodes(row).includes('DIRECTOR')
 
+/** 项目成员筛选与前端分页：人多时按姓名/账号/组内角色收窄，列表只渲染当前页 */
+const memberKeyword = ref('')
+const memberRoleFilter = ref('')
+const memberPage = ref({ pageNum: 1, pageSize: 10 })
+const MEMBER_PAGE_SIZES = [10, 20, 50, 100]
+const filteredMembers = computed(() => {
+  const kw = memberKeyword.value.trim().toLowerCase()
+  const role = memberRoleFilter.value
+  return members.value.filter((row) => {
+    if (role && !rowRoleCodes(row).includes(role)) return false
+    if (!kw) return true
+    const name = String(row.realName || '').toLowerCase()
+    const username = String(row.username || '').toLowerCase()
+    return name.includes(kw) || username.includes(kw)
+  })
+})
+const pagedMembers = computed(() => {
+  const start = (memberPage.value.pageNum - 1) * memberPage.value.pageSize
+  return filteredMembers.value.slice(start, start + memberPage.value.pageSize)
+})
+const onMemberSizeChange = () => {
+  memberPage.value.pageNum = 1
+}
+watch([memberKeyword, memberRoleFilter, () => detail.value.id], () => {
+  memberPage.value.pageNum = 1
+})
+watch(
+  () => filteredMembers.value.length,
+  (total) => {
+    const maxPage = Math.max(1, Math.ceil(total / memberPage.value.pageSize))
+    if (memberPage.value.pageNum > maxPage) memberPage.value.pageNum = maxPage
+  }
+)
+watch(
+  () => detail.value.id,
+  () => {
+    memberKeyword.value = ''
+    memberRoleFilter.value = ''
+  }
+)
+
 /** 行内调整组内角色（可多选；PM 角色走「变更项目经理」，这里不出现）。 */
 const changeMemberRole = async (row: any, roles: string[]) => {
   const next = (roles || []).map(String).filter(Boolean)
@@ -3666,13 +3707,6 @@ const stageOwnerOptions = computed(() => {
 const hoursNum = (value: unknown) => {
   const num = Math.round(Number(value || 0) * 100) / 100
   return Number.isFinite(num) ? String(num) : '0'
-}
-
-/** 工时文案：实际为 0（还没有工作日志）时只显示计划，避免「8h / 0h」的噪音。 */
-const hoursText = (plan: unknown, actual: unknown) => {
-  const planned = hoursNum(plan)
-  const real = hoursNum(actual)
-  return Number(actual || 0) > 0 ? `${planned}h / ${real}h` : `${planned}h`
 }
 
 /** 入口参数：`?scope=pm|member` 落到对应视角，`?create=1` 直接打开立项弹窗。 */
@@ -5008,12 +5042,21 @@ onUnmounted(() => {
           </div>
           <div class="metric is-hours">
             <el-tooltip
-              content="预计工时 / 实际工时；预计工时在「编辑项目信息」里填，未填时取任务计划工时合计"
+              content="预计工时在「编辑项目信息」里填，未填时取任务计划工时合计；实际工时来自已确认的工作日志"
               placement="top"
             >
               <span>工时</span>
             </el-tooltip>
-            <b>{{ hoursText(detail.planHours, detail.actualHours) }}</b>
+            <div class="hours-pair">
+              <div class="hours-line is-plan">
+                <em class="hours-tag">预计</em>
+                <b>{{ hoursNum(detail.planHours) }}h</b>
+              </div>
+              <div class="hours-line is-actual">
+                <em class="hours-tag">实际</em>
+                <b>{{ hoursNum(detail.actualHours) }}h</b>
+              </div>
+            </div>
           </div>
           <div class="metric is-plan">
             <span>计划周期</span>
@@ -5953,10 +5996,38 @@ onUnmounted(() => {
               </div>
 
               <span class="pane-spacer"></span>
-              <span class="member-count">共 {{ members.length }} 人</span>
+              <el-select
+                v-model="memberRoleFilter"
+                class="ops-select narrow"
+                size="small"
+                placeholder="全部角色"
+              >
+                <el-option label="全部角色" value="" />
+                <el-option
+                  v-for="(label, code) in ASSIGNABLE_MEMBER_ROLE"
+                  :key="code"
+                  :label="label"
+                  :value="code"
+                />
+              </el-select>
+              <el-input
+                v-model="memberKeyword"
+                class="ops-search"
+                size="small"
+                placeholder="搜索姓名 / 账号"
+                :prefix-icon="Search"
+                clearable
+              />
+              <span class="member-count">
+                共 {{ filteredMembers.length }} 人<template v-if="filteredMembers.length !== members.length"> / 全部 {{ members.length }} 人</template>
+              </span>
             </div>
 
-            <el-table :data="members" size="small" empty-text="暂无成员">
+            <el-table
+              :data="pagedMembers"
+              size="small"
+              :empty-text="memberKeyword || memberRoleFilter ? '没有匹配的成员' : '暂无成员'"
+            >
               <el-table-column label="姓名" min-width="130">
                 <template #default="{ row }">
                   <span class="member-name" :class="{ muted: row.userMissing }">
@@ -6033,6 +6104,16 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
             </el-table>
+            <el-pagination
+              v-if="filteredMembers.length > 0"
+              v-model:current-page="memberPage.pageNum"
+              v-model:page-size="memberPage.pageSize"
+              :page-sizes="MEMBER_PAGE_SIZES"
+              :total="filteredMembers.length"
+              :layout="isNarrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
+              class="weekly-pager"
+              @size-change="onMemberSizeChange"
+            />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -6053,28 +6134,48 @@ onUnmounted(() => {
           </div>
           <div v-loading="activitiesLoading" class="activity-card-body">
             <ul v-if="activities.length" class="activity-list">
-              <li
+              <el-tooltip
                 v-for="item in activities"
                 :key="`${item.type}-${item.id}`"
-                class="activity-item"
-                :title="`${item.typeLabel}${item.operatorName ? ` · ${item.operatorName}` : ''} · ${item.title}${item.detail ? ` · ${item.detail}` : ''}（${item.time}）`"
-                @click="openActivity(item)"
+                placement="top-start"
+                :show-after="200"
+                effect="light"
               >
-                <el-tag
-                  size="small"
-                  effect="light"
-                  round
-                  class="activity-type-tag"
-                  :type="activityTagType(item)"
-                >
-                  {{ item.typeLabel }}
-                </el-tag>
-                <span class="activity-main">
-                  <span class="activity-title">{{ item.title || '未命名记录' }}</span>
-                  <span v-if="item.detail" class="activity-detail">{{ item.detail }}</span>
-                </span>
-                <span class="activity-time">{{ shortTime(item.time) }}</span>
-              </li>
+                <li class="activity-item" @click="openActivity(item)">
+                  <el-tag
+                    size="small"
+                    effect="light"
+                    round
+                    class="activity-type-tag"
+                    :type="activityTagType(item)"
+                  >
+                    {{ item.typeLabel }}
+                  </el-tag>
+                  <span class="activity-main">
+                    <span class="activity-title">{{ item.title || '未命名记录' }}</span>
+                    <span v-if="item.detail" class="activity-detail">{{ item.detail }}</span>
+                  </span>
+                  <span class="activity-time">{{ shortTime(item.time) }}</span>
+                </li>
+                <template #content>
+                  <div class="activity-tip">
+                    <div class="activity-tip-head">
+                      <el-tag
+                        size="small"
+                        effect="light"
+                        round
+                        :type="activityTagType(item)"
+                      >
+                        {{ item.typeLabel }}
+                      </el-tag>
+                      <span v-if="item.operatorName">{{ item.operatorName }}</span>
+                      <span class="activity-tip-time">{{ item.time }}</span>
+                    </div>
+                    <div class="activity-tip-title">{{ item.title || '未命名记录' }}</div>
+                    <div v-if="item.detail" class="activity-tip-detail">{{ item.detail }}</div>
+                  </div>
+                </template>
+              </el-tooltip>
             </ul>
             <p v-else-if="!activitiesLoading" class="activity-empty">暂无动态</p>
           </div>
@@ -7735,6 +7836,46 @@ onUnmounted(() => {
   background: #f0f5ff;
 }
 
+/* 近期动态悬浮详情：用 el-tooltip 展示完整标题、操作人与时间，替掉原生 title 长条 */
+.activity-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  max-width: 320px;
+}
+
+.activity-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pms-text-2);
+}
+
+.activity-tip-time {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--pms-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-tip-title {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--pms-text);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.activity-tip-detail {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--pms-text-3);
+  white-space: normal;
+  word-break: break-word;
+}
+
 .activity-type-tag {
   font-weight: 500;
 }
@@ -8220,6 +8361,48 @@ onUnmounted(() => {
 .metric.is-hours {
   --metric-tone: var(--pms-teal);
   background: #f6fcfa;
+}
+
+/* 工时卡把预计与实际并排放在一行，分别加标签与颜色区分 */
+.hours-pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hours-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hours-tag {
+  flex: none;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.hours-line.is-plan .hours-tag {
+  color: var(--pms-text-3);
+}
+
+.hours-line.is-actual .hours-tag {
+  color: var(--pms-teal);
+}
+
+.hours-line b {
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.hours-line.is-actual b {
+  color: var(--pms-teal);
 }
 
 .metric.is-plan {
