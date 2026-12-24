@@ -199,6 +199,17 @@ async def workbench(
     return ok(await service.workbench(session, context))
 
 
+@router.get("/exec-workbench", summary="公司领导工作台")
+async def exec_workbench(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    context: Annotated[AuthContext, Depends(require_permissions("report:view"))],
+) -> object:
+    """公司领导 (EXEC) 专属聚合: 只查领导页看板, 不执行个人工作台统计."""
+    if "EXEC" not in context.roles:
+        raise DataForbiddenError("仅公司领导可访问公司领导工作台")
+    return ok(await service.exec_workbench(session))
+
+
 @router.get("/activities", summary="最新动态")
 async def activities(
     session: Annotated[AsyncSession, Depends(get_session)],

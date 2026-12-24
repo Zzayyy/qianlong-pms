@@ -8,10 +8,6 @@ import { issueNoText } from '@/utils/issue'
 
 defineOptions({ name: 'ExecFeedCard' })
 
-const props = defineProps<{
-  mineActivities: WorkbenchActivity[]
-}>()
-
 const router = useRouter()
 const now = ref(new Date())
 const pad2 = (n: number) => String(n).padStart(2, '0')
@@ -29,26 +25,49 @@ const shortTime = (value: string) => {
 }
 
 const activityScope = ref<'mine' | 'company'>('company')
+const mineActivities = ref<WorkbenchActivity[]>([])
 const companyActivities = ref<WorkbenchActivity[]>([])
+const mineLoaded = ref(false)
 const companyLoaded = ref(false)
-const feedLoading = ref(false)
-const activities = computed(() =>
-  (activityScope.value === 'company' ? companyActivities.value : props.mineActivities).slice(0, 8)
+const mineLoading = ref(false)
+const companyLoading = ref(false)
+const feedLoading = computed(() =>
+  activityScope.value === 'company' ? companyLoading.value : mineLoading.value
 )
-let lastLoadedAt = 0
+const activities = computed(() =>
+  (activityScope.value === 'company' ? companyActivities.value : mineActivities.value).slice(0, 8)
+)
+let mineLoadedAt = 0
+let companyLoadedAt = 0
+
+// 首屏只拉默认的「全公司」；「与我相关」切到标签时再懒加载, 不占首屏聚合查询
+const loadMineActivities = async (silent = false) => {
+  if (mineLoading.value) return
+  if (!silent) mineLoading.value = true
+  try {
+    mineActivities.value =
+      (await workbenchActivities('mine', undefined, silent ? { silent: true } : undefined)) || []
+    mineLoadedAt = Date.now()
+  } catch {
+    if (!silent) mineActivities.value = []
+  } finally {
+    mineLoaded.value = true
+    if (!silent) mineLoading.value = false
+  }
+}
 
 const loadCompanyActivities = async (silent = false) => {
-  if (feedLoading.value) return
-  if (!silent) feedLoading.value = true
+  if (companyLoading.value) return
+  if (!silent) companyLoading.value = true
   try {
     companyActivities.value =
       (await workbenchActivities('company', undefined, silent ? { silent: true } : undefined)) || []
-    lastLoadedAt = Date.now()
+    companyLoadedAt = Date.now()
   } catch {
     if (!silent) companyActivities.value = []
   } finally {
     companyLoaded.value = true
-    if (!silent) feedLoading.value = false
+    if (!silent) companyLoading.value = false
   }
 }
 
@@ -76,6 +95,7 @@ const switchActivityScope = (scope: 'mine' | 'company') => {
   activityScope.value = scope
   now.value = new Date()
   if (scope === 'company' && !companyLoaded.value) void loadCompanyActivities()
+  if (scope === 'mine' && !mineLoaded.value) void loadMineActivities()
   if (feedMoreVisible.value) void loadFeedMore(scope)
 }
 const openFeedMore = () => {
@@ -95,12 +115,18 @@ onMounted(() => {
 })
 onActivated(() => {
   now.value = new Date()
-  if (companyLoaded.value && Date.now() - lastLoadedAt >= 60_000) {
+  if (companyLoaded.value && Date.now() - companyLoadedAt >= 60_000) {
     void loadCompanyActivities(true)
+  }
+  if (mineLoaded.value && Date.now() - mineLoadedAt >= 60_000) {
+    void loadMineActivities(true)
   }
 })
 
-const reload = () => loadCompanyActivities(true)
+const reload = () => {
+  void loadCompanyActivities(true)
+  if (mineLoaded.value) void loadMineActivities(true)
+}
 defineExpose({ reload })
 </script>
 

@@ -17,7 +17,7 @@ import {
   Users,
   Zap
 } from 'lucide-vue-next'
-import { myTodo, workbench, type TodoItem, type WorkbenchActivity } from '@/api'
+import { execWorkbench, myTodo, type TodoItem } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import ExecGanttBoard from '@/components/exec-workbench/ExecGanttBoard.vue'
@@ -30,18 +30,17 @@ defineOptions({ name: 'ExecWorkbench' })
 const router = useRouter()
 const store = useUserStore()
 
-const data = ref<Awaited<ReturnType<typeof workbench>> | null>(null)
+const data = ref<Awaited<ReturnType<typeof execWorkbench>> | null>(null)
 const loading = ref(false)
 const todos = ref<TodoItem[]>([])
 
-const board = computed(() => data.value?.execBoard)
+const board = computed(() => data.value)
 const stats = computed(() => board.value?.stats)
 const projects = computed(() => board.value?.projects ?? [])
 const stages = computed(() => board.value?.stages ?? [])
 const worklog = computed(() => board.value?.worklog)
 const topBugs = computed(() => board.value?.topBugs ?? [])
 const topProdIssues = computed(() => board.value?.topProdIssues ?? [])
-const mineActivities = computed<WorkbenchActivity[]>(() => data.value?.activities ?? [])
 
 const feedCardRef = ref<InstanceType<typeof ExecFeedCard> | null>(null)
 
@@ -175,7 +174,7 @@ const loadAll = async (silent = false) => {
   if (!silent) loading.value = true
   try {
     const [wb, todoList] = await Promise.allSettled([
-      workbench(silent ? { silent: true } : undefined),
+      execWorkbench(silent ? { silent: true } : undefined),
       store.has('report:view')
         ? myTodo(silent ? { silent: true } : undefined)
         : Promise.resolve([] as TodoItem[])
@@ -346,7 +345,7 @@ onBeforeUnmount(() => {
 
         <ExecChartsPanel :projects="projects" :worklog="worklog" />
 
-        <ExecFeedCard ref="feedCardRef" :mine-activities="mineActivities" />
+        <ExecFeedCard ref="feedCardRef" />
       </div>
     </div>
 

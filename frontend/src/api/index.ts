@@ -1258,6 +1258,10 @@ export interface WorkbenchData {
 export const workbench = (config?: AxiosRequestConfig) =>
   get<WorkbenchData>('/reports/workbench', undefined, config)
 
+/** 公司领导 (EXEC) 专属工作台聚合: 只查领导看板, 不走个人工作台统计。 */
+export const execWorkbench = (config?: AxiosRequestConfig) =>
+  get<ExecBoardData>('/reports/exec-workbench', undefined, config)
+
 /** 最新动态：`mine` 与我相关，`company` 全公司；`limit` 后端最大 30。 */
 export const workbenchActivities = (
   scope: 'mine' | 'company',
