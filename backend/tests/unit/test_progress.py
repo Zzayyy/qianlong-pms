@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import pytest
+
+from pms.common.exceptions import BizRuleError
 from pms.project.progress import (
     HealthThresholds,
     StageProgress,
+    StageScheduleProgress,
     TaskProgress,
     cpi,
     evaluate_health,
@@ -14,9 +18,11 @@ from pms.project.progress import (
     plan_stage_progress,
     plan_stage_status,
     project_progress,
+    project_progress_from_schedule,
     spi,
     stage_progress,
 )
+from pms.project.service import _validate_stage_window
 
 
 def test_normalize_weights() -> None:
@@ -273,4 +279,70 @@ def test_plan_status_auto_start() -> None:
         == "CANCELLED"
     )
     assert plan_stage_status(status="NOT_STARTED", project_status="APPROVED") == "NOT_STARTED"
+
+
+def _stage_entry(
+    weight: float,
+    progress: float,
+    *,
+    counted: bool = True,
+    done: bool = False,
+) -> StageScheduleProgress:
+    return StageScheduleProgress(
+        weight=weight, progress=progress, counted=counted, done=done
+    )
+
+
+def test_project_schedule_excludes_unscheduled_stages() -> None:
+    """只排 1 个阶段(36.4%) + 4 个未排期: 总进度为 36.4%, 不被未排期 0% 稀释成 7.2%."""
+    items = [
+        _stage_entry(20, 36.4),
+        _stage_entry(20, 0.0, counted=False),
+        _stage_entry(20, 0.0, counted=False),
+        _stage_entry(20, 0.0, counted=False),
+        _stage_entry(20, 0.0, counted=False),
+    ]
+    assert project_progress_from_schedule(items) == 36.4
+
+
+def test_project_schedule_weights_renormalize_among_scheduled() -> None:
+    """已排期的阶段之间重新归一化权重, 未排期与已取消不占权重."""
+    items = [
+        _stage_entry(1, 30.0),
+        _stage_entry(3, 20.0),
+        _stage_entry(1, 0.0, counted=False),
+    ]
+    assert project_progress_from_schedule(items) == 22.5
+
+
+def test_project_schedule_caps_99_until_all_stages_done() -> None:
+    """还有未排期/未完成阶段时最高 99, 全部未取消阶段完成才为 100; 全未排期为 0."""
+    partial_done = [
+        _stage_entry(20, 100.0, counted=True, done=True),
+        _stage_entry(20, 0.0, counted=False, done=False),
+    ]
+    assert project_progress_from_schedule(partial_done) == 99.0
+    all_done = [
+        _stage_entry(1, 100.0, counted=True, done=True),
+        _stage_entry(3, 100.0, counted=True, done=True),
+    ]
+    assert project_progress_from_schedule(all_done) == 100.0
+    assert (
+        project_progress_from_schedule([_stage_entry(20, 0.0, counted=False, done=False)])
+        == 0.0
+    )
+
+
+def test_validate_stage_window() -> None:
+    """阶段计划须落在项目计划周期内; 未排期或项目未排期时不强制."""
+    _validate_stage_window("设计", "2026-12-21", "2026-12-31", "2026-12-21", "2026-12-31")
+    _validate_stage_window("开发", None, None, "2026-12-21", "2026-12-31")
+    _validate_stage_window("开发", "2026-12-20", "2027-01-05", None, None)
+
+    with pytest.raises(BizRuleError, match="晚于项目计划结束"):
+        _validate_stage_window("设计", "2026-12-21", "2026-12-31", "2026-12-21", "2026-12-30")
+    with pytest.raises(BizRuleError, match="早于项目计划开始"):
+        _validate_stage_window("设计", "2026-12-20", "2026-12-25", "2026-12-21", "2026-12-30")
+    with pytest.raises(BizRuleError, match="不能早于计划开始"):
+        _validate_stage_window("设计", "2026-12-25", "2026-12-20", "2026-12-21", "2026-12-30")
 

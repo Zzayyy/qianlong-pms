@@ -37,10 +37,10 @@ from pms.project.models import (
     PrjTask,
 )
 from pms.project.progress import (
-    StageProgress,
+    StageScheduleProgress,
     plan_stage_progress,
     plan_stage_status,
-    project_progress,
+    project_progress_from_schedule,
 )
 from pms.project.state import (
     SUSPEND_REASONS,
@@ -742,6 +742,37 @@ async def create_project(
     return project
 
 
+def _validate_stage_window(
+    stage_name: str,
+    plan_start: object,
+    plan_end: object,
+    proj_start: object,
+    proj_end: object,
+) -> None:
+    """校验阶段计划起止落在项目计划周期内.
+
+    项目周期未填全时, 或阶段未排期 (任一端为空) 时跳过窗口比对; 但阶段起止自身先后始终校验.
+    """
+    s = _date_text(plan_start)[:10]
+    e = _date_text(plan_end)[:10]
+    ps = _date_text(proj_start)[:10]
+    pe = _date_text(proj_end)[:10]
+    if s and e and s > e:
+        raise BizRuleError(f"阶段「{stage_name}」的计划结束不能早于计划开始")
+    if not (s and e and ps and pe):
+        return
+    if s < ps:
+        raise BizRuleError(
+            f"阶段「{stage_name}」计划开始 {s} 早于项目计划开始 {ps} "
+            "请先调整阶段排期或项目计划周期"
+        )
+    if e > pe:
+        raise BizRuleError(
+            f"阶段「{stage_name}」计划结束 {e} 晚于项目计划结束 {pe} "
+            "请先调整阶段排期或项目计划周期"
+        )
+
+
 async def update_project_basic(
     session: AsyncSession,
     project_id: int,
@@ -759,6 +790,7 @@ async def update_project_basic(
     notify_enabled: bool | None = None,
     operator_id: int = 0,
     reason: str = "",
+    _check_window: bool = True,
 ) -> PrjProject:
     """编辑立项后仍可维护的基础信息（名称 / 说明 / 客户 / 需求 / 部门 / 金额 / 工时等）。
 
@@ -793,6 +825,16 @@ async def update_project_basic(
     next_end = project.plan_end if isinstance(plan_end, _UnsetType) else plan_end
     if next_start and next_end and str(next_start) > str(next_end):
         raise BizRuleError("计划开始日期不能晚于计划结束日期")
+    # 只在本次确实修改了项目周期时校验既有已排期阶段, 避免历史旧排期问题阻塞改名等无关编辑
+    if _check_window and (
+        not isinstance(plan_start, _UnsetType) or not isinstance(plan_end, _UnsetType)
+    ):
+        for row in await list_stages(session, project_id):
+            if str(row.status) == "CANCELLED":
+                continue
+            _validate_stage_window(
+                row.stage_name, row.plan_start, row.plan_end, next_start, next_end
+            )
     if project_name is not None:
         name = project_name.strip()
         if not name:
@@ -958,6 +1000,32 @@ async def setup_project(
     desired_members.update(int(uid) for uid in director_ids if int(uid or 0) > 0)
     desired_members.update(uid for uid in all_stage_owner_ids if uid > 0)
 
+    # 先按「新计划周期 + 最终保留/提交的阶段集合」统一预校验, 再改实体
+    # 预校验通过后, 内层各子动作不再按中间状态重复做周期窗口拦截
+    submitted_stage_ids = {
+        int(str(item.get("id") or 0)) for item in stages if item.get("id")
+    }
+    for item in stages:
+        name = str(item.get("stageName") or "").strip()
+        if not name:
+            continue
+        start = str(item.get("planStart") or "").strip() or None
+        end = str(item.get("planEnd") or "").strip() or None
+        _validate_stage_window(name, start, end, plan_start, plan_end)
+    for existing_stage in await list_stages(session, project_id):
+        if (
+            int(existing_stage.id) in submitted_stage_ids
+            or str(existing_stage.status) == "CANCELLED"
+        ):
+            continue
+        _validate_stage_window(
+            existing_stage.stage_name,
+            existing_stage.plan_start,
+            existing_stage.plan_end,
+            plan_start,
+            plan_end,
+        )
+
     token = session.info.get("suppress_inline_log")
     session.info["suppress_inline_log"] = True
     try:
@@ -975,6 +1043,7 @@ async def setup_project(
             plan_start=plan_start,
             plan_end=plan_end,
             operator_id=operator_id,
+            _check_window=False,
         )
         current = await _get_project(session, project_id)
         if int(pm_id) != int(current.pm_id or 0):
@@ -1067,6 +1136,7 @@ async def setup_project(
                     owner_id=owner,
                     operator_id=operator_id,
                     reason="完善立项信息",
+                    _check_window=False,
                 )
             else:
                 await create_stage(
@@ -1079,6 +1149,7 @@ async def setup_project(
                     plan_start=start,
                     plan_end=end,
                     operator_id=operator_id,
+                    _check_window=False,
                 )
         await recalc_progress(session, project_id)
     finally:
@@ -1646,13 +1717,27 @@ def stage_plan_progress(stage: PrjStage, today: date | None = None) -> float:
 
 
 def project_plan_progress(stages: list[PrjStage], today: date | None = None) -> float:
-    """按阶段计划进度加权计算项目进度（不落库，供读接口展示）。"""
-    inputs = [
-        StageProgress(weight=float(stage.weight), progress=stage_plan_progress(stage, today))
+    """项目总进度: 未排期/已取消阶段不参与加权, 存在未完成的未取消阶段时最高 99%.
+
+    与 `preview_progress_map` 共用 `project_progress_from_schedule`, 保证详情/落库
+    与列表/工作台口径一致.
+    """
+    items = [
+        StageScheduleProgress(
+            weight=float(stage.weight or 0),
+            progress=stage_plan_progress(stage, today),
+            counted=(
+                str(stage.status or "") != "CANCELLED"
+                and bool(stage.plan_start and stage.plan_end)
+            ),
+            done=(
+                str(stage.status or "") in ("CANCELLED", "DONE")
+                or bool(stage.actual_end)
+            ),
+        )
         for stage in stages
-        if stage.status != "CANCELLED"
     ]
-    return project_progress(inputs)
+    return project_progress_from_schedule(items)
 
 
 async def preview_progress_map(
@@ -1673,13 +1758,13 @@ async def preview_progress_map(
         ).where(PrjStage.project_id.in_(ids), PrjStage.deleted == 0)
     )
     today = date.today()
-    grouped: dict[int, list[StageProgress]] = {}
+    grouped: dict[int, list[StageScheduleProgress]] = {}
     for project_id, status, weight, plan_start, plan_end, actual_end in rows.all():
         code = str(status or "")
         if code == "CANCELLED":
             continue
         grouped.setdefault(int(project_id), []).append(
-            StageProgress(
+            StageScheduleProgress(
                 weight=float(weight or 0),
                 progress=plan_stage_progress(
                     status=code,
@@ -1688,16 +1773,22 @@ async def preview_progress_map(
                     actual_end=actual_end,
                     today=today,
                 ),
+                counted=bool(plan_start and plan_end),
+                done=code == "DONE" or bool(actual_end),
             )
         )
-    return {project_id: project_progress(items) for project_id, items in grouped.items()}
+    return {
+        project_id: project_progress_from_schedule(items)
+        for project_id, items in grouped.items()
+    }
 
 
 async def recalc_progress(session: AsyncSession, project_id: int) -> float:
     """重算项目进度：阶段按计划时间计算 → 阶段加权 → 项目进度。
 
     任务体系已从项目页移除，阶段进度不再由任务加权，而是按计划起止日期
-    推算（`plan_stage_progress`）；已取消的阶段不参与项目进度加权。
+    推算（`plan_stage_progress`）；已取消与未排期的阶段不参与项目进度加权，
+    存在未完成的未取消阶段时最高 99%，全部完成后为 100%。
     """
     stages = await list_stages(session, project_id)
     project = await _get_project(session, project_id)
@@ -1935,11 +2026,24 @@ async def create_stage(
     operator_id: int = 0,
     reason: str = "",
     member_ids: list[int] | None = None,
+    *,
+    _check_window: bool = True,
 ) -> PrjStage:
     """创建阶段。
 
     `operator_id` 为空表示系统批量创建（立项建初始阶段），此时不留变更记录。
+    阶段计划需落在项目计划周期内（阶段未排期或项目周期未填全时不比对）。
     """
+    if _check_window:
+        project = await _get_project(session, project_id)
+        _validate_stage_window(
+            stage_name, plan_start, plan_end, project.plan_start, project.plan_end
+        )
+    else:
+        s_text = _date_text(plan_start)[:10]
+        e_text = _date_text(plan_end)[:10]
+        if s_text and e_text and s_text > e_text:
+            raise BizRuleError(f"阶段「{stage_name}」的计划结束不能早于计划开始")
     stage = PrjStage(
         project_id=project_id,
         stage_name=stage_name,
@@ -2236,13 +2340,24 @@ async def update_stage(
     operator_id: int = 0,
     reason: str = "",
     member_ids: list[int] | None = None,
+    _check_window: bool = True,
 ) -> PrjStage:
     """编辑阶段（名称/权重/序号/负责人/计划起止/参与人）。
 
     `member_ids` 为 None 表示本次不改参与人，传空列表则清空。
-
+    阶段计划需落在项目计划周期内（阶段未排期或项目周期未填全时不比对）。
     字段确有变化时写一条「编辑阶段」留痕，`reason` 留空时自动生成。
     """
+    if _check_window:
+        project = await _get_project(session, project_id)
+        _validate_stage_window(
+            stage_name, plan_start, plan_end, project.plan_start, project.plan_end
+        )
+    else:
+        s_text = _date_text(plan_start)[:10]
+        e_text = _date_text(plan_end)[:10]
+        if s_text and e_text and s_text > e_text:
+            raise BizRuleError(f"阶段「{stage_name}」的计划结束不能早于计划开始")
     stage = await _get_stage(session, project_id, stage_id)
     before_name = stage.stage_name
     before_owner = await _user_label(session, stage.owner_id)

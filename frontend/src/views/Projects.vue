@@ -486,6 +486,18 @@ const setStageRange = (stage: any, value: any) => {
   stage.planStart = start || ''
   stage.planEnd = end || ''
 }
+/** 阶段弹窗计划周期：范围选择器一次选起止，落库仍是 stageForm.planStart / planEnd。 */
+const stageFormRange = computed<any>({
+  get: () =>
+    stageForm.value.planStart && stageForm.value.planEnd
+      ? [stageForm.value.planStart, stageForm.value.planEnd]
+      : null,
+  set: (value: any) => {
+    const [start, end] = Array.isArray(value) ? value : []
+    stageForm.value.planStart = start || ''
+    stageForm.value.planEnd = end || ''
+  }
+})
 /** 该成员是否是本次选中的项目总监（总监身份由「项目总监」入口管理） */
 const isDraftDirector = (id: any) =>
   (createForm.value.directorIds || []).map(String).includes(String(id || ''))
@@ -1627,15 +1639,18 @@ const stageOverdueDays = (row: any) => {
 const stageStatusMeta = (row: any): DictItem =>
   stageOverdueDays(row) > 0 ? { label: '已超时', type: 'danger' } : dictOf(NODE_STATUS, row?.status)
 
-/** 把上一阶段结束的次日填入计划开始，并给出明确反馈。 */
+/** 把上一阶段结束的次日填入计划开始（结束默认到项目计划结束），适配范围选择器一次选起止。 */
 const applySuggestedStart = () => {
   const suggest = nextDayText(lastStage.value?.planEnd || '')
   if (!suggest) {
     ElMessage.info('上一阶段还没有计划结束日期，请先补全或手动选择')
     return
   }
+  const projEnd = String(detail.value.planEnd || '')
+  const end = projEnd && projEnd >= suggest ? projEnd : suggest
   stageForm.value.planStart = suggest
-  ElMessage.success(`已填入建议开始日 ${suggest}`)
+  stageForm.value.planEnd = end
+  ElMessage.success(`已填入建议周期 ${suggest} ~ ${end}`)
 }
 
 const saveStage = async () => {
@@ -1645,6 +1660,17 @@ const saveStage = async () => {
   }
   if (stageForm.value.planStart && stageForm.value.planEnd && stageForm.value.planEnd < stageForm.value.planStart) {
     ElMessage.warning('计划结束不能早于计划开始')
+    return
+  }
+  if (
+    stageForm.value.planStart &&
+    stageForm.value.planEnd &&
+    ((detail.value.planStart && stageForm.value.planStart < detail.value.planStart) ||
+      (detail.value.planEnd && stageForm.value.planEnd > detail.value.planEnd))
+  ) {
+    ElMessage.warning(
+      `阶段计划需落在项目计划周期（${detail.value.planStart || '—'} ~ ${detail.value.planEnd || '—'}）内，如需超出请先调整项目计划周期`
+    )
     return
   }
   const payload = {
@@ -5037,7 +5063,12 @@ onUnmounted(() => {
 
         <div class="metrics">
           <div class="metric is-progress">
-            <span>进度</span>
+            <el-tooltip
+              content="按已排期且未取消的阶段权重加权计算（未排期阶段不计入）；还有未完成阶段时最高 99%，全部完成后为 100%"
+              placement="top"
+            >
+              <span>进度</span>
+            </el-tooltip>
             <b>{{ Math.round(Number(detail.progress || 0)) }}%</b>
           </div>
           <div class="metric is-hours">
@@ -6312,25 +6343,17 @@ onUnmounted(() => {
             </el-option-group>
           </el-select>
         </div>
-        <div class="field">
-          <label>计划开始</label>
+        <div class="field span-2">
+          <label>计划周期</label>
           <el-date-picker
-            v-model="stageForm.planStart"
-            type="date"
+            v-model="stageFormRange"
+            type="daterange"
             value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-            :default-value="toDate(stageForm.planStart)"
-          />
-        </div>
-        <div class="field">
-          <label>计划结束</label>
-          <!-- 结束日期默认落在计划开始所在月份，省得每次手动翻月 -->
-          <el-date-picker
-            v-model="stageForm.planEnd"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-            :default-value="toDate(stageForm.planStart) || toDate(stageForm.planEnd)"
+            start-placeholder="计划开始"
+            end-placeholder="计划结束"
+            range-separator="~"
+            unlink-panels
+            style="width: 100%"
           />
         </div>
         <div class="field">

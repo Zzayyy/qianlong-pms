@@ -61,6 +61,39 @@ def project_progress(stages: Sequence[StageProgress]) -> float:
     return sum(weight * stage.progress for weight, stage in zip(weights, stages, strict=True))
 
 
+@dataclass(slots=True, frozen=True)
+class StageScheduleProgress:
+    """项目总进度聚合入参（单阶段维度）。
+
+    - `counted`: 是否参与权重归一化（仅已排期且未取消阶段为 True）；
+    - `done`: 是否已完成或已取消（未取消且未完成的阶段为 False，用于 99% 封顶保护）。
+    """
+
+    weight: float
+    progress: float
+    counted: bool
+    done: bool
+
+
+def project_progress_from_schedule(items: Sequence[StageScheduleProgress]) -> float:
+    """项目总进度：未排期/已取消阶段不参与加权，存在未完成的未取消阶段时最高 99%。
+
+    - 未排期表示计划尚未确定，不等于进度 0%，不参与分母与权重分摊；
+    - 100% 只代表所有未取消阶段均已完成（含填了实际结束日）；只要还有未完成的
+      未取消阶段（含未排期），最高返回 99.0，避免出现「只排了一段做完就全项目 100%」；
+    - 所有阶段均未排期（无参与加权项）时返回 0.0。
+    """
+    active = [
+        StageProgress(weight=item.weight, progress=item.progress)
+        for item in items
+        if item.counted
+    ]
+    value = project_progress(active)
+    if any(not item.done for item in items):
+        return round(min(value, 99.0), 1)
+    return value
+
+
 def _as_date(value: object) -> date | None:
     """把阶段计划日期归一化成 `date`（列可能是 date，也可能来自接口的 ISO 字符串）。"""
     if value is None or value == "":
