@@ -1,5 +1,15 @@
+<script lang="ts">
+import type { ExecBoardData, TodoItem } from '@/api'
+
+/** 会话内缓存最近一次公司工作台数据（按用户 ID 隔离）：工作台互切回来先秒显旧数据，后台静默刷新。 */
+const execBoardSessionCache = new Map<
+  string,
+  { board: ExecBoardData; todos: TodoItem[]; loadedAt: number }
+>()
+</script>
+
 <script setup lang="ts">
-/** 公司领导（EXEC）定制工作台：指标卡、布局与数据加载；各业务卡片拆分为独立子组件。 */
+/** 公司工作台（EXEC 默认展示，ADMIN / PMO 可切换查看）：指标卡、布局与数据加载；各业务卡片拆分为独立子组件。 */
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -17,22 +27,36 @@ import {
   Users,
   Zap
 } from 'lucide-vue-next'
-import { execWorkbench, myTodo, type TodoItem } from '@/api'
+import { execWorkbench, myTodo } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import ExecGanttBoard from '@/components/exec-workbench/ExecGanttBoard.vue'
 import ExecIssueBoard from '@/components/exec-workbench/ExecIssueBoard.vue'
 import ExecChartsPanel from '@/components/exec-workbench/ExecChartsPanel.vue'
 import ExecFeedCard from '@/components/exec-workbench/ExecFeedCard.vue'
+import WorkbenchSwitchButton from '@/components/WorkbenchSwitchButton.vue'
 
 defineOptions({ name: 'ExecWorkbench' })
+
+withDefaults(
+  defineProps<{
+    canSwitchView?: boolean
+    viewMode?: 'exec' | 'personal'
+  }>(),
+  { canSwitchView: false, viewMode: 'exec' }
+)
+const emit = defineEmits<{
+  switchView: [mode: 'exec' | 'personal']
+}>()
+const onSwitchView = (mode: 'exec' | 'personal') => emit('switchView', mode)
 
 const router = useRouter()
 const store = useUserStore()
 
-const data = ref<Awaited<ReturnType<typeof execWorkbench>> | null>(null)
+const initialCache = execBoardSessionCache.get(store.profile?.id || '')
+const data = ref<ExecBoardData | null>(initialCache?.board ?? null)
 const loading = ref(false)
-const todos = ref<TodoItem[]>([])
+const todos = ref<TodoItem[]>(initialCache?.todos ?? [])
 
 const board = computed(() => data.value)
 const stats = computed(() => board.value?.stats)
@@ -162,7 +186,7 @@ const openProject = (id: string) => {
 
 /* ------------------------------ 加载与 keep-alive 生命周期 ------------------------------ */
 let inFlight = false
-let lastLoadedAt = Date.now()
+let lastLoadedAt = initialCache?.loadedAt ?? Date.now()
 const BACKGROUND_REFRESH_MS = 5 * 60 * 1000
 
 /** 与项目其它缓存页一致的策略：切回工作台不闪 loading，超过 60 秒后台静默刷新数据 */
@@ -182,6 +206,14 @@ const loadAll = async (silent = false) => {
     if (wb.status === 'fulfilled') data.value = wb.value
     if (todoList.status === 'fulfilled') todos.value = todoList.value || []
     lastLoadedAt = Date.now()
+    if (data.value) {
+      execBoardSessionCache.clear()
+      execBoardSessionCache.set(store.profile?.id || '', {
+        board: data.value,
+        todos: todos.value,
+        loadedAt: lastLoadedAt,
+      })
+    }
     markLoaded()
   } finally {
     inFlight = false
@@ -213,7 +245,8 @@ const stopTimers = () => {
 }
 
 onMounted(() => {
-  void loadAll(false)
+  // 有缓存说明是工作台互切回来：直接展示缓存数据，后台静默刷新，不闪转圈
+  void loadAll(!data.value)
 })
 onActivated(() => {
   now.value = new Date()
@@ -231,10 +264,17 @@ onBeforeUnmount(() => {
   <div v-loading="loading" class="pms-page exec-workbench">
     <section class="pms-card exec-hero">
       <div class="hero-copy">
-        <h1>{{ greeting }}，{{ store.profile?.realName || '领导' }}</h1>
+        <h1>{{ greeting }}，{{ store.profile?.realName || '同事' }}</h1>
         <p>{{ dateText }} · 公司整体项目、交付与人力投入概览</p>
       </div>
-      <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="refresh" />
+      <div class="hero-ops">
+        <WorkbenchSwitchButton
+          v-if="canSwitchView"
+          :model-value="viewMode"
+          @update:model-value="onSwitchView"
+        />
+        <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="refresh" />
+      </div>
     </section>
 
     <!-- 6 张等高可点击指标卡 -->
@@ -414,7 +454,17 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 16px 18px;
+}
+
+.hero-ops {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .hero-copy h1 {

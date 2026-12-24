@@ -1258,7 +1258,7 @@ export interface WorkbenchData {
 export const workbench = (config?: AxiosRequestConfig) =>
   get<WorkbenchData>('/reports/workbench', undefined, config)
 
-/** 公司领导 (EXEC) 专属工作台聚合: 只查领导看板, 不走个人工作台统计。 */
+/** 公司工作台聚合 (全公司口径): EXEC 默认展示, ADMIN/PMO 凭切换器查看, 不走个人工作台统计。 */
 export const execWorkbench = (config?: AxiosRequestConfig) =>
   get<ExecBoardData>('/reports/exec-workbench', undefined, config)
 

@@ -1,9 +1,20 @@
+<script lang="ts">
+import type { WorkbenchActivity } from '@/api'
+
+/** 会话内缓存全公司动态（按用户 ID 隔离）：切换工作台回来先秒显、后台静默刷新。 */
+const feedSessionCache = new Map<
+  string,
+  { company: WorkbenchActivity[]; loadedAt: number }
+>()
+</script>
+
 <script setup lang="ts">
 /** 最新动态：与原版工作台「最新动态」完全一致的卡片、样式与「与我相关 / 全公司」逻辑。 */
 import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Zap } from 'lucide-vue-next'
-import { workbenchActivities, type WorkbenchActivity } from '@/api'
+import { workbenchActivities } from '@/api'
+import { useUserStore } from '@/stores/user'
 import { issueNoText } from '@/utils/issue'
 
 defineOptions({ name: 'ExecFeedCard' })
@@ -24,11 +35,15 @@ const shortTime = (value: string) => {
   return `${month}-${date} ${clock.slice(0, 5)}`
 }
 
+const store = useUserStore()
+const cachedCompany = feedSessionCache.get(store.profile?.id || '')
 const activityScope = ref<'mine' | 'company'>('company')
 const mineActivities = ref<WorkbenchActivity[]>([])
-const companyActivities = ref<WorkbenchActivity[]>([])
+const companyActivities = ref<WorkbenchActivity[]>(
+  cachedCompany ? [...cachedCompany.company] : []
+)
 const mineLoaded = ref(false)
-const companyLoaded = ref(false)
+const companyLoaded = ref(Boolean(cachedCompany))
 const mineLoading = ref(false)
 const companyLoading = ref(false)
 const feedLoading = computed(() =>
@@ -38,7 +53,7 @@ const activities = computed(() =>
   (activityScope.value === 'company' ? companyActivities.value : mineActivities.value).slice(0, 8)
 )
 let mineLoadedAt = 0
-let companyLoadedAt = 0
+let companyLoadedAt = cachedCompany?.loadedAt ?? 0
 
 // 首屏只拉默认的「全公司」；「与我相关」切到标签时再懒加载, 不占首屏聚合查询
 const loadMineActivities = async (silent = false) => {
@@ -63,6 +78,11 @@ const loadCompanyActivities = async (silent = false) => {
     companyActivities.value =
       (await workbenchActivities('company', undefined, silent ? { silent: true } : undefined)) || []
     companyLoadedAt = Date.now()
+    feedSessionCache.clear()
+    feedSessionCache.set(store.profile?.id || '', {
+      company: companyActivities.value,
+      loadedAt: companyLoadedAt,
+    })
   } catch {
     if (!silent) companyActivities.value = []
   } finally {
@@ -111,7 +131,8 @@ const goFromFeedMore = (activity: WorkbenchActivity) => {
 }
 
 onMounted(() => {
-  void loadCompanyActivities()
+  // 有缓存则直接展示旧数据，后台静默刷新最新动态，不转圈
+  void loadCompanyActivities(Boolean(cachedCompany))
 })
 onActivated(() => {
   now.value = new Date()

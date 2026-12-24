@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, type Component } from 'vue'
+import {
+  computed,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+  type Component
+} from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -41,13 +50,45 @@ import { useUserStore } from '@/stores/user'
 import { issueNoText } from '@/utils/issue'
 import { useKeepAliveRefresh } from '@/utils/keepAlive'
 import ExecWorkbench from '@/components/ExecWorkbench.vue'
+import WorkbenchSwitchButton from '@/components/WorkbenchSwitchButton.vue'
 
 defineOptions({ name: 'HomePage' })
 
 const store = useUserStore()
 const router = useRouter()
-/** 公司领导（EXEC）使用全公司视角定制工作台；PMO 与其他角色保持原个人工作台 */
-const isExecLeader = computed(() => store.roles.includes('EXEC'))
+/** ADMIN / PMO 且有公司看板权限时，可在「个人工作台」和「公司工作台」间切换；EXEC 默认公司工作台 */
+const canSwitchWorkbench = computed(
+  () =>
+    (store.roles.includes('ADMIN') || store.roles.includes('PMO')) &&
+    store.has('report:company:view')
+)
+const workbenchView = ref<'exec' | 'personal'>(
+  store.roles.includes('EXEC') ? 'exec' : 'personal'
+)
+const isExecLeader = computed(
+  () =>
+    workbenchView.value === 'exec' &&
+    (store.roles.includes('EXEC') || canSwitchWorkbench.value)
+)
+const switchTransition = ref<'wb-push-fwd' | 'wb-push-back'>('wb-push-fwd')
+const switching = ref(false)
+
+const switchWorkbenchView = (val: string | number | boolean | undefined) => {
+  if (!canSwitchWorkbench.value || switching.value) return
+  const mode: 'exec' | 'personal' = val === 'exec' ? 'exec' : 'personal'
+  if (workbenchView.value === mode) return
+  // 个人 -> 公司从右侧整幅滑入覆盖，公司 -> 个人反向从左侧滑回
+  switchTransition.value = mode === 'exec' ? 'wb-push-fwd' : 'wb-push-back'
+  switching.value = true
+  workbenchView.value = mode
+  window.setTimeout(() => {
+    switching.value = false
+  }, 500)
+}
+
+const onStageTransitionSettle = () => {
+  switching.value = false
+}
 
 /* ------------------------------ 数据 ------------------------------ */
 
@@ -202,6 +243,7 @@ let refreshTimer: number | undefined
 let silentRefreshing = false
 
 const silentRefresh = async () => {
+  if (isExecLeader.value) return
   if (silentRefreshing || workbenchInFlight) return
   if (document.visibilityState === 'hidden') return
   silentRefreshing = true
@@ -241,6 +283,17 @@ const stopTimers = () => {
   refreshTimer = undefined
   document.removeEventListener('visibilitychange', onVisibilityChange)
 }
+
+/** 管理员在两种视图间切换时：进入领导视图暂停个人页定时器，切回时恢复并按需静默刷新 */
+watch(isExecLeader, (execMode) => {
+  if (execMode) {
+    stopTimers()
+    return
+  }
+  syncClock()
+  startTimers()
+  if (Date.now() - lastLoadedAt >= 60_000) void silentRefresh()
+})
 
 /** 非 EXEC 角色：keep-alive 切回超过 60 秒静默刷新（不闪 loading 遮罩） */
 const { markLoaded: markHomeLoaded } = useKeepAliveRefresh(async () => {
@@ -779,8 +832,19 @@ const go = (target: string) => {
 </script>
 
 <template>
-  <ExecWorkbench v-if="isExecLeader" />
-  <div v-else v-loading="loading" class="pms-page workbench">
+  <div class="wb-stage">
+    <Transition
+      :name="switchTransition"
+      @after-enter="onStageTransitionSettle"
+      @enter-cancelled="onStageTransitionSettle"
+    >
+      <ExecWorkbench
+        v-if="isExecLeader"
+        :can-switch-view="canSwitchWorkbench"
+        :view-mode="workbenchView"
+        @switch-view="switchWorkbenchView"
+      />
+      <div v-else v-loading="loading" class="pms-page workbench">
     <!-- 问候区：身份 + 最高频写日志，快捷操作收成一行小按钮，不再占大块版面 -->
     <section class="pms-card hero">
       <div class="hero-top">
@@ -797,6 +861,11 @@ const go = (target: string) => {
           >
             写今日日志
           </el-button>
+          <WorkbenchSwitchButton
+            v-if="canSwitchWorkbench"
+            :model-value="workbenchView"
+            @update:model-value="switchWorkbenchView"
+          />
           <el-button circle :icon="RefreshCw" :loading="loading" title="刷新" @click="refresh" />
         </div>
       </div>
@@ -1203,6 +1272,8 @@ const go = (target: string) => {
       </template>
     </el-dialog>
 
+  </div>
+    </Transition>
   </div>
 </template>
 
@@ -2406,6 +2477,87 @@ const go = (target: string) => {
   .pending-row,
   .feed-item {
     transition: none;
+  }
+}
+</style>
+
+<style>
+/* ---------------- 工作台切换过渡（纯水平整幅滑入覆盖） ---------------- */
+.wb-stage {
+  position: relative;
+  /* 只裁横向滑出画布的溢出，不碰纵向（不设高度锁定），内容多高就显示多高 */
+  overflow-x: clip;
+  --wb-slide-dur: 0.4s;
+  --wb-slide-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 新页面保持在正常文档流：高度随自身实时数据自然增长，绝不会裁掉底部 */
+.wb-push-fwd-enter-active,
+.wb-push-back-enter-active {
+  position: relative;
+  z-index: 2;
+  background: var(--pms-bg, #f4f7fc);
+  transition: transform var(--wb-slide-dur) var(--wb-slide-ease);
+  will-change: transform;
+}
+
+/* 旧页面垫在下方轻微退开并短暂淡出，不抢主体滑入 */
+.wb-push-fwd-leave-active,
+.wb-push-back-leave-active {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 100%;
+  box-sizing: border-box;
+  pointer-events: none;
+  transition: transform 0.28s ease, opacity 0.2s ease-out;
+}
+
+/* 个人 -> 公司：从右侧屏幕外整幅水平滑入（全程不透明、无阴影卡片感） */
+.wb-push-fwd-enter-from {
+  transform: translate3d(100%, 0, 0);
+}
+
+.wb-push-fwd-enter-to {
+  transform: translate3d(0, 0, 0);
+}
+
+.wb-push-fwd-leave-from {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+}
+
+.wb-push-fwd-leave-to {
+  transform: translate3d(-12%, 0, 0);
+  opacity: 0;
+}
+
+/* 公司 -> 个人：反向从左侧水平滑回 */
+.wb-push-back-enter-from {
+  transform: translate3d(-100%, 0, 0);
+}
+
+.wb-push-back-enter-to {
+  transform: translate3d(0, 0, 0);
+}
+
+.wb-push-back-leave-from {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+}
+
+.wb-push-back-leave-to {
+  transform: translate3d(12%, 0, 0);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-push-fwd-enter-active,
+  .wb-push-back-enter-active,
+  .wb-push-fwd-leave-active,
+  .wb-push-back-leave-active {
+    transition-duration: 0.01s !important;
   }
 }
 </style>
