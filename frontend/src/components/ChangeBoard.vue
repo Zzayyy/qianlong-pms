@@ -1132,7 +1132,7 @@ watch(
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="变更详情" size="min(920px, 96vw)">
+    <el-drawer v-model="detailVisible" title="变更详情" size="min(920px, 96vw)" class="pms-drawer-flush">
       <div v-loading="detailLoading" class="detail">
         <template v-if="request.id">
           <div class="detail-head">

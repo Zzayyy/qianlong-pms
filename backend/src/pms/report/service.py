@@ -613,7 +613,7 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
     # ⑤ 最新动态：默认只看与我相关的问题操作；全公司视角由独立接口按权限提供
     activities = await _issue_activities(session, context)
 
-    return {
+    result: dict[str, object] = {
         "stats": {
             "projectActive": len(active_projects),
             "projectRunning": sum(
@@ -651,6 +651,365 @@ async def workbench(session: AsyncSession, context: AuthContext) -> dict[str, ob
         "reminders": reminders,
         "reminderTotal": len(reminder_rows),
         "activities": activities,
+    }
+    if "EXEC" in context.roles:
+        result["execBoard"] = await exec_workbench(session)
+    return result
+
+
+def _exec_date(value: object) -> date | None:
+    """把日期列值统一转成 date（兼容 date / datetime / 字符串）。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+async def exec_workbench(session: AsyncSession) -> dict[str, object]:
+    """公司领导（EXEC）专属工作台聚合：全公司交付、问题、阶段排期与近 7 天工时。
+
+    只读统计全公司口径，不受「我参与的项目 / 我负责的问题」限制；
+    项目下钻明细直接随聚合返回未结项项目全量（量级小），由前端按月份/逾期筛选。
+    """
+    from pms.issue.state import IssueStatus
+
+    today = date.today()
+    month_start = today.replace(day=1)
+    next_month_start = (month_start + timedelta(days=32)).replace(day=1)
+    after_next_month_start = (next_month_start + timedelta(days=32)).replace(day=1)
+    month_start_s = month_start.isoformat()
+    next_month_start_s = next_month_start.isoformat()
+    after_next_month_start_s = after_next_month_start.isoformat()
+    today_s = today.isoformat()
+
+    week_start = today - timedelta(days=today.weekday())
+    week_start_dt = datetime(week_start.year, week_start.month, week_start.day)
+    log_start = today - timedelta(days=6)
+    open_project_statuses = (
+        str(ProjectStatus.IN_PROGRESS),
+        str(ProjectStatus.SUSPENDED),
+        str(ProjectStatus.APPROVED),
+    )
+
+    # ① 未结项项目（进行中 / 暂停 / 已立项未开始）：本月/下月交付按计划结束日期 plan_end 落月统计
+    project_rows = list(
+        (
+            await session.execute(
+                select(PrjProject).where(
+                    PrjProject.deleted == 0,
+                    PrjProject.status.in_(open_project_statuses),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    pm_ids = {int(p.pm_id) for p in project_rows if p.pm_id}
+    pm_names: dict[int, str] = {}
+    if pm_ids:
+        pm_rows = await session.execute(
+            select(SysUser.id, SysUser.real_name).where(SysUser.id.in_(pm_ids))
+        )
+        pm_names = {int(uid): str(name or "") for uid, name in pm_rows.all()}
+
+    issue_status_closed = str(IssueStatus.CLOSED)
+    proj_issue_rows = await session.execute(
+        select(IssIssue.project_id, IssIssue.issue_type, func.count(IssIssue.id))
+        .where(
+            IssIssue.deleted == 0,
+            IssIssue.project_id.in_([p.id for p in project_rows] or [0]),
+            IssIssue.status != issue_status_closed,
+        )
+        .group_by(IssIssue.project_id, IssIssue.issue_type)
+    )
+    proj_bug_counts: dict[int, int] = {}
+    proj_prod_counts: dict[int, int] = {}
+    for pid, itype, cnt in proj_issue_rows.all():
+        if str(itype) == "PROD":
+            proj_prod_counts[int(pid)] = int(cnt or 0)
+        else:
+            proj_bug_counts[int(pid)] = int(cnt or 0)
+
+    # 项目进度与详情/列表页同口径：按阶段日历计划进度加权实时计算（不读库里的历史旧值）
+    project_progress_map = await project_service.preview_progress_map(
+        session, {int(p.id) for p in project_rows}
+    )
+    # 项目累计实际工时：与项目详情页同口径（已生效日志明细汇总，不依赖任务表）
+    actual_hours_map = await worklog_service.project_actual_hours_map(
+        session, [int(p.id) for p in project_rows]
+    )
+    projects_payload: list[dict[str, object]] = []
+    for project in project_rows:
+        plan_end = _exec_date(project.plan_end)
+        plan_start = _exec_date(project.plan_start)
+        plan_end_s = plan_end.isoformat() if plan_end else ""
+        pid = int(project.id)
+        projects_payload.append(
+            {
+                "id": str(pid),
+                "code": str(project.project_code or ""),
+                "name": str(project.project_name or ""),
+                "status": str(project.status or ""),
+                "health": str(project.health or "GREEN"),
+                "progress": float(project_progress_map.get(pid, 0.0)),
+                "planStart": plan_start.isoformat() if plan_start else "",
+                "planEnd": plan_end_s,
+                "pmName": pm_names.get(int(project.pm_id or 0), ""),
+                "overdueDays": (today - plan_end).days if plan_end and plan_end < today else 0,
+                "bugOpen": proj_bug_counts.get(pid, 0),
+                "prodOpen": proj_prod_counts.get(pid, 0),
+                "actualHours": round(float(actual_hours_map.get(pid, 0.0)), 1),
+            }
+        )
+
+    month_items = [
+        p for p in projects_payload if month_start_s <= str(p["planEnd"]) < next_month_start_s
+    ]
+    next_month_items = [
+        p
+        for p in projects_payload
+        if next_month_start_s <= str(p["planEnd"]) < after_next_month_start_s
+    ]
+
+    # ② 未关闭问题（Bug / 生产问题）：总数 + 本周新增 / 本周关闭 + 高严重度优先的前几条
+    issue_status_rows = await session.execute(
+        select(IssIssue.issue_type, IssIssue.status, func.count(IssIssue.id))
+        .where(IssIssue.deleted == 0)
+        .group_by(IssIssue.issue_type, IssIssue.status)
+    )
+    open_issue_counts: dict[str, int] = {}
+    closed_issue_counts: dict[str, int] = {}
+    for issue_type, status, count in issue_status_rows.all():
+        key = str(issue_type or "BUG")
+        if str(status) == issue_status_closed:
+            closed_issue_counts[key] = closed_issue_counts.get(key, 0) + int(count or 0)
+        else:
+            open_issue_counts[key] = open_issue_counts.get(key, 0) + int(count or 0)
+
+    week_new_rows = await session.execute(
+        select(IssIssue.issue_type, func.count(IssIssue.id))
+        .where(IssIssue.deleted == 0, IssIssue.create_time >= week_start_dt)
+        .group_by(IssIssue.issue_type)
+    )
+    week_new_counts = {str(t): int(c or 0) for t, c in week_new_rows.all()}
+
+    week_closed_rows = await session.execute(
+        select(IssIssue.issue_type, func.count(IssIssue.id))
+        .where(
+            IssIssue.deleted == 0,
+            IssIssue.status == issue_status_closed,
+            IssIssue.close_date >= week_start_dt,
+        )
+        .group_by(IssIssue.issue_type)
+    )
+    week_closed_counts = {str(t): int(c or 0) for t, c in week_closed_rows.all()}
+
+    top_issue_rows: list[IssIssue] = []
+    for issue_type in ("BUG", "PROD"):
+        rows = list(
+            (
+                await session.execute(
+                    select(IssIssue)
+                    .where(
+                        IssIssue.deleted == 0,
+                        IssIssue.issue_type == issue_type,
+                        IssIssue.status != issue_status_closed,
+                    )
+                    .order_by(
+                        case(
+                            (IssIssue.severity == "URGENT", 0),
+                            (IssIssue.severity == "HIGH", 1),
+                            (IssIssue.severity == "MEDIUM", 2),
+                            else_=3,
+                        ),
+                        IssIssue.create_time.desc(),
+                        IssIssue.id.desc(),
+                    )
+                    .limit(8)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        top_issue_rows.extend(rows)
+
+    issue_project_ids = {
+        int(issue.project_id) for issue in top_issue_rows if issue.project_id
+    }
+    issue_project_names: dict[int, str] = {}
+    if issue_project_ids:
+        name_rows = await session.execute(
+            select(PrjProject.id, PrjProject.project_name).where(
+                PrjProject.id.in_(issue_project_ids)
+            )
+        )
+        issue_project_names = {int(pid): str(name or "") for pid, name in name_rows.all()}
+
+    def brief_issue(issue: IssIssue) -> dict[str, object]:
+        due = _exec_date(issue.expect_finish_date)
+        return {
+            "id": str(issue.id),
+            "issueType": str(issue.issue_type or "BUG"),
+            "issueNo": str(issue.issue_no or ""),
+            "title": str(issue.title or ""),
+            "status": str(issue.status or "OPEN"),
+            "severity": str(issue.severity or "MEDIUM"),
+            "priority": str(issue.priority or "MEDIUM"),
+            "projectName": issue_project_names.get(int(issue.project_id or 0), ""),
+            "overdueDays": (today - due).days if due and due < today else 0,
+            "updateTime": (
+                issue.update_time.strftime("%Y-%m-%d %H:%M")
+                if isinstance(issue.update_time, datetime)
+                else ""
+            ),
+        }
+
+    top_bugs = [brief_issue(i) for i in top_issue_rows if str(i.issue_type) == "BUG"]
+    top_prods = [brief_issue(i) for i in top_issue_rows if str(i.issue_type) == "PROD"]
+
+    # ③ 阶段排期：进行中项目的阶段（进度/状态均按详情页官方 plan_stage_progress / plan_stage_status 计算）
+    from pms.project.progress import plan_stage_status
+
+    stage_rows = (
+        await session.execute(
+            select(PrjStage, PrjProject.id, PrjProject.project_name, PrjProject.status)
+            .join(PrjProject, PrjProject.id == PrjStage.project_id)
+            .where(
+                PrjStage.deleted == 0,
+                PrjStage.status != "CANCELLED",
+                PrjProject.deleted == 0,
+                PrjProject.status == str(ProjectStatus.IN_PROGRESS),
+                PrjStage.plan_start.isnot(None),
+                PrjStage.plan_end.isnot(None),
+            )
+            .order_by(PrjStage.plan_start.asc(), PrjStage.id.asc())
+        )
+    ).all()
+    owner_ids = {int(stage.owner_id) for stage, _, _, _ in stage_rows if stage.owner_id}
+    owner_names: dict[int, str] = {}
+    if owner_ids:
+        owner_rows = await session.execute(
+            select(SysUser.id, SysUser.real_name).where(SysUser.id.in_(owner_ids))
+        )
+        owner_names = {int(uid): str(name or "") for uid, name in owner_rows.all()}
+
+    stages_payload: list[dict[str, object]] = []
+    for stage, project_id, project_name, project_status in stage_rows:
+        plan_s = _exec_date(stage.plan_start)
+        plan_e = _exec_date(stage.plan_end)
+        if not plan_s or not plan_e:
+            continue
+        display_status = plan_stage_status(
+            status=str(stage.status or ""),
+            plan_start=stage.plan_start,
+            project_status=str(project_status or ""),
+        )
+        stages_payload.append(
+            {
+                "stageId": str(stage.id),
+                "projectId": str(project_id),
+                "projectName": str(project_name or ""),
+                "stageName": str(stage.stage_name or ""),
+                "ownerId": str(stage.owner_id or 0),
+                "ownerName": owner_names.get(int(stage.owner_id or 0), ""),
+                "planStart": plan_s.isoformat(),
+                "planEnd": plan_e.isoformat(),
+                "actualStart": (
+                    actual_s.isoformat() if (actual_s := _exec_date(stage.actual_start)) else ""
+                ),
+                "status": str(display_status),
+                "progress": round(project_service.stage_plan_progress(stage, today), 1),
+            }
+        )
+
+    # ④ 近 7 天日志工时：按日志归属日期 log_date 统计非草稿；附带最新提交时间提示同步状态
+    log_where = (
+        WlWorklog.deleted == 0,
+        WlWorklog.status != WorklogStatus.DRAFT,
+        WlWorklog.log_date >= log_start,
+        WlWorklog.log_date <= today,
+    )
+    summary_row = (
+        await session.execute(
+            select(
+                func.count(WlWorklog.id),
+                func.count(func.distinct(WlWorklog.user_id)),
+                func.coalesce(func.sum(WlWorklog.total_hours), 0),
+            ).where(*log_where)
+        )
+    ).one()
+    last_submit_row = await session.execute(
+        select(func.max(WlWorklog.submit_at)).where(WlWorklog.deleted == 0)
+    )
+    last_submit = last_submit_row.scalar_one_or_none()
+
+    top_log_rows = (
+        await session.execute(
+            select(
+                WlWorklog.project_id,
+                PrjProject.project_name,
+                func.coalesce(func.sum(WlWorklog.total_hours), 0),
+            )
+            .join(PrjProject, PrjProject.id == WlWorklog.project_id)
+            .where(*log_where, WlWorklog.project_id > 0, PrjProject.deleted == 0)
+            .group_by(WlWorklog.project_id, PrjProject.project_name)
+            .order_by(func.sum(WlWorklog.total_hours).desc())
+            .limit(5)
+        )
+    ).all()
+
+    return {
+        "stats": {
+            "projectRunning": sum(
+                1
+                for p in projects_payload
+                if p["status"] == str(ProjectStatus.IN_PROGRESS)
+            ),
+            "monthDelivery": len(month_items),
+            "monthOverdue": sum(1 for p in month_items if str(p["planEnd"]) < today_s),
+            "nextMonthDelivery": len(next_month_items),
+            "overdueTotal": sum(
+                1
+                for p in projects_payload
+                if str(p["planEnd"]) and str(p["planEnd"]) < today_s
+            ),
+            "bugOpen": open_issue_counts.get("BUG", 0),
+            "bugClosedTotal": closed_issue_counts.get("BUG", 0),
+            "bugWeekNew": week_new_counts.get("BUG", 0),
+            "bugWeekClosed": week_closed_counts.get("BUG", 0),
+            "prodOpen": open_issue_counts.get("PROD", 0),
+            "prodClosedTotal": closed_issue_counts.get("PROD", 0),
+            "prodWeekNew": week_new_counts.get("PROD", 0),
+            "prodWeekClosed": week_closed_counts.get("PROD", 0),
+        },
+        "projects": projects_payload,
+        "topBugs": top_bugs,
+        "topProdIssues": top_prods,
+        "stages": stages_payload,
+        "worklog": {
+            "count": int(summary_row[0] or 0),
+            "users": int(summary_row[1] or 0),
+            "hours": float(summary_row[2] or 0),
+            "lastSubmitAt": (
+                last_submit.strftime("%Y-%m-%d %H:%M")
+                if isinstance(last_submit, datetime)
+                else ""
+            ),
+            "topProjects": [
+                {
+                    "projectId": str(pid),
+                    "projectName": str(pname or "未命名项目"),
+                    "hours": round(float(hours or 0), 1),
+                }
+                for pid, pname, hours in top_log_rows
+            ],
+        },
     }
 
 

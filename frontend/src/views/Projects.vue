@@ -4744,7 +4744,7 @@ onUnmounted(() => {
       </template>
     </el-dialog>
 
-    <el-drawer v-model="teamLogDetailVisible" title="日志详情" size="min(680px, 94vw)">
+    <el-drawer v-model="teamLogDetailVisible" title="日志详情" size="min(680px, 94vw)" class="pms-drawer-flush">
       <WorklogDetailBody v-loading="teamLogDetailLoading" :detail="teamLogDetailData" />
       <template #footer>
         <el-button @click="teamLogDetailVisible = false">关闭</el-button>
@@ -6207,7 +6207,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <el-drawer v-model="activityMoreVisible" title="项目动态" size="min(520px, 94vw)">
+    <el-drawer v-model="activityMoreVisible" title="项目动态" size="min(520px, 94vw)" class="pms-drawer-flush">
       <div v-loading="activityMoreLoading" class="activity-drawer">
         <button
           v-for="item in activityMoreRows"

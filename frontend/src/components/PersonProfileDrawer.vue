@@ -47,7 +47,7 @@ const openFull = () => {
 </script>
 
 <template>
-  <el-drawer v-model="visible" :title="title" size="min(760px, 94vw)">
+  <el-drawer v-model="visible" :title="title" size="min(760px, 94vw)" class="pms-drawer-flush">
     <div class="drawer-body">
       <PersonProfilePanel
         compact

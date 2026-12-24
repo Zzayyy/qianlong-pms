@@ -1097,7 +1097,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-drawer v-model="projectVisible" title="项目看板" size="min(720px, 94vw)">
+    <el-drawer v-model="projectVisible" title="项目看板" size="min(720px, 94vw)" class="pms-drawer-flush">
       <div v-loading="projectLoading" class="project-detail">
         <template v-if="projectMetric && projectData">
           <div class="pd-head">
@@ -1172,7 +1172,7 @@ onMounted(async () => {
       </template>
     </el-drawer>
 
-    <el-drawer v-model="memberAllVisible" title="成员负载" size="min(560px, 94vw)">
+    <el-drawer v-model="memberAllVisible" title="成员负载" size="min(560px, 94vw)" class="pms-drawer-flush">
       <div class="member-drawer">
         <div class="member-drawer-head">
           <span>近 {{ trendDays }} 天 · 共 {{ memberLoad.length }} 人</span>

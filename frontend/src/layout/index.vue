@@ -328,10 +328,11 @@ const tabs = ref<TabItem[]>([])
 const tabbar = ref<HTMLElement | null>(null)
 
 /**
- * keep-alive 白名单：只缓存台账型业务页与看板，避免全量缓存造成陈旧数据与内存占用。
- * 值与页面组件 `defineOptions({ name })` 保持一致。
+ * keep-alive 白名单：缓存工作台、台账型业务页与看板，切回时保留视图并静默刷新；
+ * 值与页面组件 `defineOptions({ name })` 保持一致，关闭标签后自动移出缓存。
  */
 const KEEP_ALIVE_VIEWS: Record<string, string> = {
+  '/home': 'HomePage',
   '/dashboard': 'DashboardPage',
   '/dept-board': 'ReportsPage',
   '/projects': 'ProjectsPage',
@@ -1227,7 +1228,7 @@ const markAllNotices = async () => {
       </template>
     </el-dialog>
 
-    <el-drawer v-model="drawer" direction="ltr" size="264px" :with-header="false">
+    <el-drawer v-model="drawer" direction="ltr" size="264px" :with-header="false" class="pms-drawer-flush">
       <div class="drawer-head">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         <span class="brand-text">

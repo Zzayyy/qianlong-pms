@@ -435,7 +435,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </el-tab-pane>
     </el-tabs>
 
-    <el-drawer v-model="operateDetailVisible" title="操作详情" size="min(560px, 92vw)">
+    <el-drawer v-model="operateDetailVisible" title="操作详情" size="min(560px, 92vw)" class="pms-drawer-flush">
       <div v-if="operateDetail" class="detail">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="时间">
@@ -470,7 +470,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </div>
     </el-drawer>
 
-    <el-drawer v-model="loginDetailVisible" title="登录详情" size="min(520px, 92vw)">
+    <el-drawer v-model="loginDetailVisible" title="登录详情" size="min(520px, 92vw)" class="pms-drawer-flush">
       <div v-if="loginDetail" class="detail">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="时间">

@@ -118,11 +118,12 @@ const SORT_OPTIONS = [
 ]
 /** 列表视角：默认「指派给我」，个人待办优先；全部作为全局兜底放在最后。 */
 const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('MINE_OWNER')
-/** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 直接落到「指派给我」的待处理。 */
+/** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 或 ?scope=ALL&status=OPEN 精确落到对应范围。 */
 const rawScope = String(route.query.scope || '')
-if (['MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScope)) {
+if (['ALL', 'MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScope)) {
   scope.value = rawScope as typeof scope.value
 }
+filterProject.value = String(route.query.projectId || '').trim()
 const rawStatus = String(route.query.status || '').toUpperCase()
 if (['OPEN', 'CLOSED'].includes(rawStatus)) {
   filterStatus.value = rawStatus
@@ -267,9 +268,10 @@ const onSearch = () => {
  */
 const applyRouteQuery = () => {
   const rawScopeValue = String(route.query.scope || '')
-  scope.value = ['MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScopeValue)
+  scope.value = ['ALL', 'MINE_OWNER', 'MINE_REPORTER', 'MINE_CLOSED'].includes(rawScopeValue)
     ? (rawScopeValue as typeof scope.value)
     : 'MINE_OWNER'
+  filterProject.value = String(route.query.projectId || '').trim()
   const statusValue = String(route.query.status || '').toUpperCase()
   filterStatus.value = ['OPEN', 'CLOSED'].includes(statusValue) ? statusValue : ''
   const personId = String(route.query.personId || '').trim()
@@ -286,13 +288,21 @@ watch(
   () => [
     route.query.scope,
     route.query.status,
+    route.query.projectId,
     route.query.personId,
     route.query.personName,
     route.query.personMode
   ],
   () => {
     if (route.path !== listPath.value) return
-    if (!route.query.scope && !route.query.status && !route.query.personId) return
+    if (
+      !route.query.scope &&
+      !route.query.status &&
+      !route.query.projectId &&
+      !route.query.personId
+    ) {
+      return
+    }
     keyword.value = ''
     filterProject.value = ''
     filterProduct.value = ''

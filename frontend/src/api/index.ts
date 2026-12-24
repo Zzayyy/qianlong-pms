@@ -1170,6 +1170,79 @@ export interface WorkbenchActivity {
   time: string
 }
 
+/** 公司领导（EXEC）专属工作台：全公司交付、问题、阶段排期与工时聚合。 */
+export interface ExecBoardProject {
+  id: string
+  code: string
+  name: string
+  status: string
+  health: string
+  progress: number
+  planStart: string
+  planEnd: string
+  pmName: string
+  overdueDays: number
+  bugOpen: number
+  prodOpen: number
+  actualHours: number
+}
+
+export interface ExecBoardIssue {
+  id: string
+  issueType: string
+  issueNo: string
+  title: string
+  status: string
+  severity: string
+  priority: string
+  projectName: string
+  overdueDays: number
+  updateTime: string
+}
+
+export interface ExecBoardStage {
+  stageId: string
+  projectId: string
+  projectName: string
+  stageName: string
+  ownerId: string
+  ownerName: string
+  planStart: string
+  planEnd: string
+  actualStart: string
+  status: string
+  progress: number
+}
+
+export interface ExecBoardData {
+  stats: {
+    projectRunning: number
+    monthDelivery: number
+    monthOverdue: number
+    nextMonthDelivery: number
+    overdueTotal: number
+    bugOpen: number
+    bugClosedTotal: number
+    bugWeekNew: number
+    bugWeekClosed: number
+    prodOpen: number
+    prodClosedTotal: number
+    prodWeekNew: number
+    prodWeekClosed: number
+  }
+  projects: ExecBoardProject[]
+  topBugs: ExecBoardIssue[]
+  topProdIssues: ExecBoardIssue[]
+  stages: ExecBoardStage[]
+  worklog: {
+    count: number
+    users: number
+    hours: number
+    lastSubmitAt: string
+    topProjects: { projectId: string; projectName: string; hours: number }[]
+  }
+}
+
 export interface WorkbenchData {
   stats: WorkbenchStats
   projects: WorkbenchProject[]
@@ -1178,6 +1251,7 @@ export interface WorkbenchData {
   reminders: WorkbenchReminder[]
   reminderTotal: number
   activities: WorkbenchActivity[]
+  execBoard?: ExecBoardData
 }
 
 /** 工作台聚合：统计、我的项目、我负责的问题、催办与相关动态。 */

@@ -449,7 +449,13 @@ body,
   color: var(--pms-primary);
 }
 
+/* 抽屉默认带标准内边距，新增抽屉无需再单独补 padding；
+   需要全宽自定义内边距的存量抽屉统一挂 pms-drawer-flush 保持 body padding 为 0。 */
 .el-drawer__body {
+  padding: 16px 20px;
+}
+
+.el-drawer.pms-drawer-flush .el-drawer__body {
   padding: 0;
 }
 

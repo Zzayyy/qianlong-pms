@@ -477,7 +477,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
     </el-dialog>
 
     <!-- 只读详情：右侧抽屉，长说明与关联项目纵向滚动，列表保留在左侧便于连续对比 -->
-    <el-drawer v-model="detailVisible" title="产品详情" size="min(720px, 94vw)">
+    <el-drawer v-model="detailVisible" title="产品详情" size="min(720px, 94vw)" class="pms-drawer-flush">
       <div v-loading="detailLoading" class="product-detail">
         <div class="detail-head">
           <div>

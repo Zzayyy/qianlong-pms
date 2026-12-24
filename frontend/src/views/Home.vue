@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, type Component } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -39,11 +39,15 @@ import {
 } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { issueNoText } from '@/utils/issue'
+import { useKeepAliveRefresh } from '@/utils/keepAlive'
+import ExecWorkbench from '@/components/ExecWorkbench.vue'
 
 defineOptions({ name: 'HomePage' })
 
 const store = useUserStore()
 const router = useRouter()
+/** 公司领导（EXEC）使用全公司视角定制工作台；PMO 与其他角色保持原个人工作台 */
+const isExecLeader = computed(() => store.roles.includes('EXEC'))
 
 /* ------------------------------ 数据 ------------------------------ */
 
@@ -224,6 +228,7 @@ const onVisibilityChange = () => {
 }
 
 const startTimers = () => {
+  stopTimers()
   clockTimer = window.setInterval(syncClock, CLOCK_TICK_MS)
   refreshTimer = window.setInterval(() => void silentRefresh(), BACKGROUND_REFRESH_MS)
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -232,11 +237,21 @@ const startTimers = () => {
 const stopTimers = () => {
   if (clockTimer) window.clearInterval(clockTimer)
   if (refreshTimer) window.clearInterval(refreshTimer)
+  clockTimer = undefined
+  refreshTimer = undefined
   document.removeEventListener('visibilitychange', onVisibilityChange)
 }
 
+/** 非 EXEC 角色：keep-alive 切回超过 60 秒静默刷新（不闪 loading 遮罩） */
+const { markLoaded: markHomeLoaded } = useKeepAliveRefresh(async () => {
+  if (isExecLeader.value) return
+  await silentRefresh()
+  markHomeLoaded()
+}, 60_000)
+
 onMounted(() => {
-  void loadWorkbench()
+  if (isExecLeader.value) return
+  void loadWorkbench().then(() => markHomeLoaded())
   void loadTodos()
   void loadChangeCapability()
   // 有公司数据权限的角色（领导/PMO/管理员）默认看全公司动态，避免「与我相关」为空
@@ -246,6 +261,10 @@ onMounted(() => {
   startTimers()
 })
 
+onActivated(() => {
+  if (!isExecLeader.value) startTimers()
+})
+onDeactivated(stopTimers)
 onUnmounted(stopTimers)
 
 const refresh = () => {
@@ -760,7 +779,8 @@ const go = (target: string) => {
 </script>
 
 <template>
-  <div v-loading="loading" class="pms-page workbench">
+  <ExecWorkbench v-if="isExecLeader" />
+  <div v-else v-loading="loading" class="pms-page workbench">
     <!-- 问候区：身份 + 最高频写日志，快捷操作收成一行小按钮，不再占大块版面 -->
     <section class="pms-card hero">
       <div class="hero-top">
@@ -1094,7 +1114,7 @@ const go = (target: string) => {
       </aside>
     </div>
 
-    <el-drawer v-model="feedMoreVisible" title="最新动态" size="min(520px, 94vw)">
+    <el-drawer v-model="feedMoreVisible" title="最新动态" size="min(520px, 94vw)" class="pms-drawer-flush">
       <div class="feed-more">
         <div class="feed-more-bar">
           <div class="feed-scope">

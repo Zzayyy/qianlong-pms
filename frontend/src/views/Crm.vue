@@ -2280,6 +2280,7 @@ onUnmounted(() => {
       v-model="contactDrawer"
       :title="`联系人 · ${contactCustomer.customerName || ''}`"
       size="min(1080px, 96vw)"
+      class="pms-drawer-flush"
     >
       <div class="detail">
         <div class="detail-head">
@@ -2667,6 +2668,7 @@ onUnmounted(() => {
       v-model="followDrawer"
       :title="`跟进 · ${followOpp.oppName || ''}`"
       size="min(620px, 94vw)"
+      class="pms-drawer-flush"
     >
       <div class="detail">
         <div class="detail-head">

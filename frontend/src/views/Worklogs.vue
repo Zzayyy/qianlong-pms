@@ -3363,6 +3363,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       title="日志详情"
       size="min(680px, 94vw)"
       :class="{ 'is-readonly': !hasDetailActions }"
+      class="pms-drawer-flush"
     >
       <WorklogDetailBody v-loading="detailLoading" :detail="detail" />
       <template #footer>
@@ -3386,7 +3387,7 @@ onUnmounted(() => window.removeEventListener('resize', syncWidth))
       </template>
     </el-drawer>
 
-    <el-drawer v-model="reminderVisible" title="催办提醒" size="min(520px, 94vw)">
+    <el-drawer v-model="reminderVisible" title="催办提醒" size="min(520px, 94vw)" class="pms-drawer-flush">
       <div class="reminder-panel">
         <div class="reminder-toolbar">
           <div class="seg">
