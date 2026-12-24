@@ -45,6 +45,7 @@ if str(SRC_DIR) not in sys.path:
 
 from pms.common.snowflake import next_id  # noqa: E402
 from pms.core.security import hash_password  # noqa: E402
+from pms.project.progress import plan_stage_progress  # noqa: E402
 from pms.system.seed import DEFAULT_PASSWORD  # noqa: E402
 
 BACKUP_FILE = ROOT.parent / "sql" / "qloffice.sql"
@@ -1363,15 +1364,22 @@ def main() -> None:
         new_id = next_id()
         stage_map[old_exec_id] = new_id
         src_status = e["status"]
+        plan_s = date_val(e["begin"])
+        plan_e = date_val(e["end"])
+        real_s = date_val(e["realBegan"])
+        real_e = date_val(e["realEnd"])
         if src_status in ("closed", "close"):
             st = "DONE"
-            prog = 100.0
         elif src_status == "doing":
             st = "IN_PROGRESS"
-            prog = min(max(money(e["percent"], 0), 0), 100)
         else:
             st = "NOT_STARTED"
-            prog = 0.0
+        # 阶段行的 percent 来自 zt_stage 模板权重（需求10/设计10/开发50/测试15/运维10），
+        # 是阶段权重而非完成进度；sprint 不取该权重。初始进度按 PMS 日历规则折算。
+        stage_weight = money(e["percent"], 0) if e["type"] == "stage" else 0
+        prog = plan_stage_progress(
+            status=st, plan_start=plan_s, plan_end=plan_e, actual_end=real_e
+        )
         pm_account = str(e["PM"] or "").strip()
         owner_id = int(user_id_by_account.get(pm_account, 0) or 0)
         if not owner_id:
@@ -1382,8 +1390,8 @@ def main() -> None:
         stage_rows.append(
             (
                 new_id, target_project, text(e["name"], 128), owner_id, seq_counter[target_project],
-                0, date_val(e["begin"]), date_val(e["end"]), date_val(e["realBegan"]),
-                date_val(e["realEnd"]), prog, st, 0, opened_at, 0, updated_at, 0, 1,
+                stage_weight, plan_s, plan_e, real_s,
+                real_e, prog, st, 0, opened_at, 0, updated_at, 0, 1,
             )
         )
     insert_many(

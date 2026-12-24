@@ -1119,6 +1119,8 @@ async def stages(
                 "progress": round(service.stage_plan_progress(item), 1),
                 "planStart": item.plan_start,
                 "planEnd": item.plan_end,
+                "actualStart": item.actual_start,
+                "actualEnd": item.actual_end,
                 "status": plan_stage_status(
                     status=item.status,
                     plan_start=item.plan_start,

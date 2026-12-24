@@ -373,6 +373,7 @@ interface BarShell {
   pending: boolean
   fillWidth: number
   showPct: boolean
+  actualLeft: string
 }
 
 /** 标准甘特：胶囊外框 = 计划起止区间（超期右段接浅橙延期段），内部深蓝 = 计划进度% */
@@ -394,15 +395,26 @@ const stageBar = (s: ExecBoardStage): BarShell | null => {
     ? `linear-gradient(to right, #eaf4ff ${planPortion}%, #fed7aa ${planPortion}%)`
     : ''
   const prog = s.status === 'IN_PROGRESS' || s.status === 'DONE' ? Math.min(100, Math.max(0, s.progress)) : 0
+  const actualS = s.actualStart ? parseDay(s.actualStart) : 0
+  const actualLeft =
+    actualS > lMs && actualS < rMs ? `${(((actualS - lMs) / spanMs) * 100).toFixed(2)}%` : ''
   return {
     left: `${leftPct}%`,
     width: `${widthPct}%`,
     bg,
     pending: s.status === 'NOT_STARTED',
     fillWidth: (prog * planPortion) / 100,
-    showPct: widthPct >= 4.5 && s.status !== 'NOT_STARTED'
+    showPct: widthPct >= 4.5 && s.status !== 'NOT_STARTED',
+    actualLeft
   }
 }
+
+/** 实际开始与计划开始不同时，在左侧「开始」列下方补一行蓝字实际启动日。 */
+const hasActualStartDiff = (s: ExecBoardStage) =>
+  Boolean(s.actualStart) &&
+  String(s.actualStart).slice(0, 10) !== String(s.planStart || '').slice(0, 10)
+const stageStartTip = (s: ExecBoardStage) =>
+  `计划开始：${s.planStart || '—'}\n实际开始：${s.actualStart || '—'}（蓝字为实际启动日）`
 
 const summaryPct = (p: ExecBoardProject) => Math.round(Number(p.progress || 0))
 const stageStatusMeta = (status: string) => {
@@ -517,6 +529,7 @@ onBeforeUnmount(() => {
           <i class="dot is-rest"></i>计划区间
           <i class="dot is-over"></i>已延期段
           <i class="dot is-pending"></i>未开始
+          <i class="legend-actual-mark" title="实际开始时间"></i>实际开始
         </span>
         <el-radio-group :model-value="zoom" size="small" @change="changeZoom">
           <el-radio-button value="day">日</el-radio-button>
@@ -534,7 +547,7 @@ onBeforeUnmount(() => {
             <span class="col-name">项目 / 阶段（状态）</span>
             <span class="col-owner">负责人</span>
             <span class="col-hours">工时(h)</span>
-            <span class="col-date">开始</span>
+            <span class="col-date" title="阶段计划开始；下方蓝字为实际开始（与计划不同才显示）">开始</span>
             <span class="col-date">结束</span>
           </div>
           <div class="gantt-timeline-head" :style="gridBgStyle">
@@ -663,10 +676,16 @@ onBeforeUnmount(() => {
                   </div>
                   <span class="col-owner">{{ s.ownerName || '—' }}</span>
                   <span class="col-hours col-hours-empty" title="工时按项目归集（见上方项目行），阶段不单独拆分工时">—</span>
-                  <span class="col-date">{{ mdDash(parseDay(s.planStart)) }}</span>
+                  <span class="col-date stage-start-cell" :title="stageStartTip(s)">
+                    <span>{{ mdDash(parseDay(s.planStart)) }}</span>
+                    <small v-if="hasActualStartDiff(s)" class="actual-start-text">
+                      实 {{ String(s.actualStart).slice(5, 10) }}
+                    </small>
+                  </span>
                   <span
                     class="col-date"
                     :class="{ 'date-overdue-text': isOverdueStage(s) }"
+                    :title="`计划结束：${s.planEnd || '—'}`"
                   >
                     {{ mdDash(parseDay(s.planEnd)) }}
                   </span>
@@ -681,6 +700,11 @@ onBeforeUnmount(() => {
                     @click="openProject(s.projectId)"
                   >
                     <i class="gantt-bar-fill" :style="{ width: `${stageBar(s)?.fillWidth ?? 0}%` }"></i>
+                    <i
+                      v-if="stageBar(s)?.actualLeft"
+                      class="gantt-actual-marker"
+                      :style="{ left: stageBar(s)?.actualLeft }"
+                    ></i>
                     <span v-if="stageBar(s)?.showPct" class="bar-pct">
                       {{ Math.round(s.progress) }}%
                     </span>
@@ -693,7 +717,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <p class="gantt-foot-tip">
-      进度与项目详情页同口径（按日历计划计算：已过天数 ÷ 计划工期）。条长为计划周期，深色填充为进度；计划结束早于今天的进行中阶段尾部接浅橙延期段。
+      进度与项目详情页同口径（按日历计划计算：已过天数 ÷ 计划工期）。条长为计划周期，深色填充为进度；深蓝竖线与左侧蓝字为实际开始时间；计划结束早于今天的进行中阶段尾部接浅橙延期段。
     </p>
   </section>
 </template>
@@ -1163,5 +1187,44 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--pms-text-3, #94a3b8);
+}
+
+.stage-start-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  line-height: 12px;
+}
+
+.actual-start-text {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 12px;
+  color: #1d4ed8;
+  white-space: nowrap;
+}
+
+.gantt-actual-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 3px;
+  background: #1e3a8a;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.legend-actual-mark {
+  display: inline-block;
+  width: 3px;
+  height: 11px;
+  margin-left: 4px;
+  border-radius: 1px;
+  background: #1e3a8a;
+  box-shadow: 0 0 0 1px #bfdbfe;
 }
 </style>

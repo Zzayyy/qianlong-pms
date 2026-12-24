@@ -1760,6 +1760,8 @@ async def project_dashboard(session: AsyncSession, project_id: int) -> dict[str,
                 "weight": float(stage.weight),
                 "planStart": stage.plan_start,
                 "planEnd": stage.plan_end,
+                "actualStart": stage.actual_start,
+                "actualEnd": stage.actual_end,
             }
             for stage in stages
         ],

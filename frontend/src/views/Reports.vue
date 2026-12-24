@@ -99,6 +99,8 @@ interface StageItem {
   weight: number
   planStart: string
   planEnd: string
+  actualStart?: string | null
+  actualEnd?: string | null
 }
 
 interface ProjectBoardData {
@@ -1160,7 +1162,12 @@ onMounted(async () => {
                   :show-text="false"
                   class="stage-progress"
                 />
-                <p class="stage-date">{{ formatDate(item.planStart) }} ~ {{ formatDate(item.planEnd) }}</p>
+                <p class="stage-date">
+                  <span>计划 {{ formatDate(item.planStart) }} ~ {{ formatDate(item.planEnd) }}</span>
+                  <span v-if="item.actualStart" class="stage-actual-date">
+                    实际开始 {{ formatDate(item.actualStart) }}
+                  </span>
+                </p>
               </div>
             </div>
             <el-empty v-else description="暂无阶段" :image-size="60" />
@@ -2143,6 +2150,11 @@ onMounted(async () => {
   margin: 6px 0 0;
   font-size: 11.5px;
   color: var(--pms-text-3);
+}
+
+.stage-actual-date {
+  margin-left: 10px;
+  color: #2563eb;
 }
 
 /* ---------------- 人员画像入口 ---------------- */

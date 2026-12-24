@@ -5120,7 +5120,7 @@ onUnmounted(() => {
                     <span class="cell-main">{{ row.stageName }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="时间周期" min-width="260" class-name="pms-mobile-hide">
+                <el-table-column label="计划周期" min-width="260" class-name="pms-mobile-hide">
                   <template #default="{ row }">
                     <template v-if="row.planStart || row.planEnd">
                       <span>{{ row.planStart || '—' }} ~ {{ row.planEnd || '—' }}</span>
@@ -5138,6 +5138,33 @@ onUnmounted(() => {
                       </el-tag>
                     </template>
                     <span v-else class="cell-muted">未排期</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="实际开始" min-width="140" class-name="pms-mobile-hide">
+                  <template #header>
+                    <el-tooltip
+                      content="阶段实际启动日期（禅道迁移项目取源库 realBegan），仅作对照展示，不改变计划进度口径"
+                      placement="top"
+                    >
+                      <span>实际开始</span>
+                    </el-tooltip>
+                  </template>
+                  <template #default="{ row }">
+                    <div v-if="row.actualStart" class="actual-start-cell">
+                      <span class="actual-start-date">
+                        {{ String(row.actualStart).slice(0, 10) }}
+                      </span>
+                      <small
+                        v-if="
+                          String(row.actualStart).slice(0, 10) >
+                          String(row.planStart || '').slice(0, 10)
+                        "
+                        class="actual-late-hint"
+                      >
+                        晚于计划
+                      </small>
+                    </div>
+                    <span v-else class="cell-muted">未记录</span>
                   </template>
                 </el-table-column>
                 <el-table-column label="阶段负责人" width="150" class-name="pms-mobile-hide">
@@ -8656,6 +8683,22 @@ onUnmounted(() => {
   font-size: 11.5px;
   font-weight: 400;
   color: var(--pms-text-3);
+}
+
+.actual-start-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.actual-start-date {
+  font-variant-numeric: tabular-nums;
+}
+
+.actual-late-hint {
+  font-size: 11px;
+  color: #d97706;
 }
 
 .row-more {
