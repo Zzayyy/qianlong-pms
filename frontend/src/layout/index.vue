@@ -1927,7 +1927,7 @@ const markAllNotices = async () => {
 
 /* 项目名可能很长：标签内省略，悬停 title 看全名 */
 .tab-label {
-  max-width: 132px;
+  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

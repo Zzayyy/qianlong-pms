@@ -2,11 +2,12 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, ChevronDown, CloudUpload } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, CloudUpload, Download } from 'lucide-vue-next'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import {
   createIssue,
   deleteIssueFile,
+  downloadIssueFile,
   issueAttachmentUrl,
   issueDetail,
   issueOptions,
@@ -196,7 +197,6 @@ const pendingImages = ref<PendingImage[]>([])
 const pendingDocs = ref<{ file: File; name: string; size: number }[]>([])
 const existingAttachments = ref<IssueAttachment[]>([])
 const canUpload = ref(true)
-const docUploadRef = ref<any>()
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
 const looksLikeImage = (file: File) =>
@@ -265,11 +265,39 @@ interface DescriptionTemplate {
 }
 
 const DESC_TPL_LIMIT = 20
+const BUILTIN_ISSUE_TPL: DescriptionTemplate = {
+  id: 'builtin_issue_general',
+  name: '通用问题模板',
+  html:
+    '<p><strong>问题现象</strong>：</p><p><br></p>' +
+    '<p><strong>复现步骤</strong>：</p><p><br></p>' +
+    '<p><strong>期望结果</strong>：</p><p><br></p>' +
+    '<p><strong>影响范围</strong>：</p><p><br></p>',
+  updatedAt: 0
+}
 const tplManageVisible = ref(false)
 const descTemplates = ref<DescriptionTemplate[]>([])
 
 /** 按账号分开存，同一浏览器切换账号不会串模板 */
 const templatesKey = () => `pms_issue_desc_templates_${store.profile?.id || 'anon'}`
+const seededKey = () => `pms_issue_desc_tpl_seeded_${store.profile?.id || 'anon'}`
+
+/** 只补一次通用模板（追加在末尾，不顶掉已有模板）；用户删掉后靠标记避免刷新又复活 */
+const seedBuiltinTemplate = () => {
+  try {
+    if (localStorage.getItem(seededKey()) === '1') return
+    const exists = descTemplates.value.some(
+      (item) => item.id === BUILTIN_ISSUE_TPL.id || item.name === BUILTIN_ISSUE_TPL.name
+    )
+    if (!exists && descTemplates.value.length < DESC_TPL_LIMIT) {
+      descTemplates.value = [...descTemplates.value, { ...BUILTIN_ISSUE_TPL }]
+      persistTemplates()
+    }
+    localStorage.setItem(seededKey(), '1')
+  } catch {
+    /* 本地存储不可用时仅保留当前内存展示 */
+  }
+}
 
 const loadTemplates = () => {
   try {
@@ -277,6 +305,7 @@ const loadTemplates = () => {
     const saved: unknown = raw ? JSON.parse(raw) : []
     if (!Array.isArray(saved)) {
       descTemplates.value = []
+      seedBuiltinTemplate()
       return
     }
     descTemplates.value = saved
@@ -295,6 +324,7 @@ const loadTemplates = () => {
         updatedAt: Number(item.updatedAt) || 0
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt)
+    seedBuiltinTemplate()
   } catch {
     descTemplates.value = []
   }
@@ -419,30 +449,56 @@ const removeDescriptionTemplate = async (template: DescriptionTemplate) => {
   ElMessage.success('模板已删除')
 }
 
-/** 附件（文档类）上传：编辑态立即上传，新建态暂存到保存时 */
-const onDocPick = () => docUploadRef.value?.click()
-const onDocsPicked = async (event: Event) => {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files || []).filter((file) => !looksLikeImage(file))
-  input.value = ''
-  if (!files.length) return
+/** 附件（文档类）上传：编辑态立即上传，新建态暂存到保存时；图片统一走右侧描述内嵌 */
+const dragDepth = ref(0)
+const dragActive = computed(() => dragDepth.value > 0)
+let uploadingCount = 0
+let lastImageTipAt = 0
+
+const onDragEnter = () => {
+  if (uploading.value || !canUpload.value) return
+  dragDepth.value += 1
+}
+const onDragLeave = () => {
+  dragDepth.value = Math.max(dragDepth.value - 1, 0)
+}
+const onDrop = () => {
+  dragDepth.value = 0
+}
+
+const onDocUpload = async (options: any) => {
+  const file = options.file as File
   if (!canUpload.value) {
-    ElMessage.warning('仅项目成员、提报人或负责人可上传附件')
+    options.onSuccess?.({})
     return
   }
-  if (isEdit.value) {
-    uploading.value = true
-    try {
-      for (const file of files) await uploadOne(issueId.value, file)
-      await refreshAttachments()
-    } catch {
-      /* 错误提示由请求拦截器统一弹出 */
-    } finally {
-      uploading.value = false
+  if (looksLikeImage(file)) {
+    // 一次多选可能连续回调多张图片，2 秒内只提示一次
+    const now = Date.now()
+    if (now - lastImageTipAt > 2000) {
+      lastImageTipAt = now
+      ElMessage.warning('截图请粘贴或拖入右侧描述框，这里只上传日志、文档等附件')
     }
+    options.onSuccess?.({})
     return
   }
-  files.forEach((file) => pendingDocs.value.push({ file, name: file.name, size: file.size }))
+  if (!isEdit.value) {
+    pendingDocs.value.push({ file, name: file.name, size: file.size })
+    options.onSuccess?.({})
+    return
+  }
+  uploadingCount += 1
+  uploading.value = true
+  try {
+    await uploadOne(issueId.value, file)
+    options.onSuccess?.({})
+    await refreshAttachments()
+  } catch (error) {
+    options.onError?.(error)
+  } finally {
+    uploadingCount = Math.max(0, uploadingCount - 1)
+    uploading.value = uploadingCount > 0
+  }
 }
 
 const removePendingDoc = (index: number) => pendingDocs.value.splice(index, 1)
@@ -459,7 +515,19 @@ const refreshAttachments = async () => {
   }
 }
 
+const downloadAttachment = (item: IssueAttachment) =>
+  downloadIssueFile(issueId.value, String(item.fileId), item.fileName)
+
 const removeAttachment = async (item: IssueAttachment) => {
+  try {
+    await ElMessageBox.confirm(`确认删除附件「${item.fileName}」？`, '删除附件', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
   try {
     await deleteIssueFile(issueId.value, String(item.fileId))
     await refreshAttachments()
@@ -852,22 +920,42 @@ onBeforeUnmount(revokePendingUrls)
 
           <div class="field span-full">
             <label>附件</label>
-            <div class="doc-row">
-              <el-button :icon="CloudUpload" :loading="uploading" @click="onDocPick">
-                上传附件
-              </el-button>
-              <span v-if="!canUpload" class="field-tip">仅项目成员、提报人或负责人可上传</span>
+            <div
+              class="doc-drop-zone"
+              :class="{
+                'is-dragover': dragActive,
+                'is-uploading': uploading,
+                'is-disabled': !canUpload
+              }"
+              @dragenter.prevent="onDragEnter"
+              @dragover.prevent
+              @dragleave.prevent="onDragLeave"
+              @drop.prevent="onDrop"
+            >
+              <el-upload
+                class="doc-drop"
+                drag
+                multiple
+                action="#"
+                :show-file-list="false"
+                :disabled="uploading || !canUpload"
+                :http-request="onDocUpload"
+              >
+                <div v-loading="uploading" class="doc-drop-text">
+                  <CloudUpload :size="18" :stroke-width="1.8" />
+                  <b v-if="!canUpload">仅项目成员、提报人或负责人可上传附件</b>
+                  <b v-else-if="dragActive">松开鼠标即可上传</b>
+                  <b v-else-if="uploading">正在上传，请稍候…</b>
+                  <b v-else>拖入文件，或点击选择</b>
+                  <span v-if="canUpload">
+                    {{ isEdit ? '选择后立即上传' : `保存${kindLabel}后自动上传` }}
+                  </span>
+                </div>
+              </el-upload>
             </div>
-            <input
-              ref="docUploadRef"
-              type="file"
-              multiple
-              class="hidden-input"
-              @change="onDocsPicked"
-            />
             <ul v-if="pendingDocs.length" class="doc-list">
               <li v-for="(item, index) in pendingDocs" :key="`${item.name}-${index}`">
-                <span class="doc-name">{{ item.name }}</span>
+                <span class="doc-name" :title="item.name">{{ item.name }}</span>
                 <span class="doc-size">{{ sizeText(item.size) }}</span>
                 <el-button link type="danger" size="small" @click="removePendingDoc(index)">
                   移除
@@ -876,8 +964,17 @@ onBeforeUnmount(revokePendingUrls)
             </ul>
             <ul v-if="existingAttachments.length" class="doc-list">
               <li v-for="item in existingAttachments" :key="String(item.fileId)">
-                <span class="doc-name">{{ item.fileName }}</span>
+                <span class="doc-name" :title="item.fileName">{{ item.fileName }}</span>
                 <span class="doc-size">{{ sizeText(Number(item.size || 0)) }}</span>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :icon="Download"
+                  @click="downloadAttachment(item)"
+                >
+                  下载
+                </el-button>
                 <el-button link type="danger" size="small" @click="removeAttachment(item)">
                   删除
                 </el-button>
@@ -1121,10 +1218,84 @@ onBeforeUnmount(revokePendingUrls)
   width: 100%;
 }
 
-.doc-row {
+.doc-drop-zone {
+  border: 1px dashed #cfdcf0;
+  border-radius: 10px;
+  background: #fafcff;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.doc-drop-zone.is-dragover {
+  border-color: var(--pms-primary);
+  background: #f0f6ff;
+}
+
+.doc-drop-zone.is-uploading {
+  border-color: var(--pms-primary);
+  background: linear-gradient(90deg, #f4f8ff 25%, #e9f2ff 50%, #f4f8ff 75%);
+  background-size: 200% 100%;
+  animation: doc-flow 1.2s linear infinite;
+}
+
+.doc-drop-zone.is-disabled {
+  border-color: var(--pms-line-soft);
+  background: var(--pms-bg-soft);
+}
+
+@keyframes doc-flow {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.doc-drop {
+  display: block;
+  width: 100%;
+}
+
+.doc-drop :deep(.el-upload) {
+  width: 100%;
+}
+
+.doc-drop :deep(.el-upload-dragger) {
+  width: 100%;
+  padding: 16px 12px;
+  border: none;
+  background: transparent;
+}
+
+.doc-drop :deep(.el-upload.is-disabled .el-upload-dragger) {
+  background: transparent;
+  border: none;
+  cursor: not-allowed;
+}
+
+.doc-drop-text {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
+  padding: 2px 8px;
+  color: var(--pms-text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.doc-drop-text b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.is-disabled .doc-drop-text b {
+  color: var(--pms-text-3);
+}
+
+.doc-drop-text span {
+  max-width: 100%;
 }
 
 .doc-list {
@@ -1169,9 +1340,6 @@ onBeforeUnmount(revokePendingUrls)
   flex-wrap: wrap;
 }
 
-.hidden-input {
-  display: none;
-}
 
 /* 编辑器工具栏里的「应用模板 / 保存为模板」：比图标按钮多字宽，高度与工具栏一致 */
 .tpl-sep {

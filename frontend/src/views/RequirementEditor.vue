@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, CloudUpload, Download, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, CloudUpload, Download, Trash2 } from 'lucide-vue-next'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import {
   createRequirement,
@@ -23,7 +23,8 @@ import {
   buildSaveHtml,
   fillPendingImages,
   inlineImageIds,
-  plainToHtml
+  plainToHtml,
+  sanitizeHtml
 } from '@/utils/richText'
 import { useUserStore } from '@/stores/user'
 
@@ -237,6 +238,199 @@ const sizeText = (size: unknown) => {
   return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
+/* ------------------------------ 需求说明模板（个人级，保存在本机浏览器） ------------------------------ */
+interface RequirementTemplate {
+  id: string
+  name: string
+  html: string
+  updatedAt: number
+}
+
+const REQ_TPL_LIMIT = 20
+const DEFAULT_REQ_TEMPLATES: RequirementTemplate[] = [
+  {
+    id: 'builtin_req_general',
+    name: '通用原始需求提纲',
+    html:
+      '<p><strong>一、背景与客户原话</strong></p>' +
+      '<p>（客户原话 / 业务痛点 / 期望达到的效果）</p>' +
+      '<p><strong>二、功能范围</strong></p>' +
+      '<p>1. 要做：</p>' +
+      '<p>2. 不做（范围边界）：</p>' +
+      '<p><strong>三、交付物与验收标准</strong></p>' +
+      '<p>（交付形式、验收口径）</p>' +
+      '<p><strong>四、关键时间节点</strong></p>' +
+      '<p>（期望上线时间 / 硬性截止节点 / 关联事项）</p>',
+    updatedAt: 0
+  }
+]
+const tplManageVisible = ref(false)
+const reqTemplates = ref<RequirementTemplate[]>([])
+const applyTplVisible = ref(false)
+const pendingTemplate = ref<RequirementTemplate | null>(null)
+
+/** 按账号分开存，同一浏览器切换账号不会串模板 */
+const templatesKey = () => `pms_req_desc_templates_${store.profile?.id || 'anon'}`
+
+const persistTemplates = () => {
+  try {
+    localStorage.setItem(templatesKey(), JSON.stringify(reqTemplates.value))
+  } catch {
+    ElMessage.warning('浏览器本地存储不可用，模板未能保存')
+  }
+}
+
+const loadTemplates = () => {
+  try {
+    const raw = localStorage.getItem(templatesKey())
+    // 首次使用预置一套通用提纲并落盘；之后用户删掉存的是 []，刷新不会再次自动塞回
+    if (raw === null) {
+      reqTemplates.value = DEFAULT_REQ_TEMPLATES.map((item) => ({
+        ...item,
+        updatedAt: Date.now()
+      }))
+      persistTemplates()
+      return
+    }
+    const saved: unknown = JSON.parse(raw)
+    if (!Array.isArray(saved)) {
+      reqTemplates.value = []
+      return
+    }
+    reqTemplates.value = saved
+      .filter(
+        (item): item is RequirementTemplate =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as RequirementTemplate).id === 'string' &&
+          typeof (item as RequirementTemplate).name === 'string' &&
+          typeof (item as RequirementTemplate).html === 'string'
+      )
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        html: sanitizeHtml(item.html).replace(/<img\b[^>]*>/gi, ''),
+        updatedAt: Number(item.updatedAt) || 0
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  } catch {
+    reqTemplates.value = []
+  }
+}
+
+const htmlText = (html: string) => {
+  const box = document.createElement('div')
+  box.innerHTML = html
+  return (box.textContent || '').trim()
+}
+
+const requirementHasContent = () => {
+  const html = String(form.requirement || '')
+  return /<img\b/i.test(html) || Boolean(htmlText(html))
+}
+
+const templatePreview = (html: string) => {
+  const text = htmlText(html).replace(/\s+/g, ' ')
+  return text.length > 42 ? `${text.slice(0, 42)}…` : text || '（空模板）'
+}
+
+/** 保存当前需求说明为模板：只保留文字结构，截图不随模板保存 */
+const saveRequirementTemplate = async () => {
+  const html = sanitizeHtml(String(form.requirement || ''))
+    .replace(/<img\b[^>]*>/gi, '')
+    .trim()
+  if (!htmlText(html)) {
+    ElMessage.warning('请先填写需求说明内容（图片不会保存到模板）')
+    return
+  }
+  let name = ''
+  try {
+    const result = await ElMessageBox.prompt('模板只保存文字内容，不会保存截图。', '保存为模板', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputPlaceholder: '如：客户新功能通用提纲',
+      inputValidator: (value: string) => {
+        const text = String(value || '').trim()
+        if (!text) return '请输入模板名称'
+        if (text.length > 30) return '模板名称不超过 30 个字'
+        return true
+      }
+    })
+    name = String(result.value || '').trim()
+  } catch {
+    return
+  }
+  const existing = reqTemplates.value.find((item) => item.name === name)
+  if (existing) {
+    try {
+      await ElMessageBox.confirm(`已有同名模板「${name}」，是否覆盖？`, '覆盖模板', {
+        type: 'warning',
+        confirmButtonText: '覆盖',
+        cancelButtonText: '取消'
+      })
+    } catch {
+      return
+    }
+  } else if (reqTemplates.value.length >= REQ_TPL_LIMIT) {
+    ElMessage.warning(`最多保存 ${REQ_TPL_LIMIT} 个模板，请先删除不用的模板`)
+    return
+  }
+  const next: RequirementTemplate = {
+    id: existing?.id || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    html,
+    updatedAt: Date.now()
+  }
+  reqTemplates.value = [next, ...reqTemplates.value.filter((item) => item.id !== next.id)]
+  persistTemplates()
+  ElMessage.success(existing ? `已覆盖模板「${name}」` : `已保存模板「${name}」`)
+}
+
+const runApplyTemplate = async (template: RequirementTemplate, mode: 'append' | 'overwrite') => {
+  if (mode === 'append') {
+    form.requirement = `${String(form.requirement || '').trim()}<p><br></p>${template.html}`
+  } else {
+    form.requirement = template.html
+  }
+  applyTplVisible.value = false
+  pendingTemplate.value = null
+  await nextTick()
+  editorRef.value?.focusEnd()
+  ElMessage.success(`已应用模板「${template.name}」`)
+}
+
+/** 选择模板：内容为空直接填入；已有内容时由用户选择追加到末尾还是覆盖替换 */
+const applyRequirementTemplate = async (command: string | number | object) => {
+  const key = String(command)
+  if (key === '__manage__') {
+    tplManageVisible.value = true
+    return
+  }
+  const template = reqTemplates.value.find((item) => item.id === key)
+  if (!template) return
+  if (!requirementHasContent()) {
+    await runApplyTemplate(template, 'overwrite')
+    return
+  }
+  pendingTemplate.value = template
+  applyTplVisible.value = true
+}
+
+const removeRequirementTemplate = async (template: RequirementTemplate) => {
+  try {
+    await ElMessageBox.confirm(`删除模板「${template.name}」？`, '删除模板', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  reqTemplates.value = reqTemplates.value.filter((item) => item.id !== template.id)
+  persistTemplates()
+  ElMessage.success('模板已删除')
+}
+
 /* ------------------------------ 载入与保存 ------------------------------ */
 const loadDetail = async () => {
   const data = (await requirementDetail(reqId.value)) as any
@@ -362,7 +556,10 @@ const save = async () => {
 
 const cancel = () => goBackOr(router, isEdit.value ? detailPath(reqId.value) : '/crm')
 
-onMounted(load)
+onMounted(() => {
+  loadTemplates()
+  void load()
+})
 onBeforeUnmount(() => {
   pendingImages.value.forEach((item) => URL.revokeObjectURL(item.url))
   pendingImages.value = []
@@ -554,7 +751,38 @@ onBeforeUnmount(() => {
             :min-height="360"
             placeholder="客户原话、功能范围、交付要求、关键时间节点…&#10;可直接粘贴或拖入截图"
             @image="onEditorImage"
-          />
+          >
+            <template #toolbar-extra="{ disabled }">
+              <span class="tpl-sep" aria-hidden="true"></span>
+              <el-dropdown trigger="click" :disabled="disabled" @command="applyRequirementTemplate">
+                <button type="button" class="tpl-btn" :disabled="disabled" @mousedown.prevent>
+                  应用模板
+                  <ChevronDown :size="12" :stroke-width="2" />
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-for="tpl in reqTemplates" :key="tpl.id" :command="tpl.id">
+                      {{ tpl.name }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="!reqTemplates.length" disabled>
+                      暂无已保存模板
+                    </el-dropdown-item>
+                    <el-dropdown-item divided command="__manage__">管理模板…</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <button
+                type="button"
+                class="tpl-btn"
+                :disabled="disabled"
+                title="把当前需求说明保存为可复用模板"
+                @mousedown.prevent
+                @click="saveRequirementTemplate"
+              >
+                保存为模板
+              </button>
+            </template>
+          </RichTextEditor>
           <span v-if="uploading" class="field-tip">正在上传，请稍候…</span>
         </div>
       </div>
@@ -569,6 +797,36 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <el-dialog v-model="applyTplVisible" title="应用模板" width="440px">
+      <p class="apply-tpl-tip">
+        当前需求说明已有内容。应用「{{ pendingTemplate?.name }}」时，选择追加到现有内容末尾，还是覆盖替换？
+      </p>
+      <template #footer>
+        <el-button @click="applyTplVisible = false">取消</el-button>
+        <el-button type="danger" plain @click="pendingTemplate && runApplyTemplate(pendingTemplate, 'overwrite')">
+          覆盖替换
+        </el-button>
+        <el-button type="primary" @click="pendingTemplate && runApplyTemplate(pendingTemplate, 'append')">
+          追加到末尾
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="tplManageVisible" title="需求说明模板管理" width="90%" style="max-width: 560px">
+      <el-empty v-if="!reqTemplates.length" description="暂无已保存的模板" :image-size="64" />
+      <ul v-else class="tpl-list">
+        <li v-for="tpl in reqTemplates" :key="tpl.id" class="tpl-item">
+          <div class="tpl-item-main">
+            <b>{{ tpl.name }}</b>
+            <span>{{ templatePreview(tpl.html) }}</span>
+          </div>
+          <el-button link type="danger" size="small" @click="removeRequirementTemplate(tpl)">
+            删除
+          </el-button>
+        </li>
+      </ul>
+    </el-dialog>
   </div>
 </template>
 
@@ -789,6 +1047,90 @@ onBeforeUnmount(() => {
 .form-tip {
   font-size: 12px;
   color: var(--pms-text-3);
+}
+
+.tpl-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--pms-line);
+}
+
+.tpl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--pms-line);
+  border-radius: 6px;
+  background: var(--pms-surface);
+  color: var(--pms-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.tpl-btn:hover:not(:disabled) {
+  border-color: var(--pms-primary);
+  background: var(--pms-primary-weak);
+  color: var(--pms-primary-deep);
+}
+
+.tpl-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.apply-tpl-tip {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--pms-text-2);
+}
+
+.tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.tpl-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--pms-line-soft);
+  border-radius: 7px;
+  background: var(--pms-bg-soft);
+}
+
+.tpl-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tpl-item-main b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pms-text);
+}
+
+.tpl-item-main span {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--pms-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .action-btns {
