@@ -649,17 +649,26 @@ onUnmounted(() => {
   tabsResizeObserver = undefined
 })
 
+const MOBILE_PATTERN = /^1[3-9][0-9]{9}$/
 const profileVisible = ref(false)
 const profileSaving = ref(false)
 const profileForm = reactive({ mobile: '', email: '' })
+let profileOriginalMobile = ''
 
 const openProfile = () => {
   profileForm.mobile = store.profile?.mobile || ''
+  profileOriginalMobile = profileForm.mobile.trim()
   profileForm.email = store.profile?.email || ''
   profileVisible.value = true
 }
 
 const saveProfile = async () => {
+  if (profileSaving.value) return
+  const mobile = profileForm.mobile.trim()
+  if (mobile && mobile !== profileOriginalMobile && !MOBILE_PATTERN.test(mobile)) {
+    ElMessage.warning('手机号格式不正确，请输入 11 位大陆手机号')
+    return
+  }
   const email = profileForm.email.trim()
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     ElMessage.warning('邮箱格式不正确')
@@ -667,7 +676,7 @@ const saveProfile = async () => {
   }
   profileSaving.value = true
   try {
-    await updateMyProfile({ mobile: profileForm.mobile.trim(), email })
+    await updateMyProfile({ mobile, email })
     await store.loadProfile()
     profileVisible.value = false
     ElMessage.success('个人信息已保存')
@@ -1168,9 +1177,10 @@ const markAllNotices = async () => {
         <el-form-item label="手机号">
           <el-input
             v-model="profileForm.mobile"
-            maxlength="32"
+            maxlength="11"
+            inputmode="numeric"
             clearable
-            placeholder="选填，用于工作联系"
+            placeholder="选填，11 位大陆手机号"
           />
         </el-form-item>
         <el-form-item label="邮箱">
@@ -1178,7 +1188,7 @@ const markAllNotices = async () => {
             v-model="profileForm.email"
             maxlength="128"
             clearable
-            placeholder="用于接收系统通知邮件"
+            placeholder="选填，用于接收系统通知邮件"
             @keyup.enter="saveProfile"
           />
         </el-form-item>

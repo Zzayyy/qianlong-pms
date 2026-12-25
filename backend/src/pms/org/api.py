@@ -268,7 +268,21 @@ class MyProfileIn(BaseModel):
     email: str = Field(default="", max_length=128)
 
 
+_MOBILE_RE = re.compile(r"^1[3-9][0-9]{9}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_profile_contact(
+    mobile: str, email: str, current_mobile: str = ""
+) -> tuple[str, str]:
+    """校验本人联系方式；未改动的历史非标准手机号不阻断其他字段保存。"""
+    mobile = mobile.strip()
+    email = email.strip()
+    if mobile and not _MOBILE_RE.fullmatch(mobile) and mobile != current_mobile.strip():
+        raise ParamError("手机号格式不正确，请输入 11 位大陆手机号")
+    if email and not _EMAIL_RE.fullmatch(email):
+        raise ParamError("邮箱格式不正确")
+    return mobile, email
 
 
 @router.put("/auth/profile", summary="修改本人联系方式")
@@ -277,14 +291,15 @@ async def update_profile(
     session: Annotated[AsyncSession, Depends(get_session)],
     context: Annotated[AuthContext, Depends(require_permissions())],
 ) -> object:
-    """本人修改手机号与邮箱；邮箱将用于接收系统通知。"""
-    email = body.email.strip()
-    if email and not _EMAIL_RE.match(email):
-        raise ParamError("邮箱格式不正确")
+    """本人修改手机号与邮箱；手机号、邮箱均选填，填写时须符合格式。"""
+    current = await session.get(SysUser, context.user_id)
+    mobile, email = _validate_profile_contact(
+        body.mobile, body.email, current.mobile if current is not None else ""
+    )
     user = await service.update_user(
         session,
         context.user_id,
-        mobile=body.mobile.strip(),
+        mobile=mobile,
         email=email,
         operator_id=context.user_id,
     )
