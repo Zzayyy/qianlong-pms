@@ -1,4 +1,4 @@
-"""审计留痕与多实例任务锁测试（真实库）。"""
+"""审计留痕、登录锁定与多实例任务锁测试（真实库）。"""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from sqlalchemy import delete, select
 
 from pms.audit.lock import OWNER_TOKEN, acquire, release
 from pms.audit.service import record_login, record_operate
+from pms.core.cache import PERM_CACHE, cache_delete
 from pms.core.database import get_session_factory
+from pms.core.security import hash_password
 from pms.jobs import run_exclusive
-from pms.system.seed import DEFAULT_PASSWORD
-from pms.org.models import SysOperateLog
+from pms.org.models import SysDept, SysOperateLog, SysUser, SysUserRole
 from pms.system.models import SysJobLock, SysLoginLog
+from pms.system.seed import DEFAULT_PASSWORD
 
 pytestmark = pytest.mark.integration
 
@@ -143,6 +145,121 @@ async def test_record_login_and_operate_written() -> None:
             )
             await session.execute(delete(SysOperateLog).where(SysOperateLog.module == "test"))
             await session.commit()
+
+
+async def test_login_password_failure_lock_and_recovery() -> None:
+    """连续 5 次密码错误落库锁定，期间正确密码不可登录；到期后正常登录。"""
+    import httpx
+
+    from pms.main import app
+
+    factory = get_session_factory()
+    mark = f"lock_{uuid.uuid4().hex[:10]}"
+    password = "RightPass@123"
+    wrong_password = "WrongPass@123"
+    user_id: int | None = None
+
+    async def state() -> tuple[int, str | None]:
+        async with factory() as session:
+            row = await session.get(SysUser, user_id)
+            assert row is not None
+            return row.login_fail_count, row.locked_until
+
+    try:
+        async with factory() as session:
+            dept_id = (
+                await session.execute(
+                    select(SysDept.id).where(SysDept.deleted == 0).limit(1)
+                )
+            ).scalar_one()
+            user = SysUser(
+                username=mark,
+                password_hash=hash_password(password),
+                real_name="登录锁定测试",
+                dept_id=dept_id,
+                status="ENABLED",
+                login_fail_count=0,
+                must_change_password=0,
+            )
+            session.add(user)
+            await session.commit()
+            user_id = user.id
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            for expected in (1, 2):
+                resp = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": mark, "password": wrong_password},
+                )
+                assert resp.status_code == 401
+                assert await state() == (expected, None)
+
+            # 未满 5 次时登录成功，清零失败计数必须落库
+            ok = await client.post(
+                "/api/v1/auth/login",
+                json={"username": mark, "password": password},
+            )
+            assert ok.status_code == 200
+            assert await state() == (0, None)
+
+            for _ in range(5):
+                resp = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": mark, "password": wrong_password},
+                )
+                assert resp.status_code == 401
+
+            count, locked_until = await state()
+            assert count == 0
+            assert locked_until is not None
+            unlock_at = datetime.strptime(locked_until, "%Y-%m-%d %H:%M:%S")
+            assert datetime.now() < unlock_at <= datetime.now() + timedelta(minutes=16)
+
+            sixth = await client.post(
+                "/api/v1/auth/login",
+                json={"username": mark, "password": wrong_password},
+            )
+            assert sixth.status_code == 422
+            assert "账号已锁定" in sixth.json()["message"]
+
+            right_blocked = await client.post(
+                "/api/v1/auth/login",
+                json={"username": mark, "password": password},
+            )
+            assert right_blocked.status_code == 422
+            assert "账号已锁定" in right_blocked.json()["message"]
+            assert await state() == (0, locked_until)
+
+            # 将锁定时间拨到过去，验证到期自动恢复且无需手工改库清标记
+            async with factory() as session:
+                row = await session.get(SysUser, user_id)
+                assert row is not None
+                row.locked_until = (datetime.now() - timedelta(minutes=1)).strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                )
+                await session.commit()
+
+            after_expire = await client.post(
+                "/api/v1/auth/login",
+                json={"username": mark, "password": password},
+            )
+            assert after_expire.status_code == 200
+            assert await state() == (0, None)
+    finally:
+        async with factory() as session:
+            await session.execute(delete(SysLoginLog).where(SysLoginLog.username == mark))
+            await session.execute(
+                delete(SysOperateLog).where(SysOperateLog.params.like(f"%{mark}%"))
+            )
+            if user_id is not None:
+                await session.execute(
+                    delete(SysUserRole).where(SysUserRole.user_id == user_id)
+                )
+            await session.execute(delete(SysUser).where(SysUser.username == mark))
+            await session.commit()
+        if user_id is not None:
+            await cache_delete(f"{PERM_CACHE}{user_id}")
 
 
 async def test_audit_query_requires_permission(seed_admin_account: None) -> None:

@@ -191,12 +191,13 @@ async def authenticate(
                 datetime.now() + timedelta(minutes=LOCK_MINUTES)
             ).strftime(_DATETIME_FORMAT)
             user.login_fail_count = 0
-        await session.flush()
+        # 失败计数与锁定须在抛出异常前提交，否则会被请求会话的异常回滚撤销
+        await session.commit()
         raise UnauthorizedError("用户名或密码错误")
 
     user.login_fail_count = 0
     user.locked_until = None
-    await session.flush()
+    await session.commit()
 
     payload, permissions, _visible = await build_auth_payload(session, user)
     payload["epoch"] = await get_user_epoch(user.id)
