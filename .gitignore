@@ -3,6 +3,9 @@
 # ---- 备份与文档归档（只追加，不入库）----
 backups/
 doc/full/archive/
+# 本地数据库备份快照（含密码哈希与手机号等敏感数据，禁止入库；不影响已跟踪的 sql/qloffice.sql）
+sql/qloffice_before_*.sql*
+sql/*.sql.gz
 
 # ---- 根目录虚拟环境兜底（正式环境在 backend/.venv）----
 .venv/

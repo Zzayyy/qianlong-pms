@@ -1884,6 +1884,7 @@ def main() -> None:
     req_file_rows: list[tuple] = []
     req_link_rows: list[tuple] = []
     seen_req_files: set[tuple[int, int]] = set()
+    req_sys_file_ids: set[int] = set()
 
     def add_req_file(old_id: int, f: dict[str, object]) -> None:
         req_id = req_id_by_code.get(f"REQ-ZT{old_id:05d}")
@@ -1907,25 +1908,28 @@ def main() -> None:
             file_name = f"{file_name}.{ext}"
         created_at = dt(f.get("addedDate")) or now
         creator_id = int(user_id_by_account.get(str(f.get("addedBy") or "").strip(), 0) or 0)
-        req_file_rows.append(
-            (
-                pms_id,
-                pathname[:128],
-                file_name,
-                zentao_external_url(pathname),
-                size,
-                zentao_attachment_mime(ext, file_name),
-                "zentao",
-                "REQUIREMENT",
-                req_id,
-                creator_id,
-                created_at,
-                creator_id,
-                created_at,
-                0,
-                1,
+        # t_sys_file 主键 file_id 全局唯一；同一文件被多个需求引用时只写一条文件元数据，关联表各自挂接
+        if pms_id not in req_sys_file_ids:
+            req_sys_file_ids.add(pms_id)
+            req_file_rows.append(
+                (
+                    pms_id,
+                    pathname[:128],
+                    file_name,
+                    zentao_external_url(pathname),
+                    size,
+                    zentao_attachment_mime(ext, file_name),
+                    "zentao",
+                    "REQUIREMENT",
+                    req_id,
+                    creator_id,
+                    created_at,
+                    creator_id,
+                    created_at,
+                    0,
+                    1,
+                )
             )
-        )
         req_link_rows.append(
             (
                 next_id(),
@@ -1967,15 +1971,15 @@ def main() -> None:
         obj_type = str(f.get("objectType") or "").strip()
         obj_id = int(f.get("objectID") or 0)
         if obj_type == "bug":
-            target = bug_issue_map.get(obj_id)
-            if not target:
+            file_target = bug_issue_map.get(obj_id)
+            if not file_target:
                 continue
-            biz_type, biz_id, target_project = "ISSUE", target[0], target[1]
+            biz_type, biz_id, target_project = "ISSUE", file_target[0], file_target[1]
         elif obj_type == "story":
-            target = prod_issue_map.get(obj_id)
-            if not target:
+            file_target = prod_issue_map.get(obj_id)
+            if not file_target:
                 continue
-            biz_type, biz_id, target_project = "ISSUE", target[0], target[1]
+            biz_type, biz_id, target_project = "ISSUE", file_target[0], file_target[1]
         elif obj_type == "task":
             target_task = task_map.get(obj_id)
             if not target_task:
@@ -2037,6 +2041,9 @@ def main() -> None:
                 1,
             )
         )
+    # 同一 zt_file 同时作为业务附件和需求内嵌图出现时，t_sys_file 只保留业务附件那条元数据，避免主键重复
+    biz_file_ids = {row[0] for row in file_rows}
+    req_file_rows = [row for row in req_file_rows if row[0] not in biz_file_ids]
     insert_many(target, "t_sys_file", file_cols, file_rows)
     insert_many(target, "t_prj_attachment", attachment_cols, attachment_rows)
     if req_file_rows:
