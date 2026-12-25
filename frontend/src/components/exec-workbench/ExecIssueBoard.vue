@@ -29,7 +29,7 @@ const go = (target: string) => {
   void router.push({ path, query: Object.fromEntries(new URLSearchParams(search)) })
 }
 const goOpenIssues = (type: 'BUG' | 'PROD') => {
-  go(`${type === 'PROD' ? '/prod-issues' : '/bugs'}?scope=ALL&status=OPEN`)
+  go(`${type === 'PROD' ? '/prod-issues' : '/bugs'}?scope=ALL&status=OPEN&sort=severity`)
 }
 const openIssue = (item: ExecBoardIssue) => {
   go(`${item.issueType === 'PROD' ? '/prod-issues' : '/bugs'}/${item.id}`)
@@ -74,7 +74,12 @@ const shortTime = (value: string) => {
           生产问题 <b>{{ prodOpen }}</b>
         </button>
       </div>
-      <button class="head-link" type="button" @click="goOpenIssues(issueTab)">
+      <button
+        class="head-link"
+        type="button"
+        title="查看全部未关闭问题（按严重度优先排序，可切换排序或筛选严重度）"
+        @click="goOpenIssues(issueTab)"
+      >
         查看全部
         <ArrowRight :size="13" :stroke-width="1.9" />
       </button>

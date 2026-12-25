@@ -108,14 +108,16 @@ const filterStatus = ref('')
 const filterSeverity = ref('')
 /** 预计完成筛选：空=全部，overdue=仅看逾期，unset=仅看未设置（均只针对未关闭） */
 const filterExpect = ref('')
-/** 列表排序：默认 / 逾期优先 / 预计完成近 / 最近更新 */
-const sortMode = ref('default')
+/** 列表排序：默认 / 严重度优先 / 逾期优先 / 预计完成近 / 最近更新 */
 const SORT_OPTIONS = [
   { value: 'default', label: '默认' },
+  { value: 'severity', label: '严重度优先' },
   { value: 'overdue', label: '逾期优先' },
   { value: 'due', label: '预计完成升序' },
   { value: 'updated', label: '最近更新' }
 ]
+const rawSortMode = String(route.query.sort || '')
+const sortMode = ref(SORT_OPTIONS.some((o) => o.value === rawSortMode) ? rawSortMode : 'default')
 /** 列表视角：默认「指派给我」，个人待办优先；全部作为全局兜底放在最后。 */
 const scope = ref<'ALL' | 'MINE_OWNER' | 'MINE_REPORTER' | 'MINE_CLOSED'>('MINE_OWNER')
 /** 工作台统计卡下钻：?scope=MINE_OWNER&status=OPEN 或 ?scope=ALL&status=OPEN 精确落到对应范围。 */
@@ -282,6 +284,8 @@ const applyRouteQuery = () => {
         mode: route.query.personMode === 'resolved' ? 'resolved' : 'owner'
       }
     : null
+  const rawSort = String(route.query.sort || '')
+  sortMode.value = SORT_OPTIONS.some((o) => o.value === rawSort) ? rawSort : 'default'
 }
 
 watch(
@@ -291,7 +295,8 @@ watch(
     route.query.projectId,
     route.query.personId,
     route.query.personName,
-    route.query.personMode
+    route.query.personMode,
+    route.query.sort
   ],
   () => {
     if (route.path !== listPath.value) return
@@ -299,7 +304,8 @@ watch(
       !route.query.scope &&
       !route.query.status &&
       !route.query.projectId &&
-      !route.query.personId
+      !route.query.personId &&
+      !route.query.sort
     ) {
       return
     }

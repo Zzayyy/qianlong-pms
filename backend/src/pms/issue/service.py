@@ -58,9 +58,9 @@ _LEVEL_RANK: Final[dict[str, int]] = {
 #: 项目终态：已关闭 / 已终止。此时问题归属应转到产品
 _CLOSED_PROJECT_STATUSES: Final[frozenset[str]] = frozenset({"CLOSED", "TERMINATED"})
 
-#: 问题列表可选排序：默认 / 逾期优先 / 预计完成近 / 最近更新
+#: 问题列表可选排序：默认 / 严重度优先 / 逾期优先 / 预计完成近 / 最近更新
 _ISSUE_SORT_MODES: Final[frozenset[str]] = frozenset(
-    {"default", "overdue", "due", "updated"}
+    {"default", "severity", "overdue", "due", "updated"}
 )
 
 
@@ -995,6 +995,7 @@ async def list_issues(
     """分页查询问题列表。
 
     默认排序：未关闭优先（已关闭沉底），其次按创建倒序；`sort` 控制档内顺序——
+    `severity` 严重度优先（紧急 → 高 → 中 → 低，同级按创建倒序）、
     `overdue` 逾期优先（已逾期按日期最早在前 → 未逾期按近到远 → 未设置）、
     `due` 预计完成时间升序（未设置沉底）、`updated` 最近更新。
     """
@@ -1069,6 +1070,19 @@ async def list_issues(
             closed_rank,
             unset_rank,
             IssIssue.expect_finish_date.asc(),
+            IssIssue.id.desc(),
+        ]
+    elif sort_mode == "severity":
+        # 与工作台「问题进行中」卡片同口径：紧急 → 高 → 中 → 低，同级按创建时间倒序
+        order = [
+            closed_rank,
+            case(
+                (IssIssue.severity == "URGENT", 0),
+                (IssIssue.severity == "HIGH", 1),
+                (IssIssue.severity == "MEDIUM", 2),
+                else_=3,
+            ),
+            IssIssue.create_time.desc(),
             IssIssue.id.desc(),
         ]
     else:

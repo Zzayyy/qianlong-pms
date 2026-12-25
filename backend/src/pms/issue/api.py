@@ -261,7 +261,7 @@ async def list_issues(
     overdue: Annotated[bool, Query()] = False,
     expectUnset: Annotated[bool, Query()] = False,
     sort: Annotated[
-        str, Query(pattern="^(default|overdue|due|updated)$")
+        str, Query(pattern="^(default|severity|overdue|due|updated)$")
     ] = "default",
 ) -> object:
     """分页查询问题；`issueType` 区分 Bug（BUG）与生产问题（PROD）。
@@ -271,7 +271,7 @@ async def list_issues(
     `overdue=true` 只看未关闭且已过预计完成日的问题；
     `expectUnset=true` 只看未关闭且未填写预计完成时间的问题。
     `sort` 选择列表排序：`default` 默认（未关闭优先、最新创建）、
-    `overdue` 逾期优先、`due` 预计完成时间升序、`updated` 最近更新。
+    `severity` 严重度优先、`overdue` 逾期优先、`due` 预计完成时间升序、`updated` 最近更新。
     """
     filters = {
         "issue_type": issueType,

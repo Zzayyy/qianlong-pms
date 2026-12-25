@@ -101,13 +101,6 @@ const windowRangeText = computed(() => {
   }
   return `${mdSlash(windowStartMs.value)} ~ ${mdSlash(endLastDay)}`
 })
-const rangeUnitLabel = computed(() => {
-  if (zoom.value === 'day') return '5周'
-  if (zoom.value === 'week') return '12周'
-  if (zoom.value === 'month') return '6个月'
-  return '5年'
-})
-
 const shiftWindow = (dir: number) => {
   offsetUnits.value += dir
 }
@@ -293,16 +286,66 @@ const toggleAllExpand = () => {
   else collapseAll()
 }
 
+interface SummaryBar {
+  left: number
+  width: number
+  bg: string
+  overdue: boolean
+}
+
 interface StageTreeRow {
   project: ExecBoardProject
   stages: ExecBoardStage[]
-  summaryLeft: number
-  summaryWidth: number
+  summaryBar: SummaryBar | null
+}
+
+/** 项目父行总进度条：计划段内画蓝色进度，超期项目把「计划结束 → 今天」延出为浅橙段（与图例「已延期」同色） */
+const buildSummaryBar = (p: ExecBoardProject, childMinStart: number, childMaxEnd: number): SummaryBar | null => {
+  const todayEnd = parseDay(todayIsoValue.value) + DAY_MS
+  const startMs = p.planStart ? parseDay(p.planStart) : childMinStart
+  const planEndExcl = p.planEnd ? parseDay(p.planEnd) + DAY_MS : 0
+  const overdue = Boolean(planEndExcl) && p.overdueDays > 0 && p.status === 'IN_PROGRESS'
+  // 未超期条只画到计划结束日（与左侧「结束」列一致），超期则向右延伸到「今天」并着橙色
+  const barEndUnclipped = planEndExcl
+    ? overdue ? Math.max(planEndExcl, todayEnd) : planEndExcl
+    : childMaxEnd
+
+  let lMs = Math.max(startMs, windowStartMs.value)
+  let rMs = Math.min(barEndUnclipped, windowEndMs.value)
+  if (rMs <= lMs) {
+    // 兜底：若项目计划日期与可见子阶段窗口不重叠，退回原可见子阶段范围
+    lMs = Math.max(childMinStart, windowStartMs.value)
+    rMs = Math.min(childMaxEnd, windowEndMs.value)
+    if (rMs <= lMs) return null
+  }
+  const spanMs = rMs - lMs
+  const windowMs = spanDays.value * DAY_MS
+  const leftPct = ((lMs - windowStartMs.value) / windowMs) * 100
+  const widthPct = Math.min(((rMs - lMs) / windowMs) * 100, 100 - leftPct)
+
+  // 计划段在可视条内的右边界占比（窗口整体晚于计划结束时为 0，整条即延期段）
+  const planRightMs = planEndExcl ? Math.min(Math.max(planEndExcl, lMs), rMs) : rMs
+  const planPortion = ((planRightMs - lMs) / spanMs) * 100
+  // 蓝色进度填充不越过计划结束线进入橙色延期段
+  const pct = Math.min(100, Math.max(0, p.progress))
+  const planFullMs = Math.max((planEndExcl || rMs) - startMs, DAY_MS)
+  const fillEndMs = startMs + (pct / 100) * planFullMs
+  const fillRightMs = Math.min(Math.max(fillEndMs, lMs), planRightMs)
+  const fillPortion = fillRightMs > lMs ? ((fillRightMs - lMs) / spanMs) * 100 : 0
+
+  const bg = overdue
+    ? `linear-gradient(to right, #3b82f6 ${fillPortion}%, #eaf3ff ${fillPortion}%, #eaf3ff ${planPortion}%, #fed7aa ${planPortion}%)`
+    : `linear-gradient(to right, #3b82f6 ${fillPortion}%, #eaf3ff ${fillPortion}%)`
+  return {
+    left: leftPct,
+    width: Math.max(widthPct, 0.8),
+    bg,
+    overdue
+  }
 }
 
 const stageTree = computed<StageTreeRow[]>(() => {
   const kw = stageKeyword.value.trim().toLowerCase()
-  const total = spanDays.value * DAY_MS
   const out: StageTreeRow[] = []
   const todayDate = new Date(parseDay(todayIsoValue.value))
   const mStart = `${todayDate.getFullYear()}-${pad2(todayDate.getMonth() + 1)}-01`
@@ -333,15 +376,10 @@ const stageTree = computed<StageTreeRow[]>(() => {
     if (!childStages.length) continue
     const minStart = Math.min(...childStages.map((s) => stagePlanStartMs(s)))
     const maxEnd = Math.max(...childStages.map((s) => stageVisualEndMs(s)))
-    const lMs = Math.max(minStart, windowStartMs.value)
-    const rMs = Math.min(maxEnd, windowEndMs.value)
-    const leftPct = ((lMs - windowStartMs.value) / total) * 100
-    const rawW = ((rMs - lMs) / total) * 100
     out.push({
       project: p,
       stages: childStages,
-      summaryLeft: leftPct,
-      summaryWidth: Math.min(Math.max(rawW, 6), 100 - leftPct)
+      summaryBar: buildSummaryBar(p, minStart, maxEnd)
     })
   }
   return out.sort((a, b) => {
@@ -374,9 +412,11 @@ interface BarShell {
   fillWidth: number
   showPct: boolean
   actualLeft: string
+  actualSpanLeft: string
+  actualSpanWidth: string
 }
 
-/** 标准甘特：胶囊外框 = 计划起止区间（超期右段接浅橙延期段），内部深蓝 = 计划进度% */
+/** 标准甘特：胶囊外框 = 计划起止区间（超期右段接浅橙延期段），蓝色填充 = 计划进度%，青色段 = 实际开始~今天 */
 const stageBar = (s: ExecBoardStage): BarShell | null => {
   const planS = parseDay(s.planStart)
   const planE = parseDay(s.planEnd) + DAY_MS
@@ -395,18 +435,57 @@ const stageBar = (s: ExecBoardStage): BarShell | null => {
     ? `linear-gradient(to right, #eaf4ff ${planPortion}%, #fed7aa ${planPortion}%)`
     : ''
   const prog = s.status === 'IN_PROGRESS' || s.status === 'DONE' ? Math.min(100, Math.max(0, s.progress)) : 0
+  // 计划进度填充右端按计划全周期折算（进行中时落在今天附近），再按当前窗口左右边界裁剪
+  const planFullMs = Math.max(planE - planS, DAY_MS)
+  const fillEndMs = planS + (prog / 100) * planFullMs
+  const fillRightMs = Math.min(Math.max(fillEndMs, lMs), rMs)
+  const fillWidth = fillRightMs > lMs ? ((fillRightMs - lMs) / spanMs) * 100 : 0
+
   const actualS = s.actualStart ? parseDay(s.actualStart) : 0
   const actualLeft =
     actualS > lMs && actualS < rMs ? `${(((actualS - lMs) / spanMs) * 100).toFixed(2)}%` : ''
+  // 仅做时间区间标注，不参与进度计算（禅道 realBegan 多为补录点击日，直接算进度会失真）
+  let actualSpanLeft = ''
+  let actualSpanWidth = ''
+  if (s.status === 'IN_PROGRESS' && actualS > 0) {
+    const segL = Math.max(actualS, lMs)
+    const segR = Math.min(parseDay(todayIsoValue.value) + DAY_MS, rMs)
+    if (segR > segL) {
+      actualSpanLeft = `${(((segL - lMs) / spanMs) * 100).toFixed(2)}%`
+      actualSpanWidth = `${(((segR - segL) / spanMs) * 100).toFixed(2)}%`
+    }
+  }
   return {
     left: `${leftPct}%`,
     width: `${widthPct}%`,
     bg,
     pending: s.status === 'NOT_STARTED',
-    fillWidth: (prog * planPortion) / 100,
+    fillWidth,
     showPct: widthPct >= 4.5 && s.status !== 'NOT_STARTED',
-    actualLeft
+    actualLeft,
+    actualSpanLeft,
+    actualSpanWidth
   }
+}
+
+const stageBarTip = (s: ExecBoardStage) => {
+  const lines = [
+    `${s.projectName} · ${s.stageName}`,
+    `阶段负责人：${s.ownerName || '未指定'}  计划进度：${Math.round(s.progress)}%`,
+    `计划：${s.planStart || '—'} ~ ${s.planEnd || '—'}`,
+    `实际开始：${s.actualStart || '—'}`
+  ]
+  if (s.status === 'IN_PROGRESS' && s.actualStart) {
+    if (parseDay(s.actualStart) < windowStartMs.value) {
+      lines.push(
+        `青色段：实际开始早于当前窗口起点（${mdDash(windowStartMs.value)}），窗口内已整段标注（仅作时间参考）`
+      )
+    } else {
+      lines.push('青色段：记录的实际开始 → 今天（仅作时间标记，不改变计划进度）')
+    }
+  }
+  if (isOverdueStage(s)) lines.push('注意：已超计划结束日，浅橙尾段为延期部分')
+  return lines.join('\n')
 }
 
 /** 实际开始与计划开始不同时，在左侧「开始」列下方补一行蓝字实际启动日。 */
@@ -435,9 +514,15 @@ const projectHoursTip = (p: ExecBoardProject) => {
   const days = (h / 8).toFixed(1)
   return `累计实际投入 ${h} 小时（约 ${days} 人日，按 8h/人日折算），来自已生效工时日志；工时按项目统计，阶段不单独拆分`
 }
-const summaryBg = (p: ExecBoardProject) => {
-  const pct = Math.min(100, Math.max(0, p.progress))
-  return `linear-gradient(to right, #3b82f6 ${pct}%, #eaf3ff ${pct}%)`
+const summaryBarTip = (p: ExecBoardProject) => {
+  const lines = [
+    `${p.name} · 项目总进度 ${summaryPct(p)}%`,
+    `计划：${p.planStart || '—'} ~ ${p.planEnd || '—'}`
+  ]
+  if (p.overdueDays > 0 && p.planEnd) {
+    lines.push(`已超计划结束日 ${p.overdueDays} 天，浅橙段为「计划结束 → 今天」的延期区间（与左侧红色结束日同口径）`)
+  }
+  return lines.join('\n')
 }
 
 onBeforeUnmount(() => {
@@ -460,77 +545,96 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="gantt-toolbar">
-      <el-select
-        v-model="ownerFilter"
-        clearable
-        filterable
-        size="small"
-        placeholder="按阶段负责人"
-        class="gantt-owner-select"
-      >
-        <el-option v-for="o in ownerOptions" :key="o.id" :label="o.name" :value="o.id" />
-      </el-select>
-      <el-select
-        :model-value="projectScopeFilter"
-        size="small"
-        class="gantt-status-select"
-        @change="changeProjectScope"
-      >
-        <el-option label="全部进行中项目" value="ALL" />
-        <el-option label="本月计划交付" value="MONTH_DELIVERY" />
-        <el-option label="下月计划交付" value="NEXT_MONTH_DELIVERY" />
-        <el-option label="已延期项目" value="OVERDUE" />
-        <el-option label="有未关闭问题" value="HAS_ISSUES" />
-      </el-select>
-      <el-select
-        :model-value="projectSortMode"
-        size="small"
-        class="gantt-sort-select"
-        @change="changeSortMode"
-      >
-        <el-option label="问题数优先" value="issues" />
-        <el-option label="交付近优先" value="due" />
-        <el-option label="最近开始优先" value="start" />
-      </el-select>
-      <el-input
-        v-model="searchInput"
-        clearable
-        size="small"
-        :prefix-icon="Search"
-        placeholder="搜索项目 / 阶段"
-        class="gantt-search"
-        @keyup.enter="applySearch"
-        @clear="applySearch"
-      />
-      <el-button size="small" type="primary" @click="applySearch">搜索</el-button>
-      <el-button size="small" @click="resetFilters">重置</el-button>
-      <div class="gantt-toolbar-right">
-        <el-button size="small" @click="toggleAllExpand">
-          {{ allCollapsed ? '全部展开' : '全部折叠' }}
-        </el-button>
+      <div class="gantt-filters">
+        <el-select
+          v-model="ownerFilter"
+          clearable
+          filterable
+          size="small"
+          placeholder="阶段负责人"
+          class="gantt-owner-select"
+        >
+          <el-option v-for="o in ownerOptions" :key="o.id" :label="o.name" :value="o.id" />
+        </el-select>
+        <el-select
+          :model-value="projectScopeFilter"
+          size="small"
+          class="gantt-status-select"
+          @change="changeProjectScope"
+        >
+          <el-option label="全部进行中项目" value="ALL" />
+          <el-option label="本月计划交付" value="MONTH_DELIVERY" />
+          <el-option label="下月计划交付" value="NEXT_MONTH_DELIVERY" />
+          <el-option label="已延期项目" value="OVERDUE" />
+          <el-option label="有未关闭问题" value="HAS_ISSUES" />
+        </el-select>
+        <el-select
+          :model-value="projectSortMode"
+          size="small"
+          class="gantt-sort-select"
+          @change="changeSortMode"
+        >
+          <el-option label="问题数优先" value="issues" />
+          <el-option label="交付近优先" value="due" />
+          <el-option label="最近开始优先" value="start" />
+        </el-select>
+        <el-input
+          v-model="searchInput"
+          clearable
+          size="small"
+          :prefix-icon="Search"
+          placeholder="搜索项目 / 阶段"
+          class="gantt-search"
+          @keyup.enter="applySearch"
+          @clear="applySearch"
+        />
+        <el-button size="small" type="primary" @click="applySearch">搜索</el-button>
+        <el-button size="small" @click="resetFilters">重置</el-button>
       </div>
+      <el-button size="small" class="gantt-collapse-btn" @click="toggleAllExpand">
+        {{ allCollapsed ? '全部展开' : '全部折叠' }}
+      </el-button>
     </div>
 
     <div class="gantt-window-bar">
       <div class="window-pager">
-        <el-button size="small" :icon="ChevronLeft" title="查看更早时间" @click="shiftWindow(-1)" />
-        <span class="range-text" :class="{ 'is-wide-range': zoom === 'month' || zoom === 'year' }">
-          {{ windowRangeText }}
-        </span>
-        <span class="range-unit-tag">{{ rangeUnitLabel }}</span>
-        <el-button size="small" :icon="ChevronRight" title="查看更晚时间" @click="shiftWindow(1)" />
+        <div class="pager-group">
+          <button type="button" class="pager-btn" title="查看更早时间" @click="shiftWindow(-1)">
+            <ChevronLeft :size="14" />
+          </button>
+          <span class="range-text" :class="{ 'is-wide-range': zoom === 'month' || zoom === 'year' }">
+            {{ windowRangeText }}
+          </span>
+          <button type="button" class="pager-btn" title="查看更晚时间" @click="shiftWindow(1)">
+            <ChevronRight :size="14" />
+          </button>
+        </div>
         <el-button size="small" type="primary" :plain="!todayFlash" @click="locateToday">
           定位今天
         </el-button>
       </div>
       <div class="window-bar-right">
-        <span class="gantt-legend">
-          <i class="dot is-solid"></i>计划进度
-          <i class="dot is-rest"></i>计划区间
-          <i class="dot is-over"></i>已延期段
-          <i class="dot is-pending"></i>未开始
-          <i class="legend-actual-mark" title="实际开始时间"></i>实际开始
-        </span>
+        <div class="gantt-legend">
+          <span class="legend-item" title="中蓝填充：计划已推进的时间（按日历计算）">
+            <i class="dot is-solid"></i>计划进度
+          </span>
+          <span class="legend-item" title="浅蓝底：今天之后到计划结束的时间区间">
+            <i class="dot is-rest"></i>计划剩余
+          </span>
+          <span
+            class="legend-item"
+            title="青绿段：记录的实际开始 → 今天（仅作时间标记；深蓝竖线与左侧蓝字为实际开始日）"
+          >
+            <i class="dot is-actual-span"></i>实际开始至今
+          </span>
+          <span class="legend-item" title="浅橙尾段：计划结束早于今天的进行中阶段超期部分">
+            <i class="dot is-over"></i>已延期
+          </span>
+          <span class="legend-item" title="虚线框：尚未进入进行中的阶段">
+            <i class="dot is-pending"></i>未开始
+          </span>
+        </div>
+        <i class="legend-divider"></i>
         <el-radio-group :model-value="zoom" size="small" @change="changeZoom">
           <el-radio-button value="day">日</el-radio-button>
           <el-radio-button value="week">周</el-radio-button>
@@ -652,9 +756,16 @@ onBeforeUnmount(() => {
               </div>
               <div class="gantt-lane" :style="gridBgStyle">
                 <div
+                  v-if="row.summaryBar"
                   class="summary-bar-shell"
-                  :style="{ left: row.summaryLeft + '%', width: row.summaryWidth + '%', background: summaryBg(row.project) }"
-                  :title="`${row.project.name} · 项目总进度 ${summaryPct(row.project)}%`"
+                  :class="{ 'is-overdue': row.summaryBar.overdue }"
+                  :style="{
+                    left: row.summaryBar.left + '%',
+                    width: row.summaryBar.width + '%',
+                    background: row.summaryBar.bg
+                  }"
+                  :title="summaryBarTip(row.project)"
+                  @click.stop="openProject(row.project.id)"
                 >
                   <span class="summary-pct-label">{{ summaryPct(row.project) }}%</span>
                 </div>
@@ -696,10 +807,18 @@ onBeforeUnmount(() => {
                     class="gantt-bar-shell"
                     :class="{ 'shell-blue': !stageBar(s)?.bg, 'shell-pending': stageBar(s)?.pending }"
                     :style="{ left: stageBar(s)?.left, width: stageBar(s)?.width, background: stageBar(s)?.bg || undefined }"
-                    :title="`${s.projectName} · ${s.stageName}\n阶段负责人：${s.ownerName || '未指定'}  计划进度：${Math.round(s.progress)}%\n计划：${s.planStart} ~ ${s.planEnd}\n实际开始：${s.actualStart || '—'}${isOverdueStage(s) ? '\n注意：已超计划结束日，浅橙尾段为延期部分' : ''}`"
+                    :title="stageBarTip(s)"
                     @click="openProject(s.projectId)"
                   >
                     <i class="gantt-bar-fill" :style="{ width: `${stageBar(s)?.fillWidth ?? 0}%` }"></i>
+                    <i
+                      v-if="stageBar(s)?.actualSpanWidth"
+                      class="gantt-actual-span"
+                      :style="{
+                        left: stageBar(s)?.actualSpanLeft,
+                        width: stageBar(s)?.actualSpanWidth
+                      }"
+                    ></i>
                     <i
                       v-if="stageBar(s)?.actualLeft"
                       class="gantt-actual-marker"
@@ -717,7 +836,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <p class="gantt-foot-tip">
-      进度与项目详情页同口径（按日历计划计算：已过天数 ÷ 计划工期）。条长为计划周期，深色填充为进度；深蓝竖线与左侧蓝字为实际开始时间；计划结束早于今天的进行中阶段尾部接浅橙延期段。
+      进度按计划日历计算（已过天数 ÷ 计划工期），与项目详情页同口径；青绿段与深蓝竖线仅标示记录的实际开始时间，不改变进度数值。
     </p>
   </section>
 </template>
@@ -755,29 +874,36 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 8px 12px;
   margin-bottom: 8px;
 }
 
-.gantt-owner-select { width: 136px; }
-.gantt-search { width: 148px; }
-.gantt-status-select { width: 138px; }
-.gantt-sort-select { width: 124px; }
-
-.gantt-toolbar-right {
-  display: inline-flex;
+.gantt-filters {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
 }
+
+.gantt-filters :deep(.el-button + .el-button) { margin-left: 0; }
+
+.gantt-owner-select { width: 132px; }
+.gantt-status-select { width: 140px; }
+.gantt-sort-select { width: 124px; }
+.gantt-search { width: 176px; }
 
 .gantt-window-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid #eef2f7;
+  border-radius: 6px;
+  background: #f8fafc;
 }
 
 .window-pager {
@@ -786,54 +912,89 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
+.pager-group {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  overflow: hidden;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: var(--pms-surface, #ffffff);
+}
+
+.pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pms-text-2, #475569);
+  cursor: pointer;
+}
+
+.pager-btn:hover { background: #eff6ff; color: #2563eb; }
+
 .range-text {
-  min-width: 116px;
+  min-width: 112px;
+  padding: 0 8px;
+  border-left: 1px solid #f1f5f9;
+  border-right: 1px solid #f1f5f9;
   text-align: center;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--pms-text, #1e293b);
   font-variant-numeric: tabular-nums;
-}
-
-.range-text.is-wide-range { min-width: 166px; }
-
-.range-unit-tag {
-  margin-left: -2px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #eff6ff;
-  color: #2563eb;
-  font-size: 11px;
-  font-weight: 600;
   white-space: nowrap;
 }
+
+.range-text.is-wide-range { min-width: 164px; }
 
 .window-bar-right {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
 .gantt-legend {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 11.5px;
-  color: var(--pms-text-3, #94a3b8);
+  color: var(--pms-text-2, #64748b);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.legend-divider {
+  width: 1px;
+  height: 14px;
+  background: #e2e8f0;
 }
 
 .dot {
   display: inline-block;
-  width: 8px;
-  height: 8px;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
   border-radius: 2px;
 }
 
-.dot.is-solid { background: #3b82f6; }
-.dot.is-rest { margin-left: 4px; background: #dbeafe; border: 1px solid #bfdbfe; }
-.dot.is-over { margin-left: 4px; background: #fed7aa; border: 1px solid #fdba74; }
-.dot.is-pending { margin-left: 4px; border: 1px dashed #94a3b8; background: #f8fafc; }
+.dot.is-solid { background: #93c5fd; }
+.dot.is-rest { background: #eaf4ff; border: 1px solid #bfdbfe; }
+.dot.is-actual-span { background: #2dd4bf; }
+.dot.is-over { background: #fed7aa; border: 1px solid #fdba74; }
+.dot.is-pending { border: 1px dashed #94a3b8; background: #f8fafc; }
 
 .gantt-scroll {
   overflow: auto;
@@ -1110,11 +1271,15 @@ onBeforeUnmount(() => {
 .summary-bar-shell {
   position: absolute;
   top: 9px;
+  min-width: 4px;
   height: 20px;
   border: 1px solid #bfdbfe;
   border-radius: 10px;
   cursor: pointer;
 }
+
+.summary-bar-shell.is-overdue { border-color: #fdba74; }
+.summary-bar-shell.is-overdue .summary-pct-label { color: #ea580c; }
 
 .summary-pct-label {
   position: absolute;
@@ -1163,6 +1328,14 @@ onBeforeUnmount(() => {
   background: #93c5fd;
 }
 
+.gantt-actual-span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #2dd4bf;
+  pointer-events: none;
+}
+
 .bar-pct {
   position: absolute;
   inset: 0;
@@ -1171,7 +1344,9 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-size: 10px;
   font-weight: 600;
+  z-index: 3;
   color: #1e40af;
+  text-shadow: 0 0 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.85);
   pointer-events: none;
 }
 
@@ -1216,15 +1391,5 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
   transform: translateX(-50%);
   pointer-events: none;
-}
-
-.legend-actual-mark {
-  display: inline-block;
-  width: 3px;
-  height: 11px;
-  margin-left: 4px;
-  border-radius: 1px;
-  background: #1e3a8a;
-  box-shadow: 0 0 0 1px #bfdbfe;
 }
 </style>
