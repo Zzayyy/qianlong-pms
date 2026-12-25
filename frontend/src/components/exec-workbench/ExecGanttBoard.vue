@@ -55,6 +55,13 @@ const offsetUnits = ref(0)
 const todayFlash = ref(false)
 let flashTimer: number | undefined
 const ganttScrollRef = ref<HTMLElement | null>(null)
+const leftScrollRef = ref<HTMLElement | null>(null)
+
+const syncVerticalScroll = (from: HTMLElement | null, to: HTMLElement | null) => {
+  if (from && to && to.scrollTop !== from.scrollTop) to.scrollTop = from.scrollTop
+}
+const onLeftScroll = () => syncVerticalScroll(leftScrollRef.value, ganttScrollRef.value)
+const onTimelineScroll = () => syncVerticalScroll(ganttScrollRef.value, leftScrollRef.value)
 
 const mondayOf = (ms: number) => {
   const d = new Date(ms)
@@ -72,22 +79,26 @@ const windowStartMs = computed(() => {
     return mondayOf(todayStart) - 14 * DAY_MS + offsetUnits.value * 14 * DAY_MS
   }
   if (zoom.value === 'week') {
-    return mondayOf(todayStart) - 28 * DAY_MS + offsetUnits.value * 28 * DAY_MS
+    // 当前周之前展示 8 周（原 4 周），配合右侧终点保持不动
+    return mondayOf(todayStart) - 56 * DAY_MS + offsetUnits.value * 28 * DAY_MS
   }
   if (zoom.value === 'year') {
     const y = new Date(todayStart).getFullYear() - 2 + offsetUnits.value
     return new Date(y, 0, 1).getTime()
   }
-  return monthShiftMs(todayStart, offsetUnits.value - 2)
+  // 当前月之前展示 6 个月（原 2 个月），配合右侧终点保持不动
+  return monthShiftMs(todayStart, offsetUnits.value - 6)
 })
 const windowEndMs = computed(() => {
   if (zoom.value === 'day') return windowStartMs.value + 35 * DAY_MS
-  if (zoom.value === 'week') return windowStartMs.value + 84 * DAY_MS
+  // 周视图共 16 周（前 8 周 + 当周 + 后 7 周），偏移时窗口长度不变
+  if (zoom.value === 'week') return windowStartMs.value + 112 * DAY_MS
   if (zoom.value === 'year') {
     const y = new Date(windowStartMs.value).getFullYear()
     return new Date(y + 5, 0, 1).getTime()
   }
-  return monthShiftMs(windowStartMs.value, 6)
+  // 月视图共 10 个月（前 6 个月 + 当月 + 后 3 个月），偏移时窗口长度不变
+  return monthShiftMs(windowStartMs.value, 10)
 })
 const spanDays = computed(() => Math.round((windowEndMs.value - windowStartMs.value) / DAY_MS))
 const windowRangeText = computed(() => {
@@ -185,7 +196,12 @@ const ticks = computed<GanttTick[]>(() => {
     }
   } else {
     const totalMs = windowEndMs.value - windowStartMs.value
-    for (let i = 0; i < 6; i += 1) {
+    const startDate = new Date(windowStartMs.value)
+    const endDate = new Date(windowEndMs.value)
+    const monthCount =
+      (endDate.getFullYear() - startDate.getFullYear()) * 12 +
+      (endDate.getMonth() - startDate.getMonth())
+    for (let i = 0; i < monthCount; i += 1) {
       const mStart = monthShiftMs(windowStartMs.value, i)
       const mEnd = monthShiftMs(windowStartMs.value, i + 1)
       const dateObj = new Date(mStart)
@@ -291,6 +307,8 @@ interface SummaryBar {
   width: number
   bg: string
   overdue: boolean
+  clippedLeft: boolean
+  clippedRight: boolean
 }
 
 interface StageTreeRow {
@@ -310,12 +328,16 @@ const buildSummaryBar = (p: ExecBoardProject, childMinStart: number, childMaxEnd
     ? overdue ? Math.max(planEndExcl, todayEnd) : planEndExcl
     : childMaxEnd
 
-  let lMs = Math.max(startMs, windowStartMs.value)
-  let rMs = Math.min(barEndUnclipped, windowEndMs.value)
+  let rawStartMs = startMs
+  let rawEndMs = barEndUnclipped
+  let lMs = Math.max(rawStartMs, windowStartMs.value)
+  let rMs = Math.min(rawEndMs, windowEndMs.value)
   if (rMs <= lMs) {
     // 兜底：若项目计划日期与可见子阶段窗口不重叠，退回原可见子阶段范围
-    lMs = Math.max(childMinStart, windowStartMs.value)
-    rMs = Math.min(childMaxEnd, windowEndMs.value)
+    rawStartMs = childMinStart
+    rawEndMs = childMaxEnd
+    lMs = Math.max(rawStartMs, windowStartMs.value)
+    rMs = Math.min(rawEndMs, windowEndMs.value)
     if (rMs <= lMs) return null
   }
   const spanMs = rMs - lMs
@@ -340,7 +362,9 @@ const buildSummaryBar = (p: ExecBoardProject, childMinStart: number, childMaxEnd
     left: leftPct,
     width: Math.max(widthPct, 0.8),
     bg,
-    overdue
+    overdue,
+    clippedLeft: rawStartMs < windowStartMs.value,
+    clippedRight: rawEndMs > windowEndMs.value
   }
 }
 
@@ -409,6 +433,8 @@ interface BarShell {
   width: string
   bg: string
   pending: boolean
+  clippedLeft: boolean
+  clippedRight: boolean
   fillWidth: number
   showPct: boolean
   actualLeft: string
@@ -420,8 +446,9 @@ interface BarShell {
 const stageBar = (s: ExecBoardStage): BarShell | null => {
   const planS = parseDay(s.planStart)
   const planE = parseDay(s.planEnd) + DAY_MS
+  const visualEnd = stageVisualEndMs(s)
   const lMs = Math.max(planS, windowStartMs.value)
-  const rMs = Math.min(stageVisualEndMs(s), windowEndMs.value)
+  const rMs = Math.min(visualEnd, windowEndMs.value)
   if (rMs <= lMs) return null
   const total = spanDays.value * DAY_MS
   const leftPct = ((lMs - windowStartMs.value) / total) * 100
@@ -460,6 +487,8 @@ const stageBar = (s: ExecBoardStage): BarShell | null => {
     width: `${widthPct}%`,
     bg,
     pending: s.status === 'NOT_STARTED',
+    clippedLeft: planS < windowStartMs.value,
+    clippedRight: visualEnd > windowEndMs.value,
     fillWidth,
     showPct: widthPct >= 4.5 && s.status !== 'NOT_STARTED',
     actualLeft,
@@ -475,6 +504,12 @@ const stageBarTip = (s: ExecBoardStage) => {
     `计划：${s.planStart || '—'} ~ ${s.planEnd || '—'}`,
     `实际开始：${s.actualStart || '—'}`
   ]
+  if (parseDay(s.planStart) < windowStartMs.value) {
+    lines.push(`左端为窗口截断（计划开始 ${s.planStart} 早于当前窗口起点），平切处不是实际起点`)
+  }
+  if (stageVisualEndMs(s) > windowEndMs.value) {
+    lines.push('右端为窗口截断（排期超出当前窗口右边界），平切处不是实际终点')
+  }
   if (s.status === 'IN_PROGRESS' && s.actualStart) {
     if (parseDay(s.actualStart) < windowStartMs.value) {
       lines.push(
@@ -514,11 +549,17 @@ const projectHoursTip = (p: ExecBoardProject) => {
   const days = (h / 8).toFixed(1)
   return `累计实际投入 ${h} 小时（约 ${days} 人日，按 8h/人日折算），来自已生效工时日志；工时按项目统计，阶段不单独拆分`
 }
-const summaryBarTip = (p: ExecBoardProject) => {
+const summaryBarTip = (p: ExecBoardProject, bar?: SummaryBar | null) => {
   const lines = [
     `${p.name} · 项目总进度 ${summaryPct(p)}%`,
     `计划：${p.planStart || '—'} ~ ${p.planEnd || '—'}`
   ]
+  if (bar?.clippedLeft) {
+    lines.push('左端为窗口截断（排期早于当前窗口起点），平切处不是实际起点')
+  }
+  if (bar?.clippedRight) {
+    lines.push('右端为窗口截断（排期超出当前窗口右边界），平切处不是实际终点')
+  }
   if (p.overdueDays > 0 && p.planEnd) {
     lines.push(`已超计划结束日 ${p.overdueDays} 天，浅橙段为「计划结束 → 今天」的延期区间（与左侧红色结束日同口径）`)
   }
@@ -644,16 +685,125 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div ref="ganttScrollRef" class="gantt-scroll">
-      <div class="gantt-canvas">
-        <div class="gantt-head">
-          <div class="gantt-left-head">
-            <span class="col-name">项目 / 阶段（状态）</span>
-            <span class="col-owner">负责人</span>
-            <span class="col-hours">工时(h)</span>
-            <span class="col-date" title="阶段计划开始；下方蓝字为实际开始（与计划不同才显示）">开始</span>
-            <span class="col-date">结束</span>
+    <div class="gantt-frame">
+      <div ref="leftScrollRef" class="gantt-left-pane" @scroll="onLeftScroll">
+        <div class="gantt-left-head">
+          <span class="col-name">项目 / 阶段（状态）</span>
+          <span class="col-owner">负责人</span>
+          <span class="col-hours">工时(h)</span>
+          <span class="col-date" title="阶段计划开始；下方蓝字为实际开始（与计划不同才显示）">开始</span>
+          <span class="col-date">结束</span>
+        </div>
+
+        <template v-for="row in stageTree" :key="row.project.id">
+          <div
+            class="gantt-row is-project"
+            title="点击整行展开/收起阶段；点击项目名进入项目详情"
+            @click="toggleExpand(row.project.id)"
+          >
+            <div class="gantt-left-cell">
+              <div class="proj-cell-main">
+                <button
+                  type="button"
+                  class="expand-btn"
+                  :aria-label="isExpanded(row.project.id) ? '折叠阶段' : '展开阶段'"
+                  @click.stop="toggleExpand(row.project.id)"
+                >
+                  <ChevronDown
+                    :size="14"
+                    :style="{ transform: isExpanded(row.project.id) ? 'none' : 'rotate(-90deg)' }"
+                  />
+                </button>
+                <span
+                  class="stage-status-tag"
+                  :class="projectStatusMeta(row.project.status).cls"
+                  title="项目状态"
+                >
+                  {{ projectStatusMeta(row.project.status).label }}
+                </span>
+                <span
+                  class="proj-title"
+                  :title="`进入项目详情：${row.project.name}（总进度 ${summaryPct(row.project)}%）`"
+                  @click.stop="openProject(row.project.id)"
+                >
+                  {{ row.project.name }}
+                </span>
+                <button
+                  type="button"
+                  class="mini-pill is-bug"
+                  :title="`查看该项目 ${row.project.bugOpen} 个未关闭 Bug`"
+                  @click.stop="goOpenIssues('BUG', row.project.id)"
+                >
+                  Bug {{ row.project.bugOpen }}
+                </button>
+                <button
+                  type="button"
+                  class="mini-pill is-prod"
+                  :title="`查看该项目 ${row.project.prodOpen} 个未关闭生产问题`"
+                  @click.stop="goOpenIssues('PROD', row.project.id)"
+                >
+                  生产 {{ row.project.prodOpen }}
+                </button>
+              </div>
+              <span class="col-owner pm-text" :title="`PM：${row.project.pmName}`">
+                {{ row.project.pmName || '—' }}
+              </span>
+              <span
+                class="col-hours"
+                :class="{ 'col-hours-empty': row.project.actualHours <= 0 }"
+                :title="projectHoursTip(row.project)"
+              >
+                {{ projectHoursText(row.project.actualHours) }}
+              </span>
+              <span class="col-date" :title="`项目计划开始 ${row.project.planStart || '—'}`">
+                {{ row.project.planStart ? row.project.planStart.slice(5) : '—' }}
+              </span>
+              <span
+                class="col-date"
+                :class="{ 'date-overdue-pill': row.project.overdueDays > 0 }"
+                :title="`项目计划结束 ${row.project.planEnd || '未排期'}${row.project.overdueDays > 0 ? `（已延期 ${row.project.overdueDays} 天）` : ''}`"
+              >
+                {{ row.project.planEnd ? row.project.planEnd.slice(5) : '—' }}
+              </span>
+            </div>
           </div>
+
+          <template v-if="isExpanded(row.project.id)">
+            <div v-for="s in row.stages" :key="s.stageId" class="gantt-row is-stage">
+              <div class="gantt-left-cell">
+                <div
+                  class="stage-cell-main"
+                  :title="`${s.projectName} · ${s.stageName}（${stageStatusMeta(s.status).label}）`"
+                  @click="openProject(s.projectId)"
+                >
+                  <span class="stage-status-tag" :class="stageStatusMeta(s.status).cls">
+                    {{ stageStatusMeta(s.status).label }}
+                  </span>
+                  <span class="stage-name">{{ s.stageName }}</span>
+                </div>
+                <span class="col-owner">{{ s.ownerName || '—' }}</span>
+                <span class="col-hours col-hours-empty" title="工时按项目归集（见上方项目行），阶段不单独拆分工时">—</span>
+                <span class="col-date stage-start-cell" :title="stageStartTip(s)">
+                  <span>{{ mdDash(parseDay(s.planStart)) }}</span>
+                  <small v-if="hasActualStartDiff(s)" class="actual-start-text">
+                    实 {{ String(s.actualStart).slice(5, 10) }}
+                  </small>
+                </span>
+                <span
+                  class="col-date"
+                  :class="{ 'date-overdue-text': isOverdueStage(s) }"
+                  :title="`计划结束：${s.planEnd || '—'}`"
+                >
+                  {{ mdDash(parseDay(s.planEnd)) }}
+                </span>
+              </div>
+            </div>
+          </template>
+        </template>
+      </div>
+
+      <div ref="ganttScrollRef" class="gantt-timeline-body" @scroll="onTimelineScroll">
+        <div class="gantt-timeline-canvas">
           <div class="gantt-timeline-head" :style="gridBgStyle">
             <div
               v-for="(t, idx) in ticks"
@@ -669,174 +819,91 @@ onBeforeUnmount(() => {
               {{ t.label }}
             </div>
           </div>
-        </div>
 
-        <div class="gantt-body-wrap">
-          <div
-            v-if="todayRatio >= 0"
-            class="gantt-today-line"
-            :class="{ 'is-flash': todayFlash }"
-            :style="{ left: `calc(496px + (100% - 496px) * ${todayRatio})` }"
-          ></div>
-
-          <div v-if="!stageTree.length" class="gantt-empty">
-            当前时间窗口与筛选条件下暂无项目阶段排期，可调整项目范围筛选或点「定位今天」
-          </div>
-
-          <template v-for="row in stageTree" :key="row.project.id">
+          <div class="gantt-timeline-rows">
             <div
-              class="gantt-row is-project"
-              title="点击整行展开/收起阶段；点击项目名进入项目详情"
-              @click="toggleExpand(row.project.id)"
-            >
-              <div class="gantt-left-cell">
-                <div class="proj-cell-main">
-                  <button
-                    type="button"
-                    class="expand-btn"
-                    :aria-label="isExpanded(row.project.id) ? '折叠阶段' : '展开阶段'"
-                    @click.stop="toggleExpand(row.project.id)"
-                  >
-                    <ChevronDown
-                      :size="14"
-                      :style="{ transform: isExpanded(row.project.id) ? 'none' : 'rotate(-90deg)' }"
-                    />
-                  </button>
-                  <span
-                    class="stage-status-tag"
-                    :class="projectStatusMeta(row.project.status).cls"
-                    title="项目状态"
-                  >
-                    {{ projectStatusMeta(row.project.status).label }}
-                  </span>
-                  <span
-                    class="proj-title"
-                    :title="`进入项目详情：${row.project.name}（总进度 ${summaryPct(row.project)}%）`"
-                    @click.stop="openProject(row.project.id)"
-                  >
-                    {{ row.project.name }}
-                  </span>
-                  <button
-                    type="button"
-                    class="mini-pill is-bug"
-                    :title="`查看该项目 ${row.project.bugOpen} 个未关闭 Bug`"
-                    @click.stop="goOpenIssues('BUG', row.project.id)"
-                  >
-                    Bug {{ row.project.bugOpen }}
-                  </button>
-                  <button
-                    type="button"
-                    class="mini-pill is-prod"
-                    :title="`查看该项目 ${row.project.prodOpen} 个未关闭生产问题`"
-                    @click.stop="goOpenIssues('PROD', row.project.id)"
-                  >
-                    生产 {{ row.project.prodOpen }}
-                  </button>
-                </div>
-                <span class="col-owner pm-text" :title="`PM：${row.project.pmName}`">
-                  {{ row.project.pmName || '—' }}
-                </span>
-                <span
-                  class="col-hours"
-                  :class="{ 'col-hours-empty': row.project.actualHours <= 0 }"
-                  :title="projectHoursTip(row.project)"
-                >
-                  {{ projectHoursText(row.project.actualHours) }}
-                </span>
-                <span class="col-date" :title="`项目计划开始 ${row.project.planStart || '—'}`">
-                  {{ row.project.planStart ? row.project.planStart.slice(5) : '—' }}
-                </span>
-                <span
-                  class="col-date"
-                  :class="{ 'date-overdue-pill': row.project.overdueDays > 0 }"
-                  :title="`项目计划结束 ${row.project.planEnd || '未排期'}${row.project.overdueDays > 0 ? `（已延期 ${row.project.overdueDays} 天）` : ''}`"
-                >
-                  {{ row.project.planEnd ? row.project.planEnd.slice(5) : '—' }}
-                </span>
-              </div>
-              <div class="gantt-lane" :style="gridBgStyle">
-                <div
-                  v-if="row.summaryBar"
-                  class="summary-bar-shell"
-                  :class="{ 'is-overdue': row.summaryBar.overdue }"
-                  :style="{
-                    left: row.summaryBar.left + '%',
-                    width: row.summaryBar.width + '%',
-                    background: row.summaryBar.bg
-                  }"
-                  :title="summaryBarTip(row.project)"
-                  @click.stop="openProject(row.project.id)"
-                >
-                  <span class="summary-pct-label">{{ summaryPct(row.project) }}%</span>
-                </div>
-              </div>
+              v-if="todayRatio >= 0"
+              class="gantt-today-line"
+              :class="{ 'is-flash': todayFlash }"
+              :style="{ left: `${todayRatio * 100}%` }"
+            ></div>
+
+            <div v-if="!stageTree.length" class="gantt-empty">
+              当前时间窗口与筛选条件下暂无项目阶段排期，可调整项目范围筛选或点「定位今天」
             </div>
 
-            <template v-if="isExpanded(row.project.id)">
-              <div v-for="s in row.stages" :key="s.stageId" class="gantt-row is-stage">
-                <div class="gantt-left-cell">
-                  <div
-                    class="stage-cell-main"
-                    :title="`${s.projectName} · ${s.stageName}（${stageStatusMeta(s.status).label}）`"
-                    @click="openProject(s.projectId)"
-                  >
-                    <span class="stage-status-tag" :class="stageStatusMeta(s.status).cls">
-                      {{ stageStatusMeta(s.status).label }}
-                    </span>
-                    <span class="stage-name">{{ s.stageName }}</span>
-                  </div>
-                  <span class="col-owner">{{ s.ownerName || '—' }}</span>
-                  <span class="col-hours col-hours-empty" title="工时按项目归集（见上方项目行），阶段不单独拆分工时">—</span>
-                  <span class="col-date stage-start-cell" :title="stageStartTip(s)">
-                    <span>{{ mdDash(parseDay(s.planStart)) }}</span>
-                    <small v-if="hasActualStartDiff(s)" class="actual-start-text">
-                      实 {{ String(s.actualStart).slice(5, 10) }}
-                    </small>
-                  </span>
-                  <span
-                    class="col-date"
-                    :class="{ 'date-overdue-text': isOverdueStage(s) }"
-                    :title="`计划结束：${s.planEnd || '—'}`"
-                  >
-                    {{ mdDash(parseDay(s.planEnd)) }}
-                  </span>
-                </div>
+            <template v-for="row in stageTree" :key="row.project.id">
+              <div
+                class="gantt-row is-project"
+                title="点击整行展开/收起阶段"
+                @click="toggleExpand(row.project.id)"
+              >
                 <div class="gantt-lane" :style="gridBgStyle">
                   <div
-                    v-if="stageBar(s)"
-                    class="gantt-bar-shell"
-                    :class="{ 'shell-blue': !stageBar(s)?.bg, 'shell-pending': stageBar(s)?.pending }"
-                    :style="{ left: stageBar(s)?.left, width: stageBar(s)?.width, background: stageBar(s)?.bg || undefined }"
-                    :title="stageBarTip(s)"
-                    @click="openProject(s.projectId)"
+                    v-if="row.summaryBar"
+                    class="summary-bar-shell"
+                    :class="{
+                      'is-overdue': row.summaryBar.overdue,
+                      'is-clipped-left': row.summaryBar.clippedLeft,
+                      'is-clipped-right': row.summaryBar.clippedRight
+                    }"
+                    :style="{
+                      left: row.summaryBar.left + '%',
+                      width: row.summaryBar.width + '%',
+                      background: row.summaryBar.bg
+                    }"
+                    :title="summaryBarTip(row.project, row.summaryBar)"
+                    @click.stop="openProject(row.project.id)"
                   >
-                    <i class="gantt-bar-fill" :style="{ width: `${stageBar(s)?.fillWidth ?? 0}%` }"></i>
-                    <i
-                      v-if="stageBar(s)?.actualSpanWidth"
-                      class="gantt-actual-span"
-                      :style="{
-                        left: stageBar(s)?.actualSpanLeft,
-                        width: stageBar(s)?.actualSpanWidth
-                      }"
-                    ></i>
-                    <i
-                      v-if="stageBar(s)?.actualLeft"
-                      class="gantt-actual-marker"
-                      :style="{ left: stageBar(s)?.actualLeft }"
-                    ></i>
-                    <span v-if="stageBar(s)?.showPct" class="bar-pct">
-                      {{ Math.round(s.progress) }}%
-                    </span>
+                    <span class="summary-pct-label">{{ summaryPct(row.project) }}%</span>
                   </div>
                 </div>
               </div>
+
+              <template v-if="isExpanded(row.project.id)">
+                <div v-for="s in row.stages" :key="s.stageId" class="gantt-row is-stage">
+                  <div class="gantt-lane" :style="gridBgStyle">
+                    <div
+                      v-if="stageBar(s)"
+                      class="gantt-bar-shell"
+                      :class="{
+                        'shell-blue': !stageBar(s)?.bg,
+                        'shell-pending': stageBar(s)?.pending,
+                        'is-clipped-left': stageBar(s)?.clippedLeft,
+                        'is-clipped-right': stageBar(s)?.clippedRight
+                      }"
+                      :style="{ left: stageBar(s)?.left, width: stageBar(s)?.width, background: stageBar(s)?.bg || undefined }"
+                      :title="stageBarTip(s)"
+                      @click="openProject(s.projectId)"
+                    >
+                      <i class="gantt-bar-fill" :style="{ width: `${stageBar(s)?.fillWidth ?? 0}%` }"></i>
+                      <i
+                        v-if="stageBar(s)?.actualSpanWidth"
+                        class="gantt-actual-span"
+                        :style="{
+                          left: stageBar(s)?.actualSpanLeft,
+                          width: stageBar(s)?.actualSpanWidth
+                        }"
+                      ></i>
+                      <i
+                        v-if="stageBar(s)?.actualLeft"
+                        class="gantt-actual-marker"
+                        :style="{ left: stageBar(s)?.actualLeft }"
+                      ></i>
+                      <span v-if="stageBar(s)?.showPct" class="bar-pct">
+                        {{ Math.round(s.progress) }}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </template>
             </template>
-          </template>
+          </div>
         </div>
       </div>
     </div>
     <p class="gantt-foot-tip">
-      进度按计划日历计算（已过天数 ÷ 计划工期），与项目详情页同口径；青绿段与深蓝竖线仅标示记录的实际开始时间，不改变进度数值。
+      进度按计划日历计算（已过天数 ÷ 计划工期），与项目详情页同口径；青绿段与深蓝竖线仅标示记录的实际开始时间，不改变进度数值；条形平切边缘表示排期超出当前时间窗口，非实际起止日。
     </p>
   </section>
 </template>
@@ -996,37 +1063,57 @@ onBeforeUnmount(() => {
 .dot.is-over { background: #fed7aa; border: 1px solid #fdba74; }
 .dot.is-pending { border: 1px dashed #94a3b8; background: #f8fafc; }
 
-.gantt-scroll {
-  overflow: auto;
+.gantt-frame {
+  display: flex;
+  align-items: stretch;
   max-height: 480px;
+  overflow: hidden;
   border: 1px solid var(--pms-line-soft, #e2e8f0);
   border-radius: 8px;
+  background: var(--pms-surface, #ffffff);
 }
 
-.gantt-canvas { min-width: 1120px; }
+.gantt-left-pane {
+  flex: 0 0 496px;
+  width: 496px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-right: 1px solid var(--pms-line-soft, #e2e8f0);
+  background: var(--pms-surface, #ffffff);
+}
 
-.gantt-head {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  display: flex;
-  height: 34px;
-  border-bottom: 1px solid var(--pms-line-soft, #e2e8f0);
-  background: var(--pms-bg-soft, #f8fafc);
+.gantt-left-pane::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* 横向与纵向滚动都收敛在右侧日期时间轴区域 */
+.gantt-timeline-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--pms-surface, #ffffff);
+}
+
+.gantt-timeline-canvas {
+  position: relative;
+  width: 100%;
+  min-width: 624px;
 }
 
 .gantt-left-head {
   position: sticky;
-  left: 0;
+  top: 0;
   z-index: 7;
   display: grid;
-  flex: 0 0 496px;
+  box-sizing: border-box;
   grid-template-columns: minmax(0, 1fr) 52px 56px 44px 48px;
   gap: 4px;
   align-items: center;
-  width: 496px;
+  width: 100%;
+  height: 34px;
   padding: 0 10px 0 12px;
-  border-right: 1px solid var(--pms-line-soft, #e2e8f0);
+  border-bottom: 1px solid var(--pms-line-soft, #e2e8f0);
   background: var(--pms-bg-soft, #f8fafc);
   font-size: 11.5px;
   font-weight: 600;
@@ -1036,9 +1123,15 @@ onBeforeUnmount(() => {
 .gantt-left-head span:not(.col-name) { text-align: center; }
 
 .gantt-timeline-head {
-  position: relative;
-  flex: 1;
-  min-width: 0;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 624px;
+  height: 34px;
+  border-bottom: 1px solid var(--pms-line-soft, #e2e8f0);
+  background-color: var(--pms-bg-soft, #f8fafc);
 }
 
 .gantt-tick {
@@ -1061,7 +1154,7 @@ onBeforeUnmount(() => {
   background: rgba(239, 68, 68, 0.08);
 }
 
-.gantt-body-wrap { position: relative; }
+.gantt-timeline-rows { position: relative; }
 
 .gantt-today-line {
   position: absolute;
@@ -1088,21 +1181,21 @@ onBeforeUnmount(() => {
 
 .gantt-row {
   display: flex;
+  box-sizing: border-box;
+  flex: none;
   border-bottom: 1px solid rgba(226, 232, 240, 0.55);
 }
 
 .gantt-left-cell {
-  position: sticky;
-  left: 0;
-  z-index: 3;
+  position: relative;
   display: grid;
-  flex: 0 0 496px;
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
   grid-template-columns: minmax(0, 1fr) 52px 56px 44px 48px;
   gap: 4px;
   align-items: center;
-  width: 496px;
   padding: 0 10px 0 12px;
-  border-right: 1px solid var(--pms-line-soft, #e2e8f0);
   background: var(--pms-surface, #ffffff);
 }
 
@@ -1319,6 +1412,26 @@ onBeforeUnmount(() => {
 .gantt-bar-shell.shell-pending {
   border: 1px dashed #94a3b8;
   background: #f8fafc;
+}
+
+/* 超出可视窗口的一侧做平切而非圆头，表示排期仍在窗口外延续，而非在该日真正开始/结束 */
+.summary-bar-shell.is-clipped-left,
+.gantt-bar-shell.is-clipped-left {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 0;
+}
+
+.summary-bar-shell.is-clipped-right,
+.gantt-bar-shell.is-clipped-right {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: 0;
+}
+
+.summary-bar-shell.is-clipped-right .summary-pct-label {
+  right: 6px;
+  left: auto;
 }
 
 .gantt-bar-fill {
